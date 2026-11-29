@@ -55,8 +55,9 @@ One banked day runs out at the end of each day, also while the account is banned
 
 The countdown is an estimate between readings:
 
-- Ranked games played while League Accounts was closed, or on another PC, add days the card doesn't know about until this account next opens League here. The card then shows fewer days than you really have, never more.
-- Riot's daily check runs at its own hour, so the count can be a day early or late.
+- Ranked games played while League Accounts was closed, or on another PC, add days the card doesn't know about until this account next opens League here. Until then, the card shows fewer days than you really have.
+- Riot's daily check runs at its own hour, and the card counts days from the last change it saw, often a game played during the day. So the count can be a day early or late.
+- Only the League client reports a Flex rank. A Flex count that has been out of days for over 8 days is hidden, since decay may have dropped it below Diamond by then.
 - A login saved under two regions is skipped, because the client doesn't say which one is playing.
 - TFT has its own decay rules and is not shown.
 

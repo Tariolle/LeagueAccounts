@@ -1064,6 +1064,7 @@ fn decay_from_ranked_stats(body: &serde_json::Value, read_at: u64) -> Option<Dec
     };
     Some(Decay {
         read_at,
+        seen_at: read_at,
         solo: banked_days("RANKED_SOLO_5x5"),
         flex: banked_days("RANKED_FLEX_SR"),
     })
@@ -1766,7 +1767,7 @@ mod tests {
         ]});
         assert_eq!(
             decay_from_ranked_stats(&body, 1_000),
-            Some(Decay { read_at: 1_000, solo: Some(9), flex: Some(0) })
+            Some(Decay { read_at: 1_000, seen_at: 1_000, solo: Some(9), flex: Some(0) })
         );
 
         // Riot reports a number for every queue; below Diamond it means nothing.
@@ -1811,7 +1812,7 @@ mod tests {
         ]});
         assert_eq!(
             decay_from_ranked_stats(&body, 7),
-            Some(Decay { read_at: 7, solo: Some(3), flex: None })
+            Some(Decay { read_at: 7, seen_at: 7, solo: Some(3), flex: None })
         );
     }
 

@@ -78,8 +78,13 @@ impl Ban {
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Decay {
-    /// Unix milliseconds when the client first reported these banked days.
+    /// Unix milliseconds the countdown starts from: when the client first
+    /// reported these banked days, or last confirmed them a day or more later.
     pub read_at: u64,
+    /// Unix milliseconds when the client last reported these banked days.
+    /// 0 in a reading saved before this was kept.
+    #[serde(default)]
+    pub seen_at: u64,
     /// Banked days left in Solo/Duo; `None` when that rank does not decay.
     pub solo: Option<u32>,
     /// Banked days left in Flex; `None` when that rank does not decay.
@@ -93,9 +98,7 @@ impl Decay {
     }
 
     /// Whether both readings report the same banked days, whenever each was
-    /// taken. Keeping the earlier `read_at` while the days are unchanged
-    /// anchors the countdown to when the bank last changed, which is close to
-    /// when Riot's daily decay check runs.
+    /// taken.
     pub fn same_days(&self, other: &Decay) -> bool {
         self.solo == other.solo && self.flex == other.flex
     }

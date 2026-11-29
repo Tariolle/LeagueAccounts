@@ -151,9 +151,12 @@ export interface Ban {
   until: number | null;
 }
 
-/** Banked days before each queue starts losing LP, as the League client reported them at `readAt` (Unix ms). Null for a queue that does not decay. */
+/** Banked days before each queue starts losing LP, as the League client reported them. Null for a queue that does not decay. */
 export interface Decay {
+  /** Unix ms the countdown starts from: when these days were first reported, or confirmed a day or more later. */
   readAt: number;
+  /** Unix ms the client last reported these days; 0 in older saves. */
+  seenAt: number;
   solo: number | null;
   flex: number | null;
 }

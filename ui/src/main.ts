@@ -154,6 +154,12 @@ function banChip(account: AccountView): string {
 const DAY_MS = 86_400_000;
 /** Tiers Riot decays for inactivity; it starts at Diamond. */
 const DECAY_TIERS = new Set(["Diamond", ...APEX]);
+/**
+ * Days a Flex rank can keep losing LP before it surely leaves Diamond: all of
+ * Diamond is 400 LP, lost at 50 a day. Nothing else reports a Flex rank, so a
+ * Flex count out of days for longer is dropped rather than left red for good.
+ */
+const FLEX_DECAY_DAYS = 8;
 
 interface DecayLeft {
   solo: number | null;
@@ -173,13 +179,19 @@ function decayLeft(account: AccountView): DecayLeft | null {
   const elapsed = Math.max(0, Math.floor((Date.now() - decay.readAt) / DAY_MS));
   const left = (days: number | null) => (days == null ? null : Math.max(0, days - elapsed));
   // A Solo/Duo rank OP.GG now shows below Diamond can no longer decay (decay
-  // itself demotes out of Diamond); Flex has no other source than the client.
+  // itself demotes out of Diamond). Flex has no other source than the client,
+  // so it is only trusted for as long as decay could leave it in Diamond.
   const solo = rankOf(account, "lol");
   const soloDecays = !isRanked(solo) || DECAY_TIERS.has(normalizeTier(solo.tier));
-  const result = { solo: soloDecays ? left(decay.solo) : null, flex: left(decay.flex) };
+  const flexDecays = decay.flex != null && elapsed - decay.flex <= FLEX_DECAY_DAYS;
+  const result = { solo: soloDecays ? left(decay.solo) : null, flex: flexDecays ? left(decay.flex) : null };
   const known = [result.solo, result.flex].filter((days): days is number => days != null);
   return known.length ? { ...result, soonest: Math.min(...known) } : null;
 }
+
+/** When the League client last reported this reading; older saves only know when it changed. */
+const lastRead = (decay: AccountView["decay"]): number | undefined =>
+  decay ? Math.max(decay.readAt, decay.seenAt) : undefined;
 
 /** Explain the countdown: what each queue has left, how decay works and how fresh the count is. */
 function decayDetail(account: AccountView, left: DecayLeft): string {
@@ -190,7 +202,7 @@ function decayDetail(account: AccountView, left: DecayLeft): string {
   return [
     t("decay.banked", { queues }),
     t("decay.rules", { diamond: tierName("Diamond"), master: tierName("Master") }),
-    t("decay.read", { date: dateTime(account.decay?.readAt ?? Date.now()) }),
+    t("decay.read", { date: dateTime(lastRead(account.decay) ?? Date.now()) }),
   ].join("\n");
 }
 

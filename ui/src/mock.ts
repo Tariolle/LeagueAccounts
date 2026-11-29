@@ -16,9 +16,9 @@ const tft = (tier: string, division: string, lp: string, lastSet = "Unranked") =
 // ago so the cards show the countdown rather than the raw reading.
 const twoDaysAgo = Date.now() - 2 * 86_400_000;
 const demoDecay: Record<string, AccountView["decay"]> = {
-  mainacc01: { readAt: twoDaysAgo, solo: 11, flex: null },
-  gm_lux: { readAt: twoDaysAgo, solo: 4, flex: 14 },
-  scholarly: { readAt: twoDaysAgo, solo: 1, flex: null },
+  mainacc01: { readAt: twoDaysAgo, seenAt: twoDaysAgo, solo: 11, flex: null },
+  gm_lux: { readAt: twoDaysAgo, seenAt: twoDaysAgo, solo: 4, flex: 14 },
+  scholarly: { readAt: twoDaysAgo, seenAt: twoDaysAgo, solo: 1, flex: null },
 };
 
 const sample: AccountView[] = [
