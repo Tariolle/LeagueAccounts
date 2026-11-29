@@ -617,6 +617,8 @@ impl AccountManager {
                 tft_provenance: item.tft_provenance,
                 // Re-detected at the next sign-in.
                 ban: None,
+                // Read again the next time the League client is open.
+                decay: None,
             };
             accounts.push(account);
         }

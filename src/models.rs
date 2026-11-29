@@ -50,6 +50,9 @@ pub struct Account {
     /// League suspension Riot reported at the last sign-in through the app.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ban: Option<Ban>,
+    /// Rank decay the League client last reported for this account.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decay: Option<Decay>,
 }
 
 /// A League suspension read from Riot's account information.
@@ -63,6 +66,58 @@ pub struct Ban {
 impl Ban {
     pub fn active(&self, now_millis: u64) -> bool {
         self.until.is_none_or(|until| until > now_millis)
+    }
+}
+
+/// Banked days before a ranked queue starts losing LP to inactivity.
+///
+/// Riot reports decay only to the League client of the signed-in account, so
+/// this is what the client said at `read_at`. Since then, a day has run out
+/// every night and each ranked game has banked more, which the interface
+/// accounts for by counting down from `read_at` until the client is seen again.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Decay {
+    /// Unix milliseconds the countdown starts from: when the client first
+    /// reported these banked days, or reported a ranked game since.
+    pub read_at: u64,
+    /// Unix milliseconds when the client last reported these banked days.
+    /// 0 in a reading saved before this was kept.
+    #[serde(default)]
+    pub seen_at: u64,
+    /// Banked days left in Solo/Duo; `None` when that rank does not decay.
+    pub solo: Option<u32>,
+    /// Banked days left in Flex; `None` when that rank does not decay.
+    pub flex: Option<u32>,
+    /// How many days the Flex rank can keep losing LP once out of banked days
+    /// before it surely drops below Diamond, from the tier, division and LP the
+    /// client reported. Nothing but the client reports a Flex rank, so the
+    /// interface stops trusting the count after that. `None` in older saves.
+    #[serde(default)]
+    pub flex_decay_limit: Option<u32>,
+    /// Ranked Solo/Duo and Flex games played on the account so far. A change
+    /// means a game banked days, even when the count of banked days is the same
+    /// (a game won back the day the night took). `None` in older saves.
+    #[serde(default)]
+    pub games: Option<u32>,
+}
+
+impl Decay {
+    /// Whether any ranked queue of the account can decay.
+    pub fn applies(&self) -> bool {
+        self.solo.is_some() || self.flex.is_some()
+    }
+
+    /// Whether both readings report the same banked days, whenever each was
+    /// taken.
+    pub fn same_days(&self, other: &Decay) -> bool {
+        self.solo == other.solo && self.flex == other.flex
+    }
+
+    /// Whether ranked games were played between this reading and `later`. An
+    /// unknown count (an older save) is not taken as a game.
+    pub fn games_played_before(&self, later: &Decay) -> bool {
+        matches!((self.games, later.games), (Some(before), Some(after)) if before != after)
     }
 }
 

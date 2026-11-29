@@ -5,6 +5,7 @@
 //! Passwords never cross into the web view. The UI only receives account
 //! metadata; copy/login commands read the password on the Rust side.
 
+mod decay;
 mod login_control;
 mod refresh;
 mod scale;
@@ -1058,6 +1059,7 @@ fn main() {
                 }
             }
             spawn_scheduler(app.handle().clone(), Arc::clone(&shared));
+            decay::spawn_watcher(app.handle().clone(), Arc::clone(&shared));
             updater::spawn(app.handle().clone(), Arc::clone(&shared));
             Ok(())
         })

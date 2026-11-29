@@ -203,6 +203,33 @@ test("account collection, client frames and silent motion", { timeout: 180000 },
       await page.select("#region-filter", "EUW");
       await page.waitForSelector('[role="tooltip"]', { hidden: true });
     });
+    await t.test("Diamond and above count rank decay down and explain it; other ranks and TFT show none", async () => {
+      await open();
+      const chips = () => page.$$eval("#accounts > .card", cards => Object.fromEntries(cards
+        .map(card => [card.querySelector(".game-name").textContent, card.querySelector(".chip-decay")])
+        .filter(([, chip]) => chip)
+        .map(([name, chip]) => [name, {
+          label: chip.textContent.trim(),
+          urgency: chip.className.replace("chip chip-decay", "").trim(),
+          tooltip: chip.dataset.tooltip,
+        }])));
+      // The demo readings are two days old, so each card has subtracted two days.
+      const decay = await chips();
+      assert.deepEqual(Object.keys(decay).sort(), ["Arcane Scholar", "Hextech Fox", "Lux Main"]);
+      assert.deepEqual([decay["Hextech Fox"].label, decay["Hextech Fox"].urgency], ["Decay in 9d", ""]);
+      assert.deepEqual([decay["Lux Main"].label, decay["Lux Main"].urgency], ["Decay in 2d", "is-soon"]);
+      assert.deepEqual([decay["Arcane Scholar"].label, decay["Arcane Scholar"].urgency], ["Decaying", "is-decaying"]);
+      const [queues, rules, read] = decay["Lux Main"].tooltip.split("\n");
+      assert.equal(queues, "Banked days before decay: Solo/Duo 2 · Flex 12");
+      assert.match(rules, /7 days in Diamond \(up to 28\) or 1 day in Master and above \(up to 14\)/);
+      assert.match(read, /^Read from the League client on .+\. Games played while League Accounts was closed/);
+      await page.hover("#accounts .chip-decay.is-soon");
+      await page.waitForSelector('[role="tooltip"]');
+      // The explanation keeps its lines instead of running them together.
+      assert.equal(await page.$eval('[role="tooltip"]', el => getComputedStyle(el).whiteSpace), "pre-line");
+      await page.click('.mode-btn[data-mode="tft"]');
+      assert.equal(await page.$$eval("#accounts .chip-decay", elements => elements.length), 0);
+    });
     await t.test("adding an account without a Riot ID retains one-click login and the edit action", async () => {
       await open("add");
       await page.waitForSelector(".drawer");

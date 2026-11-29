@@ -143,10 +143,26 @@ export interface AccountView {
   tft: TftRank;
   /** League suspension reported at the last Riot sign-in; `until` is null when permanent. */
   ban?: Ban | null;
+  /** Rank decay the League client last reported for this account. */
+  decay?: Decay | null;
 }
 
 export interface Ban {
   until: number | null;
+}
+
+/** Banked days before each queue starts losing LP, as the League client reported them. Null for a queue that does not decay. */
+export interface Decay {
+  /** Unix ms the countdown starts from: when these days were first reported, or confirmed a day or more later. */
+  readAt: number;
+  /** Unix ms the client last reported these days; 0 in older saves. */
+  seenAt: number;
+  solo: number | null;
+  flex: number | null;
+  /** Days the Flex rank can lose LP once out of days before it surely leaves Diamond; absent in older saves. */
+  flexDecayLimit?: number | null;
+  /** Ranked Solo/Duo and Flex games played so far; absent in older saves. */
+  games?: number | null;
 }
 
 export const accountLabel = (account: AccountView): string => account.name || account.accountId;

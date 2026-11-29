@@ -135,6 +135,12 @@ button:focus-visible, a:focus-visible { color: #f0e6d2; }
 .chip-level b { color: #d6cdb9; font-weight: 600; margin-left: 2px; }
 .chip-ban { display: inline-flex; align-items: center; gap: 3px; color: #e8a49b; padding: 1px 5px; border: 1px solid #8f3a33; background: #c2433a1a; }
 .chip-ban .icon { --icon-size: 11px; color: #e06d62; }
+.chip-decay { display: inline-flex; align-items: center; gap: 3px; color: #a09b8c; padding: 1px 5px; border: 1px solid #463714; }
+.chip-decay .icon { --icon-size: 11px; color: #785a28; }
+.chip-decay.is-soon { color: #f0e6d2; border-color: #c8aa6e; background: #c8aa6e1a; }
+.chip-decay.is-soon .icon { color: #c8aa6e; }
+.chip-decay.is-decaying { color: #e8a49b; border-color: #8f3a33; background: #c2433a1a; }
+.chip-decay.is-decaying .icon { color: #e06d62; }
 .card.banned .emblem-wrap { filter: grayscale(.85) brightness(.75); }
 .acc-id { color: #738891; font-size: 10px; margin-left: auto; }
 .acc-id .icon { display: none; }
