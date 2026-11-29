@@ -12,6 +12,15 @@ const lol = (tier: string, division: string, lp: string, finished = "Gold II", r
 });
 const tft = (tier: string, division: string, lp: string, lastSet = "Unranked") => ({ tier, division, lp, lastSet });
 
+// Demo data: Diamond and above decay. One reading per urgency, read two days
+// ago so the cards show the countdown rather than the raw reading.
+const twoDaysAgo = Date.now() - 2 * 86_400_000;
+const demoDecay: Record<string, AccountView["decay"]> = {
+  mainacc01: { readAt: twoDaysAgo, solo: 11, flex: null },
+  gm_lux: { readAt: twoDaysAgo, solo: 4, flex: 14 },
+  scholarly: { readAt: twoDaysAgo, solo: 1, flex: null },
+};
+
 const sample: AccountView[] = [
   ["mainacc01", "Hextech Fox#EUW", "EUW", "412", "main", lol("Diamond", "II", "57", "Emerald I", "Diamond IV 12LP"), tft("Master", "", "142", "Diamond I")],
   ["smurfy_tr", "Kebab Enjoyer#TR1", "TR", "187", "smurf", lol("Emerald", "IV", "23", "Platinum I"), tft("Gold", "III", "64", "Gold IV")],
@@ -40,6 +49,7 @@ const sample: AccountView[] = [
   lol: lolRank as AccountView["lol"],
   tft: tftRank as AccountView["tft"],
   ban: accountId === "smurfy_tr" ? { until: Date.now() + (6 * 24 + 13) * 3_600_000 } : null,
+  decay: demoDecay[accountId as string] ?? null,
 }));
 
 type Handler<T> = (payload: T) => void;

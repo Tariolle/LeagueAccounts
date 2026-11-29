@@ -122,7 +122,7 @@ function historyLine(account: AccountView): string {
 }
 
 function cardSignature(account: AccountView, pending: boolean): string {
-  return JSON.stringify([account, state.mode, pending, lang(), banChip(account)]);
+  return JSON.stringify([account, state.mode, pending, lang(), banChip(account), decayChip(account)]);
 }
 
 /** The suspension still in force; a timed one disappears once it ends. */
@@ -140,15 +140,68 @@ function banRemaining(until: number): string {
   return t("ban.minutes", { m: minutes });
 }
 
-const banEnd = (until: number): string =>
+const dateTime = (until: number): string =>
   new Date(until).toLocaleString(localeTag(), { dateStyle: "medium", timeStyle: "short" });
 
 function banChip(account: AccountView): string {
   const ban = activeBan(account);
   if (!ban) return "";
   const label = ban.until == null ? t("ban.permanent") : t("ban.chip", { time: banRemaining(ban.until) });
-  const detail = ban.until == null ? t("ban.permanent") : t("ban.until", { date: banEnd(ban.until) });
+  const detail = ban.until == null ? t("ban.permanent") : t("ban.until", { date: dateTime(ban.until) });
   return `<span class="chip chip-ban" data-tooltip="${esc(detail)}">${icon("alert", 11)}${esc(label)}</span>`;
+}
+
+const DAY_MS = 86_400_000;
+/** Tiers Riot decays for inactivity; it starts at Diamond. */
+const DECAY_TIERS = new Set(["Diamond", ...APEX]);
+
+interface DecayLeft {
+  solo: number | null;
+  flex: number | null;
+  soonest: number;
+}
+
+/**
+ * Banked days left in each queue: what the League client last reported, minus
+ * one for every day since. Riot reports decay only to the signed-in account's
+ * client, so this is an estimate until the client is open on that account
+ * again, accurate to about a day (Riot's nightly check runs at its own hour).
+ */
+function decayLeft(account: AccountView): DecayLeft | null {
+  const decay = account.decay;
+  if (!decay) return null;
+  const elapsed = Math.max(0, Math.floor((Date.now() - decay.readAt) / DAY_MS));
+  const left = (days: number | null) => (days == null ? null : Math.max(0, days - elapsed));
+  // A Solo/Duo rank OP.GG now shows below Diamond can no longer decay (decay
+  // itself demotes out of Diamond); Flex has no other source than the client.
+  const solo = rankOf(account, "lol");
+  const soloDecays = !isRanked(solo) || DECAY_TIERS.has(normalizeTier(solo.tier));
+  const result = { solo: soloDecays ? left(decay.solo) : null, flex: left(decay.flex) };
+  const known = [result.solo, result.flex].filter((days): days is number => days != null);
+  return known.length ? { ...result, soonest: Math.min(...known) } : null;
+}
+
+/** Explain the countdown: what each queue has left, how decay works and how fresh the count is. */
+function decayDetail(account: AccountView, left: DecayLeft): string {
+  const queues = [
+    left.solo == null ? "" : t("decay.solo", { d: left.solo }),
+    left.flex == null ? "" : t("decay.flex", { d: left.flex }),
+  ].filter(Boolean).join(" · ");
+  return [
+    t("decay.banked", { queues }),
+    t("decay.rules", { diamond: tierName("Diamond"), master: tierName("Master") }),
+    t("decay.read", { date: dateTime(account.decay?.readAt ?? Date.now()) }),
+  ].join("\n");
+}
+
+function decayChip(account: AccountView): string {
+  if (state.mode !== "lol") return "";
+  const left = decayLeft(account);
+  if (!left) return "";
+  const decaying = left.soonest === 0;
+  const urgency = decaying ? " is-decaying" : left.soonest <= 3 ? " is-soon" : "";
+  const label = decaying ? t("decay.now") : t("decay.chip", { d: left.soonest });
+  return `<span class="chip chip-decay${urgency}" data-tooltip="${esc(decayDetail(account, left))}">${icon("clock", 11)}${esc(label)}</span>`;
 }
 
 function cardInner(account: AccountView, pending: boolean): string {
@@ -167,6 +220,7 @@ function cardInner(account: AccountView, pending: boolean): string {
           <span class="chip chip-region">${esc(account.regionDisplay)}</span>
           ${account.level ? `<span class="chip chip-level">${esc(t("card.level"))} <b>${esc(account.level)}</b></span>` : ""}
           ${banChip(account)}
+          ${decayChip(account)}
           <span class="acc-id" data-tooltip="${esc(t("card.accountId"))}">${icon("users", 12)}${esc(account.accountId)}</span>
         </div>
       </div>
@@ -404,7 +458,7 @@ async function confirmBannedLogin(account: AccountView, ban: Ban): Promise<boole
   const name = accountLabel(account);
   const text = ban.until == null
     ? t("ban.permanentText", { name })
-    : t("ban.text", { name, date: banEnd(ban.until), time: banRemaining(ban.until) });
+    : t("ban.text", { name, date: dateTime(ban.until), time: banRemaining(ban.until) });
   const answer = await modal({
     title: t("ban.title"),
     body: `<div class="warning danger">${icon("alert", 18)}<p>${esc(text)}</p></div>`,
@@ -473,7 +527,7 @@ async function runLogin(account: AccountView, closeRunning = false, launchBanned
       // Riot reported the ban after sign-in; the game was not started.
       const until = Number(error.detail) || null;
       overlay.fail(
-        until == null ? t("ban.stoppedPermanent") : t("ban.stopped", { date: banEnd(until), time: banRemaining(until) }),
+        until == null ? t("ban.stoppedPermanent") : t("ban.stopped", { date: dateTime(until), time: banRemaining(until) }),
         t("ban.title"),
       );
     } else if (error instanceof ApiError && error.code === "league_running") {

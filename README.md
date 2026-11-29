@@ -21,6 +21,7 @@ One-click login, live ranks and ban countdowns, with passwords kept in Windows C
 - **LoL and TFT ranks** from OP.GG, refreshed in the background (every 30 minutes by default).
 - **Duo finder.** The *Friend elo* filter shows which accounts can play ranked with a friend.
 - **Ban check.** Each login reads the account's League ban from Riot; a banned account shows the time left instead of launching a game that would disconnect you.
+- **Rank decay countdown.** Diamond and above accounts show how many banked days are left before their rank starts losing LP, read from the League client. Hover it to see each queue and how decay works.
 - **Safe by design.** Passwords stay in Windows Credential Manager and never reach the interface.
 - **Made for daily use.** Launch with Windows, keyboard shortcuts, import/export, automatic updates, 6 languages, interface size from 80 to 200%.
 
@@ -42,6 +43,22 @@ username2--password2
 ```
 
 **Log in** with the card's **Log in** button. If another account is signed in, it is signed out first, and you're warned before an open League client is closed (or a match left). For 2FA or a captcha, finish in the Riot window; the game launches once the sign-in is confirmed. If Riot reports a ban, the game isn't started: the card shows the time left, and logging in again before it ends asks whether to launch the game anyway. With game launch off, a banned account still signs in to the Riot Client.
+
+**Rank decay.** From Diamond up, an inactive rank decays ([Riot's rules](https://support.riotgames.com/en-us/league-of-legends/gameplay/placements-promotions-series-demotions-and-decay)):
+
+| Tier | Days banked per ranked game | Most days banked | LP lost per day once none are left |
+|---|---|---|---|
+| Diamond | 7 | 28 | 50 |
+| Master, Grandmaster, Challenger | 1 | 14 | 75 |
+
+One banked day runs out at the end of each day, also while the account is banned. The League client reports a separate bank for Solo/Duo and for Flex. Riot tells only the League client of the signed-in account how many days are left, so OP.GG can't show it. While League Accounts runs, it asks an open League client every minute and keeps the answer with that account. The card shows **Decay in 9d**, highlighted from 3 days and red once the rank is decaying. It counts down a day at a time until the client is open on that account again.
+
+The countdown is an estimate between readings:
+
+- Ranked games played while League Accounts was closed, or on another PC, add days the card doesn't know about until this account next opens League here. The card then shows fewer days than you really have, never more.
+- Riot's daily check runs at its own hour, so the count can be a day early or late.
+- A login saved under two regions is skipped, because the client doesn't say which one is playing.
+- TFT has its own decay rules and is not shown.
 
 <table>
   <tr>

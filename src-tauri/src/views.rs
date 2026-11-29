@@ -1,6 +1,6 @@
 //! Data shapes sent to the web interface. Passwords never appear here.
 
-use leagueaccounts::models::{Account, AccountKey, Ban, RankProvenance};
+use leagueaccounts::models::{Account, AccountKey, Ban, Decay, RankProvenance};
 use serde::{Deserialize, Serialize};
 
 /// A command failure the UI translates: a stable `code` plus an optional
@@ -87,6 +87,7 @@ pub struct AccountView {
     rank_provenance: Option<RankProvenance>,
     tft_provenance: Option<RankProvenance>,
     ban: Option<Ban>,
+    decay: Option<Decay>,
 }
 
 pub fn account_view(account: &Account) -> AccountView {
@@ -104,6 +105,7 @@ pub fn account_view(account: &Account) -> AccountView {
         rank_provenance: account.rank_provenance.clone(),
         tft_provenance: account.tft_provenance.clone(),
         ban: account.ban,
+        decay: account.decay,
         lol: LolView {
             tier: account.tier.clone(),
             division: account.division.clone(),
@@ -137,5 +139,16 @@ mod tests {
         assert_eq!(json["skipProfileUpdate"], true);
         assert_eq!(json["hasPassword"], true);
         assert!(json.get("password").is_none());
+    }
+
+    #[test]
+    fn account_responses_carry_decay_in_the_shape_the_interface_reads() {
+        let account = Account {
+            decay: Some(Decay { read_at: 42, solo: Some(9), flex: None }),
+            ..Account::default()
+        };
+        let json = serde_json::to_value(account_view(&account)).unwrap();
+        assert_eq!(json["decay"], serde_json::json!({"readAt": 42, "solo": 9, "flex": null}));
+        assert_eq!(serde_json::to_value(account_view(&Account::default())).unwrap()["decay"], serde_json::Value::Null);
     }
 }

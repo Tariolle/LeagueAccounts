@@ -161,7 +161,7 @@
 .menu-item.danger:is(:hover, :focus-visible), .menu-item.danger:is(:hover, :focus-visible) .icon { color: #ff4461; background: #1e2328; }
 .menu-item.danger:active, .menu-item.danger:active .icon { color: #ff062c; }
 .toast { border-radius: 0; background: #010a13; border-color: #785a28; }
-.client-tooltip { position: fixed; z-index: 20000; pointer-events: none; box-sizing: border-box; max-width: min(280px, calc(100vw - 16px)); max-height: calc(100vh - 32px); overflow-wrap: anywhere; padding: 10px 12px; border: 2px solid transparent; border-image: linear-gradient(to top, #785a28, #463714 50%) 1; background: #1a1c21; box-shadow: 0 0 0 1px #010a137a, 0 0 10px 1px #0008; color: #cdbe91; font: 12px/18px Spiegel, NotoCJK, sans-serif; letter-spacing: .025em; animation: client-fade 160ms linear; }
+.client-tooltip { position: fixed; z-index: 20000; pointer-events: none; box-sizing: border-box; max-width: min(280px, calc(100vw - 16px)); max-height: calc(100vh - 32px); overflow-wrap: anywhere; white-space: pre-line; padding: 10px 12px; border: 2px solid transparent; border-image: linear-gradient(to top, #785a28, #463714 50%) 1; background: #1a1c21; box-shadow: 0 0 0 1px #010a137a, 0 0 10px 1px #0008; color: #cdbe91; font: 12px/18px Spiegel, NotoCJK, sans-serif; letter-spacing: .025em; animation: client-fade 160ms linear; }
 .client-tooltip::after { content: ''; position: absolute; width: 16px; height: 11px; left: calc(var(--caret-x) - 10px); bottom: -11px; background: url('/league/frame/tooltip-system-caret.png') center / contain no-repeat; }
 .client-tooltip[data-position='bottom'] { border-image: linear-gradient(to bottom, #785a28, #463714 50%) 1; }
 .client-tooltip[data-position='bottom']::after { top: -11px; bottom: auto; transform: rotate(180deg); }

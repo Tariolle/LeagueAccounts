@@ -143,10 +143,19 @@ export interface AccountView {
   tft: TftRank;
   /** League suspension reported at the last Riot sign-in; `until` is null when permanent. */
   ban?: Ban | null;
+  /** Rank decay the League client last reported for this account. */
+  decay?: Decay | null;
 }
 
 export interface Ban {
   until: number | null;
+}
+
+/** Banked days before each queue starts losing LP, as the League client reported them at `readAt` (Unix ms). Null for a queue that does not decay. */
+export interface Decay {
+  readAt: number;
+  solo: number | null;
+  flex: number | null;
 }
 
 export const accountLabel = (account: AccountView): string => account.name || account.accountId;

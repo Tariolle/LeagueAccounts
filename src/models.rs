@@ -50,6 +50,9 @@ pub struct Account {
     /// League suspension Riot reported at the last sign-in through the app.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ban: Option<Ban>,
+    /// Rank decay the League client last reported for this account.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decay: Option<Decay>,
 }
 
 /// A League suspension read from Riot's account information.
@@ -63,6 +66,38 @@ pub struct Ban {
 impl Ban {
     pub fn active(&self, now_millis: u64) -> bool {
         self.until.is_none_or(|until| until > now_millis)
+    }
+}
+
+/// Banked days before a ranked queue starts losing LP to inactivity.
+///
+/// Riot reports decay only to the League client of the signed-in account, so
+/// this is what the client said at `read_at`. Since then, a day has run out
+/// every night and each ranked game has banked more, which the interface
+/// accounts for by counting down from `read_at` until the client is seen again.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Decay {
+    /// Unix milliseconds when the client first reported these banked days.
+    pub read_at: u64,
+    /// Banked days left in Solo/Duo; `None` when that rank does not decay.
+    pub solo: Option<u32>,
+    /// Banked days left in Flex; `None` when that rank does not decay.
+    pub flex: Option<u32>,
+}
+
+impl Decay {
+    /// Whether any ranked queue of the account can decay.
+    pub fn applies(&self) -> bool {
+        self.solo.is_some() || self.flex.is_some()
+    }
+
+    /// Whether both readings report the same banked days, whenever each was
+    /// taken. Keeping the earlier `read_at` while the days are unchanged
+    /// anchors the countdown to when the bank last changed, which is close to
+    /// when Riot's daily decay check runs.
+    pub fn same_days(&self, other: &Decay) -> bool {
+        self.solo == other.solo && self.flex == other.flex
     }
 }
 
