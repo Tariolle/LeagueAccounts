@@ -79,7 +79,7 @@ impl Ban {
 #[serde(rename_all = "camelCase")]
 pub struct Decay {
     /// Unix milliseconds the countdown starts from: when the client first
-    /// reported these banked days, or last confirmed them a day or more later.
+    /// reported these banked days, or reported a ranked game since.
     pub read_at: u64,
     /// Unix milliseconds when the client last reported these banked days.
     /// 0 in a reading saved before this was kept.
@@ -89,6 +89,17 @@ pub struct Decay {
     pub solo: Option<u32>,
     /// Banked days left in Flex; `None` when that rank does not decay.
     pub flex: Option<u32>,
+    /// How many days the Flex rank can keep losing LP once out of banked days
+    /// before it surely drops below Diamond, from the tier, division and LP the
+    /// client reported. Nothing but the client reports a Flex rank, so the
+    /// interface stops trusting the count after that. `None` in older saves.
+    #[serde(default)]
+    pub flex_decay_limit: Option<u32>,
+    /// Ranked Solo/Duo and Flex games played on the account so far. A change
+    /// means a game banked days, even when the count of banked days is the same
+    /// (a game won back the day the night took). `None` in older saves.
+    #[serde(default)]
+    pub games: Option<u32>,
 }
 
 impl Decay {
@@ -101,6 +112,12 @@ impl Decay {
     /// taken.
     pub fn same_days(&self, other: &Decay) -> bool {
         self.solo == other.solo && self.flex == other.flex
+    }
+
+    /// Whether ranked games were played between this reading and `later`. An
+    /// unknown count (an older save) is not taken as a game.
+    pub fn games_played_before(&self, later: &Decay) -> bool {
+        matches!((self.games, later.games), (Some(before), Some(after)) if before != after)
     }
 }
 

@@ -155,9 +155,10 @@ const DAY_MS = 86_400_000;
 /** Tiers Riot decays for inactivity; it starts at Diamond. */
 const DECAY_TIERS = new Set(["Diamond", ...APEX]);
 /**
- * Days a Flex rank can keep losing LP before it surely leaves Diamond: all of
- * Diamond is 400 LP, lost at 50 a day. Nothing else reports a Flex rank, so a
- * Flex count out of days for longer is dropped rather than left red for good.
+ * Days a Flex rank can keep losing LP before it surely leaves Diamond, for a
+ * reading saved before the backend worked it out from the reported tier: all
+ * of Diamond is 400 LP, lost at 50 a day. Nothing else reports a Flex rank, so
+ * a Flex count out of days for longer is dropped rather than left red for good.
  */
 const FLEX_DECAY_DAYS = 8;
 
@@ -178,12 +179,16 @@ function decayLeft(account: AccountView): DecayLeft | null {
   if (!decay) return null;
   const elapsed = Math.max(0, Math.floor((Date.now() - decay.readAt) / DAY_MS));
   const left = (days: number | null) => (days == null ? null : Math.max(0, days - elapsed));
-  // A Solo/Duo rank OP.GG now shows below Diamond can no longer decay (decay
-  // itself demotes out of Diamond). Flex has no other source than the client,
-  // so it is only trusted for as long as decay could leave it in Diamond.
+  // A Solo/Duo rank OP.GG shows below Diamond since the reading can no longer
+  // decay (decay itself demotes out of Diamond). An OP.GG rank older than the
+  // reading is not trusted over it: OP.GG lags behind a promotion. Flex has no
+  // other source than the client, so it is only trusted for as long as decay
+  // could leave it in Diamond.
   const solo = rankOf(account, "lol");
-  const soloDecays = !isRanked(solo) || DECAY_TIERS.has(normalizeTier(solo.tier));
-  const flexDecays = decay.flex != null && elapsed - decay.flex <= FLEX_DECAY_DAYS;
+  const provenance = account.rankProvenance;
+  const rankAt = provenance?.sourceUpdatedAt ?? provenance?.fetchedAt ?? 0;
+  const soloDecays = (lastRead(decay) ?? 0) > rankAt || !isRanked(solo) || DECAY_TIERS.has(normalizeTier(solo.tier));
+  const flexDecays = decay.flex != null && elapsed - decay.flex <= (decay.flexDecayLimit ?? FLEX_DECAY_DAYS);
   const result = { solo: soloDecays ? left(decay.solo) : null, flex: flexDecays ? left(decay.flex) : null };
   const known = [result.solo, result.flex].filter((days): days is number => days != null);
   return known.length ? { ...result, soonest: Math.min(...known) } : null;

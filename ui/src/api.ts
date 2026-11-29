@@ -159,6 +159,10 @@ export interface Decay {
   seenAt: number;
   solo: number | null;
   flex: number | null;
+  /** Days the Flex rank can lose LP once out of days before it surely leaves Diamond; absent in older saves. */
+  flexDecayLimit?: number | null;
+  /** Ranked Solo/Duo and Flex games played so far; absent in older saves. */
+  games?: number | null;
 }
 
 export const accountLabel = (account: AccountView): string => account.name || account.accountId;

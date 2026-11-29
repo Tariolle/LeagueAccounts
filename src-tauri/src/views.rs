@@ -144,11 +144,11 @@ mod tests {
     #[test]
     fn account_responses_carry_decay_in_the_shape_the_interface_reads() {
         let account = Account {
-            decay: Some(Decay { read_at: 42, seen_at: 42, solo: Some(9), flex: None }),
+            decay: Some(Decay { read_at: 42, seen_at: 42, solo: Some(9), flex: None, flex_decay_limit: None, games: Some(3) }),
             ..Account::default()
         };
         let json = serde_json::to_value(account_view(&account)).unwrap();
-        assert_eq!(json["decay"], serde_json::json!({"readAt": 42, "seenAt": 42, "solo": 9, "flex": null}));
+        assert_eq!(json["decay"], serde_json::json!({"readAt": 42, "seenAt": 42, "solo": 9, "flex": null, "flexDecayLimit": null, "games": 3}));
         assert_eq!(serde_json::to_value(account_view(&Account::default())).unwrap()["decay"], serde_json::Value::Null);
     }
 }
