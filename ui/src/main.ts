@@ -14,7 +14,7 @@ import { watchTierNames } from "./fit";
 import { wireControlMotion } from "./motion";
 import { wireTooltips } from "./tooltips";
 import { failStartup, revealApp } from "./startup";
-import { checkUpdateNow, launchUpdate, showUpdateBanner, wireUpdates } from "./update";
+import { checkUpdateNow, wireUpdates } from "./update";
 import {
   APEX,
   TIER_ORDER,
@@ -1601,10 +1601,6 @@ async function wireEvents(): Promise<void> {
 
 const IN_TAURI = "__TAURI_INTERNALS__" in window;
 
-/** An update restart waits while the user is doing something. */
-const uiBusy = (): boolean =>
-  Boolean(activeLogin || state.refreshing || document.querySelector(".overlay, .drawer-overlay, .login-overlay, .menu, .is-open"));
-
 /** Dev-only: `?scene=` opens a screen with demo data (used for README screenshots). */
 function runDemoScene(): void {
   const scene = new URLSearchParams(location.search).get("scene");
@@ -1623,7 +1619,6 @@ function runDemoScene(): void {
     if (scene === "login") void login(byName("Hextech"));
     // The mock bans Kebab Enjoyer: logging in asks first, with the time left.
     if (scene === "banned") void login(byName("Kebab"));
-    if (scene === "update") showUpdateBanner({ version: "3.1.0", name: "v3.1.0", url: "", notes: "", publishedAt: "" }, true);
     if (scene === "menu") {
       const card = document.querySelector<HTMLElement>("#accounts > .card:nth-child(2)")!;
       const rect = card.getBoundingClientRect();
@@ -1671,13 +1666,12 @@ async function start(): Promise<void> {
   render();
   if (boot.loadError) toast("error", t("toast.loadFailed"), errorText(boot.loadError.code, boot.loadError.detail), 8000);
   if (!boot.loggingAvailable) toast("info", t("toast.noLogging"), t("toast.noLoggingText"));
-  await Promise.all([wireEvents(), wireUpdates({ busy: uiBusy }), IN_TAURI ? wireWindow() : Promise.resolve()]);
+  await Promise.all([wireEvents(), wireUpdates(), IN_TAURI ? wireWindow() : Promise.resolve()]);
   renderSchedule();
   setInterval(renderSchedule, 1000);
   // Cards only rebuild when their signature changes, e.g. "Updated" turning stale.
   setInterval(renderAccounts, 30_000);
-  // An update found at launch shows the update screen instead of the app.
-  if (!(await launchUpdate(revealApp))) await revealApp();
+  await revealApp();
   // First run: ask the user before anything else, in a language they chose.
   if (needsLanguageChoice()) await welcomeLanguage();
   if (!IN_TAURI && import.meta.env.DEV) runDemoScene();

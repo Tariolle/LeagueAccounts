@@ -50,10 +50,6 @@ impl LoginControl {
         self.cancel.store(true, Ordering::SeqCst);
     }
 
-    pub fn is_running(&self) -> bool {
-        self.state.lock().unwrap_or_else(|error| error.into_inner()).running
-    }
-
     pub fn try_start_refresh(self: &Arc<Self>, exclusive: bool) -> Option<RefreshGuard> {
         let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
         if state.exiting || (exclusive && state.full_refresh) {
@@ -209,7 +205,6 @@ mod tests {
     fn update_restart_waits_for_a_running_login_and_then_blocks_new_ones() {
         let control = Arc::new(LoginControl::default());
         let guard = control.try_start().unwrap();
-        assert!(control.is_running());
         assert!(!control.close_if_idle());
         assert!(!control.cancel.load(Ordering::SeqCst));
         drop(guard);

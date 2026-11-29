@@ -837,7 +837,7 @@ fn update_status(state: AppState<'_>) -> UpdateStatus {
     state.updater.status()
 }
 
-/// Settings › Check now: installs a newer release when automatic updates are on.
+/// Settings › Check now: offers a newer release, whether or not checks are on.
 #[tauri::command]
 async fn check_update(app: AppHandle, state: AppState<'_>) -> CommandResult<UpdateStatus> {
     let shared = Arc::clone(&state);
@@ -846,12 +846,10 @@ async fn check_update(app: AppHandle, state: AppState<'_>) -> CommandResult<Upda
         .map_err(|_| fail("update_failed"))?
 }
 
+/// The user accepted the offered update: download and install it in the background.
 #[tauri::command]
-async fn update_idle(state: AppState<'_>) -> CommandResult<bool> {
-    let shared = Arc::clone(&state);
-    tauri::async_runtime::spawn_blocking(move || updater::idle(&shared))
-        .await
-        .map_err(|_| fail("update_failed"))
+fn install_update(app: AppHandle, state: AppState<'_>) -> CommandResult<UpdateStatus> {
+    updater::install_now(app, Arc::clone(&state))
 }
 
 #[tauri::command]
@@ -996,7 +994,7 @@ fn main() {
             open_profile,
             update_status,
             check_update,
-            update_idle,
+            install_update,
             restart_to_update,
             open_release,
             open_logs_folder,

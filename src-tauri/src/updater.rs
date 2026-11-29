@@ -1,11 +1,11 @@
-//! Automatic updates: while they are on, check at launch and every few hours,
-//! install the release executable in the background, and restart into
-//! it when the UI reports the app is idle (or right away from the launch update
-//! screen). When they are off, only Settings › Check now contacts GitHub.
+//! Updates: while checks are on, look for a newer release at launch and every
+//! few hours; when they are off, only Settings › Check now contacts GitHub. A
+//! newer release is offered and downloaded only once the user accepts. The
+//! user then restarts into it, or it takes over the next time the app starts.
 //!
-//! The swap happens as soon as the download is verified, so declining the
-//! restart, closing the app or a failed restart all still start the new
-//! version next time.
+//! The swap happens as soon as the download is verified, so closing the app
+//! or a failed restart still start the new version next time, without
+//! relaunching anything.
 
 use crate::refresh::{Settings, Shared};
 use crate::views::{fail, fail_with, CommandResult};
@@ -32,13 +32,14 @@ pub enum Phase {
     Idle,
     Checking,
     UpToDate,
-    /// A newer release that is not installed automatically: show the banner.
+    /// A newer release: offered for install, or for a manual download when it
+    /// cannot be installed here (see `installable`).
     Available,
     Downloading,
     /// Installed; restarting (or the next launch) runs it.
     Ready,
     Restarting,
-    /// The automatic install failed: show the banner for a manual download.
+    /// The install failed: offer a manual download.
     Failed,
 }
 
@@ -51,8 +52,8 @@ pub struct UpdateStatus {
     release: Option<Release>,
     received: u64,
     total: u64,
-    /// The check the app starts with, which may hold the loading screen.
-    launch: bool,
+    /// The newer release can be downloaded and installed by the app.
+    installable: bool,
     /// Increases with every change, so the UI can ignore an older snapshot.
     seq: u64,
 }
@@ -78,8 +79,7 @@ impl Updater {
                 release: None,
                 received: 0,
                 total: 0,
-                // No launch check, and so no wait on the loading screen, when off.
-                launch: settings.auto_update,
+                installable: false,
                 seq: 0,
             }),
             busy: AtomicBool::new(false),
@@ -108,7 +108,7 @@ impl Updater {
     }
 }
 
-/// Held from the check until its install finishes, possibly on another thread.
+/// Held while a check or an install runs, so only one runs at a time.
 struct Busy(Arc<Shared>);
 
 impl Busy {
@@ -129,19 +129,16 @@ struct Install {
     paths: Paths,
 }
 
-/// Look for a newer release; returns the install to run when one should start.
-fn check(app: &AppHandle, shared: &Arc<Shared>, launch: bool) -> Result<Option<Install>, UpdateError> {
-    let Some(busy) = Busy::take(shared) else {
-        return Ok(None);
+/// Look for a newer release and offer it. Nothing is downloaded here.
+fn check(app: &AppHandle, shared: &Arc<Shared>) -> Result<(), UpdateError> {
+    let Some(_busy) = Busy::take(shared) else {
+        return Ok(());
     };
     let updater = &shared.updater;
     if updater.installed() {
-        return Ok(None);
+        return Ok(());
     }
-    updater.set(app, |status| {
-        status.phase = Phase::Checking;
-        status.launch = launch;
-    });
+    updater.set(app, |status| status.phase = Phase::Checking);
     let latest = match updates::latest_release() {
         Ok(latest) => latest,
         Err(error) => {
@@ -153,33 +150,43 @@ fn check(app: &AppHandle, shared: &Arc<Shared>, launch: bool) -> Result<Option<I
     let newer = latest
         .as_ref()
         .is_some_and(|release| updates::is_newer(&release.version, env!("CARGO_PKG_VERSION")));
-    let automatic = shared.settings.lock().map(|settings| settings.auto_update).unwrap_or(false);
-    let install = match (&latest, &updater.paths) {
-        (Some(release), Some(paths))
-            if newer
-                && automatic
-                && updates::can_install()
-                && updater.mislabeled.as_ref() != Some(&release.version) =>
-        {
-            release.executable.clone().map(|download| Install {
-                busy,
-                download,
-                paths: paths.clone(),
-            })
-        }
-        _ => None,
-    };
+    let installable = newer
+        && updater.paths.is_some()
+        && updates::can_install()
+        && latest.as_ref().is_some_and(|release| {
+            release.executable.is_some() && updater.mislabeled.as_ref() != Some(&release.version)
+        });
     updater.set(app, |status| {
-        status.phase = match (&install, newer) {
-            (Some(_), _) => Phase::Downloading,
-            (None, true) => Phase::Available,
-            (None, false) => Phase::UpToDate,
-        };
+        status.phase = if newer { Phase::Available } else { Phase::UpToDate };
+        status.installable = installable;
         status.received = 0;
-        status.total = install.as_ref().map_or(0, |install| install.download.size);
+        status.total = 0;
         status.release = latest;
     });
-    Ok(install)
+    Ok(())
+}
+
+/// The user accepted the offered release: download and install it in the
+/// background. The status reports progress, then `Ready` or `Failed`.
+pub fn install_now(app: AppHandle, shared: Arc<Shared>) -> CommandResult<UpdateStatus> {
+    let busy = Busy::take(&shared).ok_or_else(|| fail("update_not_ready"))?;
+    let updater = &shared.updater;
+    let status = updater.status();
+    let offered = matches!(status.phase, Phase::Available | Phase::Failed) && status.installable;
+    let (true, Some(download), Some(paths)) =
+        (offered, status.release.and_then(|release| release.executable), updater.paths.clone())
+    else {
+        return Err(fail("update_not_ready"));
+    };
+    updater.set(&app, |status| {
+        status.phase = Phase::Downloading;
+        status.received = 0;
+        status.total = download.size;
+    });
+    let job = Install { busy, download, paths };
+    let worker = app.clone();
+    thread::spawn(move || install(&worker, job));
+    Ok(shared.updater.status())
 }
 
 fn install(app: &AppHandle, job: Install) {
@@ -222,22 +229,17 @@ fn download_and_swap(app: &AppHandle, job: &Install) -> Result<(), (Event, Updat
     self_update::swap(&job.paths, &target.version).map_err(|error| failed(error.into()))
 }
 
-/// While automatic updates are on, check right away at launch and then every
-/// few hours, until an update is installed. Turning them on in Settings starts
-/// a check within a minute.
+/// While update checks are on, check right away at launch and then every few
+/// hours, until an update is installed. Turning them on in Settings starts a
+/// check within a minute.
 pub fn spawn(app: AppHandle, shared: Arc<Shared>) {
     thread::spawn(move || {
-        let mut launch = true;
         let mut next_check = Instant::now();
         loop {
             let automatic = shared.settings.lock().map(|settings| settings.auto_update).unwrap_or(false);
             if automatic && Instant::now() >= next_check {
-                let wait = match check(&app, &shared, launch) {
-                    Ok(Some(job)) => {
-                        install(&app, job);
-                        CHECK_INTERVAL
-                    }
-                    Ok(None) => CHECK_INTERVAL,
+                let wait = match check(&app, &shared) {
+                    Ok(()) => CHECK_INTERVAL,
                     Err(_) => RETRY_INTERVAL,
                 };
                 next_check = Instant::now() + wait;
@@ -245,28 +247,15 @@ pub fn spawn(app: AppHandle, shared: Arc<Shared>) {
             if shared.updater.installed() {
                 return;
             }
-            launch = false;
             thread::sleep(Duration::from_secs(60));
         }
     });
 }
 
-/// Settings › Check now. An install continues in the background.
+/// Settings › Check now: offers a newer release like the launch check.
 pub fn check_now(app: AppHandle, shared: Arc<Shared>) -> CommandResult<UpdateStatus> {
-    match check(&app, &shared, false) {
-        Ok(Some(job)) => {
-            let app = app.clone();
-            thread::spawn(move || install(&app, job));
-        }
-        Ok(None) => {}
-        Err(error) => return Err(fail_with("update_failed", error)),
-    }
+    check(&app, &shared).map_err(|error| fail_with("update_failed", error))?;
     Ok(shared.updater.status())
-}
-
-/// No login, rank refresh or match in progress (the UI checks its own dialogs).
-pub fn idle(shared: &Shared) -> bool {
-    !shared.login.has_refreshes() && !shared.login.is_running() && !leagueaccounts::riot_client::in_game()
 }
 
 /// Exit and start the installed version, unless a login or refresh is running.

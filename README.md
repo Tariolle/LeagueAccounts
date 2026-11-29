@@ -31,7 +31,7 @@ One-click login, live ranks and ban countdowns, with passwords kept in Windows C
 2. Put it in a folder of your own (e.g. `Documents\LeagueAccounts`, not `Program Files`, so it can update itself) and run it.
 3. If SmartScreen says *"Windows protected your PC"* (the app is not code-signed), click **More info → Run anyway**.
 
-Requires Windows 10 or 11 with [WebView2](https://developer.microsoft.com/microsoft-edge/webview2/) (preinstalled on current Windows). The app updates itself from this repository's releases; turn it off in **Settings → Updates**.
+Requires Windows 10 or 11 with [WebView2](https://developer.microsoft.com/microsoft-edge/webview2/) (preinstalled on current Windows). When a new version is published, the app offers it at launch: **Install** downloads it, then **Restart to update** (or the next launch) runs it. Turn the launch check off in **Settings → Updates**.
 
 ## Usage
 

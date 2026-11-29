@@ -96,7 +96,11 @@ export type UpdatePhase =
   | "restarting"
   | "failed";
 
-/** "available" and "failed" fall back to the download banner; "ready" is installed. */
+/**
+ * "available" offers the release: installed by the app when `installable`,
+ * otherwise downloaded from its release page, like after "failed". "ready" is
+ * installed and starts on restart.
+ */
 export interface UpdateStatus {
   phase: UpdatePhase;
   current: string;
@@ -104,8 +108,8 @@ export interface UpdateStatus {
   release: Release | null;
   received: number;
   total: number;
-  /** The check the app starts with, which may hold the loading screen. */
-  launch: boolean;
+  /** The newer release can be downloaded and installed by the app. */
+  installable: boolean;
   /** Increases with every change; an older snapshot is ignored. */
   seq: number;
 }
@@ -300,8 +304,8 @@ export const api = {
   gameStatus: (key: Key) => call<GameStatus>("game_status", { key }),
   updateStatus: () => call<UpdateStatus>("update_status"),
   checkUpdate: () => call<UpdateStatus>("check_update"),
-  /** No login, rank refresh or match in progress. */
-  updateIdle: () => call<boolean>("update_idle"),
+  /** Download and install the offered update in the background. */
+  installUpdate: () => call<UpdateStatus>("install_update"),
   restartToUpdate: () => call<void>("restart_to_update"),
   openRelease: (url: string) => call<void>("open_release", { url }),
   getSettings: () => call<Settings>("get_settings"),
