@@ -78,24 +78,19 @@ const settings: Settings = {
   tftInstalled: true,
 };
 
-// Updates: `?scene=updating` finds one at launch (the update screen),
-// `?scene=restart` installs one in the background (the restart notice).
+// Updates: `?scene=update` offers one at launch, `?scene=update-manual` one
+// that can't be installed here, `?scene=restart` one already installed.
 const release = { version: "3.1.0", name: "v3.1.0", url: "https://github.com/", notes: "", publishedAt: "" };
-let update: UpdateStatus = { phase: "checking", current: "3.0.3-dev", release: null, received: 0, total: 0, launch: true, seq: 1 };
+let update: UpdateStatus = { phase: "checking", current: "3.0.3-dev", release: null, received: 0, total: 0, installable: false, seq: 1 };
 const setUpdate = (change: Partial<UpdateStatus>) => {
   update = { ...update, ...change, seq: update.seq + 1 };
   listeners.status.forEach((handler) => handler(update));
 };
 /** About six seconds of simulated download, then installed. */
-function simulateInstall(launch: boolean): void {
+function simulateInstall(): void {
   const total = 14_680_064;
-  setUpdate({ phase: "downloading", release, received: 0, total, launch });
-  // At launch, start progressing once the update screen or the app is showing: a slow cold
-  // start must not reach the launch check after the install already finished (and restarted).
-  let shown = !launch;
+  setUpdate({ phase: "downloading", received: 0, total });
   const timer = setInterval(() => {
-    shown ||= document.querySelector("#startup-loader .update-screen") !== null || document.body.classList.contains("ready");
-    if (!shown) return;
     const received = Math.min(total, update.received + total / 30);
     setUpdate({ received });
     if (received < total) return;
@@ -106,13 +101,12 @@ function simulateInstall(launch: boolean): void {
 
 export function installMock(): void {
   const scene = new URLSearchParams(location.search).get("scene");
-  const slowStart = scene === "slow-update" || scene === "late-update";
-  const checkDelay = scene === "late-update" ? 7000 : scene === "slow-update" ? 3800 : scene === "restart" ? 1500 : 300;
   setTimeout(() => {
-    if (scene === "updating" || slowStart) simulateInstall(true);
-    else if (scene === "restart") setUpdate({ phase: "ready", release, launch: false });
+    if (scene === "update") setUpdate({ phase: "available", release, installable: true });
+    else if (scene === "update-manual") setUpdate({ phase: "available", release, installable: false });
+    else if (scene === "restart") setUpdate({ phase: "ready", release, installable: true });
     else setUpdate({ phase: "upToDate", release: { ...release, version: "3.0.3" } });
-  }, checkDelay);
+  }, 300);
   let accounts = structuredClone(sample);
   const find = (key: Key) => accounts.find((account) => keyId(account) === keyId(key));
   const fakeFetch = (targets: AccountView[], exclusive = false) => {
@@ -131,7 +125,6 @@ export function installMock(): void {
 
   Object.assign(api, {
     bootstrap: async () => {
-      if (slowStart) await wait(3200);
       return {
       accounts,
       regions: ["EUW", "EUNE", "NA", "KR", "TR", "BR", "JP", "OCE", "RU", "LAN", "LAS", "ME", "SEA", "TW", "VN"],
@@ -175,11 +168,14 @@ export function installMock(): void {
     checkUpdate: async () => {
       await wait(400);
       if (update.phase === "ready" || update.phase === "downloading") return update;
-      if (settings.autoUpdate) simulateInstall(false);
-      else setUpdate({ phase: "available", release, launch: false });
+      setUpdate({ phase: "available", release, installable: true });
       return update;
     },
-    updateIdle: async () => true,
+    installUpdate: async () => {
+      if (update.phase !== "available" || !update.installable) throw new ApiError("update_not_ready");
+      simulateInstall();
+      return update;
+    },
     restartToUpdate: async () => {
       if (update.phase !== "ready") throw new ApiError("update_not_ready");
       setUpdate({ phase: "restarting" });

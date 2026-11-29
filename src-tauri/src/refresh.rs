@@ -34,9 +34,9 @@ pub struct Settings {
     pub login_method: LoginMethod,
     /// Launch the game for the current mode after signing in.
     pub launch_game: bool,
-    /// Check for and install new releases automatically; when off, GitHub is
-    /// contacted only from Settings › Check now. Settings from before automatic
-    /// updates stored this as "check for updates".
+    /// Check for new releases at launch and every few hours, and offer them;
+    /// when off, GitHub is contacted only from Settings › Check now. Settings
+    /// from before automatic updates stored this as "check for updates".
     #[serde(alias = "checkUpdates")]
     pub auto_update: bool,
     /// Interface size in percent, from Settings › Interface size.
