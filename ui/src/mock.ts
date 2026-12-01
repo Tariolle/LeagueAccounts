@@ -17,7 +17,10 @@ const tft = (tier: string, division: string, lp: string, lastSet = "Unranked") =
 const twoDaysAgo = Date.now() - 2 * 86_400_000;
 const demoDecay: Record<string, AccountView["decay"]> = {
   mainacc01: { readAt: twoDaysAgo, seenAt: twoDaysAgo, solo: 11, flex: null },
-  gm_lux: { readAt: twoDaysAgo, seenAt: twoDaysAgo, solo: 4, flex: 14 },
+  gm_lux: {
+    readAt: twoDaysAgo, seenAt: twoDaysAgo, solo: 4, flex: 14,
+    flexObservation: { readAt: twoDaysAgo - 86_400_000, seenAt: twoDaysAgo - 86_400_000 },
+  },
   scholarly: { readAt: twoDaysAgo, seenAt: twoDaysAgo, solo: 1, flex: null },
 };
 

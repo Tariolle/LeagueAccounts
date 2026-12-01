@@ -69,15 +69,10 @@ impl Ban {
     }
 }
 
-/// Banked days before a ranked queue starts losing LP to inactivity.
-///
-/// Riot reports decay only to the League client of the signed-in account, so
-/// this is what the client said at `read_at`. Since then, a day has run out
-/// every night and each ranked game has banked more, which the interface
-/// accounts for by counting down from `read_at` until the client is seen again.
+/// When the signed-in League client reported a queue's banked days.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub struct Decay {
+pub struct DecayObservation {
     /// Unix milliseconds the countdown starts from: when the client first
     /// reported these banked days, or reported a ranked game since.
     pub read_at: u64,
@@ -85,9 +80,28 @@ pub struct Decay {
     /// 0 in a reading saved before this was kept.
     #[serde(default)]
     pub seen_at: u64,
-    /// Banked days left in Solo/Duo; `None` when that rank does not decay.
+    /// Ranked Solo/Duo and Flex games played at the time of this reading.
+    #[serde(default)]
+    pub games: Option<u32>,
+}
+
+impl DecayObservation {
+    pub fn games_played_before(self, later: Self) -> bool {
+        matches!((self.games, later.games), (Some(before), Some(after)) if before != after)
+    }
+}
+
+/// Banked days before each ranked queue starts losing LP to inactivity.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Decay {
+    /// The observation shared by both queues, or the Solo/Duo observation
+    /// when the queues were last read separately.
+    #[serde(flatten)]
+    pub observation: DecayObservation,
+    /// Banked days last reported for Solo/Duo.
     pub solo: Option<u32>,
-    /// Banked days left in Flex; `None` when that rank does not decay.
+    /// Banked days last reported for Flex.
     pub flex: Option<u32>,
     /// How many days the Flex rank can keep losing LP once out of banked days
     /// before it surely drops below Diamond, from the tier, division and LP the
@@ -95,29 +109,14 @@ pub struct Decay {
     /// interface stops trusting the count after that. `None` in older saves.
     #[serde(default)]
     pub flex_decay_limit: Option<u32>,
-    /// Ranked Solo/Duo and Flex games played on the account so far. A change
-    /// means a game banked days, even when the count of banked days is the same
-    /// (a game won back the day the night took). `None` in older saves.
-    #[serde(default)]
-    pub games: Option<u32>,
+    /// Flex's own observation when it differs from Solo/Duo's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flex_observation: Option<DecayObservation>,
 }
 
 impl Decay {
-    /// Whether any ranked queue of the account can decay.
-    pub fn applies(&self) -> bool {
-        self.solo.is_some() || self.flex.is_some()
-    }
-
-    /// Whether both readings report the same banked days, whenever each was
-    /// taken.
-    pub fn same_days(&self, other: &Decay) -> bool {
-        self.solo == other.solo && self.flex == other.flex
-    }
-
-    /// Whether ranked games were played between this reading and `later`. An
-    /// unknown count (an older save) is not taken as a game.
-    pub fn games_played_before(&self, later: &Decay) -> bool {
-        matches!((self.games, later.games), (Some(before), Some(after)) if before != after)
+    pub fn flex_observation(self) -> DecayObservation {
+        self.flex_observation.unwrap_or(self.observation)
     }
 }
 
