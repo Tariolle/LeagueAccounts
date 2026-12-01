@@ -5,7 +5,7 @@
 mod renderer;
 
 use crate::logging::{self, Event, Reason};
-use crate::models::{Ban, Decay};
+use crate::models::{Ban, DecayObservation};
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -1048,13 +1048,27 @@ const DECAY_TIERS: [&str; 4] = ["DIAMOND", "MASTER", "GRANDMASTER", "CHALLENGER"
 /// What a game client's ranked stats say about decay.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DecayReading {
-    /// At least one queue has a tier: the banked days of each queue that
-    /// decays, possibly none.
-    Ranked(Decay),
+    Ranked(RankedDecayReading),
     /// The queues are listed but none has a tier. Either the account is
     /// unranked everywhere or the client listed its queues before their tiers,
     /// so one such answer must not erase a reading.
     NoTier,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RankedDecayReading {
+    pub observation: DecayObservation,
+    pub solo: QueueDecay,
+    pub flex: QueueDecay,
+    pub flex_decay_limit: Option<u32>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum QueueDecay {
+    /// The tier can decay, but this response omitted its banked days.
+    Unavailable,
+    NoDecay,
+    Banked(u32),
 }
 
 /// Solo/Duo and Flex banked days from a `/lol-ranked/v1/current-ranked-stats`
@@ -1063,8 +1077,12 @@ pub enum DecayReading {
 /// The field is only meaningful for a tier that decays, so any other tier, a
 /// missing queue or a negative value counts as "does not decay". `None` while
 /// the client is still loading: no queues yet, or a tier that decays without
-/// its count. Reading that as "nothing decays" would erase the previous
-/// reading.
+/// its count while no other queue has one either. Reading that as "nothing
+/// decays" would erase the previous reading.
+///
+/// A live client returned a count for Master Solo/Duo alongside
+/// `"warnings": null` for Diamond III Flex. Accept the available count
+/// and mark the other queue as unavailable so its last reading can age.
 fn decay_from_ranked_stats(body: &serde_json::Value, read_at: u64) -> Option<DecayReading> {
     let queues = body["queues"].as_array().filter(|queues| !queues.is_empty())?;
     if !queues.iter().any(|queue| queue["tier"].as_str().is_some_and(|tier| !tier.is_empty())) {
@@ -1075,14 +1093,21 @@ fn decay_from_ranked_stats(body: &serde_json::Value, read_at: u64) -> Option<Dec
         let tier = queue["tier"].as_str().unwrap_or_default().to_ascii_uppercase();
         DECAY_TIERS.contains(&tier.as_str())
     };
-    // Outer `None`: still loading. Inner `None`: this queue does not decay.
-    let banked_days = |queue_type: &str| -> Option<Option<u32>> {
-        let Some(queue) = queue(queue_type).filter(|queue| decays(queue)) else { return Some(None) };
-        let days = queue["warnings"]["daysUntilDecay"].as_i64()?;
-        Some(u32::try_from(days).ok())
+    let banked_days = |queue_type: &str| {
+        let Some(queue) = queue(queue_type).filter(|queue| decays(queue)) else { return QueueDecay::NoDecay };
+        let Some(days) = queue["warnings"]["daysUntilDecay"].as_i64() else { return QueueDecay::Unavailable };
+        u32::try_from(days).map_or(QueueDecay::NoDecay, QueueDecay::Banked)
     };
-    let solo = banked_days("RANKED_SOLO_5x5")?;
-    let flex = banked_days("RANKED_FLEX_SR")?;
+    let solo = banked_days("RANKED_SOLO_5x5");
+    let flex = banked_days("RANKED_FLEX_SR");
+    if matches!(
+        (solo, flex),
+        // Still loading: nothing has its count yet.
+        (QueueDecay::Unavailable, QueueDecay::Unavailable | QueueDecay::NoDecay)
+            | (QueueDecay::NoDecay, QueueDecay::Unavailable)
+    ) {
+        return None;
+    }
     let games = ["RANKED_SOLO_5x5", "RANKED_FLEX_SR"]
         .into_iter()
         .filter_map(queue)
@@ -1090,13 +1115,15 @@ fn decay_from_ranked_stats(body: &serde_json::Value, read_at: u64) -> Option<Dec
         .map(|queue| queue["wins"].as_u64().unwrap_or(0) + queue["losses"].as_u64().unwrap_or(0))
         .reduce(|solo, flex| solo + flex)
         .and_then(|games| u32::try_from(games).ok());
-    Some(DecayReading::Ranked(Decay {
-        read_at,
-        seen_at: read_at,
+    let flex_decay_limit = match flex {
+        QueueDecay::Banked(_) => queue("RANKED_FLEX_SR").and_then(days_until_below_diamond),
+        _ => None,
+    };
+    Some(DecayReading::Ranked(RankedDecayReading {
+        observation: DecayObservation { read_at, seen_at: read_at, games },
         solo,
         flex,
-        flex_decay_limit: flex.and(queue("RANKED_FLEX_SR")).and_then(days_until_below_diamond),
-        games,
+        flex_decay_limit,
     }))
 }
 
@@ -1845,7 +1872,12 @@ mod tests {
         assert_eq!(
             ranked(body),
             // TFT games do not bank League days.
-            Decay { read_at: 1_000, seen_at: 1_000, solo: Some(9), flex: Some(0), flex_decay_limit: Some(10), games: Some(100) }
+            RankedDecayReading {
+                observation: DecayObservation { read_at: 1_000, seen_at: 1_000, games: Some(100) },
+                solo: QueueDecay::Banked(9),
+                flex: QueueDecay::Banked(0),
+                flex_decay_limit: Some(10),
+            }
         );
 
         // Riot reports a number for every queue; below Diamond it means nothing.
@@ -1854,14 +1886,13 @@ mod tests {
             queue("RANKED_FLEX_SR", "", "NA", 0, 0),
         ]});
         let decay = ranked(body);
-        assert_eq!((decay.solo, decay.flex, decay.flex_decay_limit), (None, None, None));
-        assert!(!decay.applies());
+        assert_eq!((decay.solo, decay.flex, decay.flex_decay_limit), (QueueDecay::NoDecay, QueueDecay::NoDecay, None));
 
         // A negative count does not decay, and tiers match in any case.
         let body = json!({"queues": [queue("RANKED_SOLO_5x5", "grandmaster", "NA", 300, -1)]});
-        assert_eq!(ranked(body).solo, None);
+        assert_eq!(ranked(body).solo, QueueDecay::NoDecay);
         let body = json!({"queues": [queue("RANKED_SOLO_5x5", "grandmaster", "NA", 300, 14)]});
-        assert_eq!(ranked(body).solo, Some(14));
+        assert_eq!(ranked(body).solo, QueueDecay::Banked(14));
     }
 
     #[test]
@@ -1903,12 +1934,53 @@ mod tests {
         ]});
         assert_eq!(
             decay_from_ranked_stats(&body, 7),
-            Some(DecayReading::Ranked(Decay {
-                read_at: 7, seen_at: 7, solo: Some(3), flex: None, flex_decay_limit: None,
+            Some(DecayReading::Ranked(RankedDecayReading {
                 // An unranked Flex queue without a record does not hide the games played.
-                games: Some(210),
+                observation: DecayObservation { read_at: 7, seen_at: 7, games: Some(210) },
+                solo: QueueDecay::Banked(3),
+                flex: QueueDecay::NoDecay,
+                flex_decay_limit: None,
             }))
         );
+    }
+
+    #[test]
+    fn a_diamond_flex_rank_without_a_count_does_not_hold_back_solo_duo() {
+        use serde_json::json;
+
+        // Shape a live League client returned (December 2026) for an account
+        // that is Master in Solo/Duo and Diamond III in Flex: Riot sends no
+        // warnings at all for the Flex rank. Treating that as "still loading"
+        // discarded every reading, so the card kept counting down from an old
+        // one while the client said 14 days.
+        let body = json!({"queues": [
+            {"queueType": "RANKED_SOLO_5x5", "tier": "MASTER", "division": "NA", "leaguePoints": 1121,
+             "wins": 526, "losses": 477, "warnings": {
+                "daysUntilDecay": 14, "demotionWarning": 0, "displayDecayWarning": false,
+                "timeUntilInactivityStatusChanges": -1,
+            }},
+            {"queueType": "RANKED_FLEX_SR", "tier": "DIAMOND", "division": "III", "leaguePoints": 83,
+             "wins": 101, "losses": 83, "warnings": null},
+            {"queueType": "RANKED_PREMADE_5x5", "tier": "EMERALD", "division": "I", "leaguePoints": 0,
+             "wins": 0, "losses": 1, "warnings": null},
+        ]});
+        assert_eq!(
+            decay_from_ranked_stats(&body, 7),
+            Some(DecayReading::Ranked(RankedDecayReading {
+                observation: DecayObservation { read_at: 7, seen_at: 7, games: Some(1187) },
+                solo: QueueDecay::Banked(14),
+                flex: QueueDecay::Unavailable,
+                flex_decay_limit: None,
+            }))
+        );
+        // The same holds the other way round.
+        let body = json!({"queues": [
+            {"queueType": "RANKED_SOLO_5x5", "tier": "DIAMOND", "division": "I", "warnings": null},
+            {"queueType": "RANKED_FLEX_SR", "tier": "DIAMOND", "division": "II", "leaguePoints": 40,
+             "warnings": {"daysUntilDecay": 21}},
+        ]});
+        let Some(DecayReading::Ranked(decay)) = decay_from_ranked_stats(&body, 7) else { panic!("{body}") };
+        assert_eq!((decay.solo, decay.flex), (QueueDecay::Unavailable, QueueDecay::Banked(21)));
     }
 
     #[test]

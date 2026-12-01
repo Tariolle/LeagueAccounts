@@ -220,7 +220,7 @@ test("account collection, client frames and silent motion", { timeout: 180000 },
       assert.deepEqual([decay["Lux Main"].label, decay["Lux Main"].urgency], ["Decay in 2d", "is-soon"]);
       assert.deepEqual([decay["Arcane Scholar"].label, decay["Arcane Scholar"].urgency], ["Decaying", "is-decaying"]);
       const [queues, rules, read] = decay["Lux Main"].tooltip.split("\n");
-      assert.equal(queues, "Banked days before decay: Solo/Duo 2 · Flex 12");
+      assert.equal(queues, "Banked days before decay: Solo/Duo 2 · Flex 11");
       assert.match(rules, /7 days in Diamond \(up to 28\) or 1 day in Master and above \(up to 14\)/);
       assert.match(read, /^Read from the League client on .+\. Games played while League Accounts was closed/);
       await page.hover("#accounts .chip-decay.is-soon");

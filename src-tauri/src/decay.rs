@@ -7,8 +7,8 @@
 
 use crate::refresh::Shared;
 use crate::views::account_view;
-use leagueaccounts::models::{Account, Decay};
-use leagueaccounts::riot_client::{self, DecayReading};
+use leagueaccounts::models::{Account, Decay, DecayObservation};
+use leagueaccounts::riot_client::{self, DecayReading, QueueDecay, RankedDecayReading};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -46,8 +46,7 @@ pub fn spawn_watcher(app: AppHandle, shared: Arc<Shared>) {
             let decay = match reading {
                 DecayReading::Ranked(decay) => {
                     no_tier = NoTier::default();
-                    // A rank that cannot decay (below Diamond) clears an earlier reading.
-                    decay.applies().then_some(decay)
+                    Some(decay)
                 }
                 DecayReading::NoTier if no_tier.confirmed(&username, Instant::now()) => None,
                 DecayReading::NoTier => continue,
@@ -81,7 +80,7 @@ impl NoTier {
 /// Store what the client reported for the account signed in as `username`.
 /// Only an update is saved and sent to the interface, and nothing once the
 /// app has started to exit.
-fn remember(app: &AppHandle, shared: &Shared, username: &str, decay: Option<Decay>) {
+fn remember(app: &AppHandle, shared: &Shared, username: &str, decay: Option<RankedDecayReading>) {
     // Admitted like a refresh, so an exit or an update install waits for the save.
     let Some(_guard) = shared.login.try_start_refresh(false) else { return };
     let Ok(mut manager) = shared.manager.lock() else { return };
@@ -113,22 +112,58 @@ fn signed_in_account(accounts: &[Account], username: &str) -> Option<usize> {
 
 /// What to store once the client reported `read`, or `None` when the stored
 /// reading needs no update.
-///
-/// Unchanged banked days keep the stored `read_at`, so the countdown starts
-/// from when the bank last changed rather than restarting every minute. A
-/// ranked game played since restarts it even when the count is the same (the
-/// game banked back the day the night took). Without a game, an unchanged
-/// count a day later is not trusted over the card's countdown: a client left
-/// open may keep answering with the count it loaded.
-fn updated(stored: Option<Decay>, read: Option<Decay>) -> Option<Option<Decay>> {
-    match (stored, read) {
-        (Some(stored), Some(read)) if stored.same_days(&read) && !stored.games_played_before(&read) => {
-            (read.seen_at.saturating_sub(stored.seen_at) >= SEEN_REFRESH_MS)
-                .then_some(Some(Decay { read_at: stored.read_at, ..read }))
+fn updated(stored: Option<Decay>, read: Option<RankedDecayReading>) -> Option<Option<Decay>> {
+    let next = read.and_then(|read| {
+        let solo = update_queue(
+            stored.and_then(|decay| Some((decay.solo?, decay.observation))),
+            read.solo,
+            read.observation,
+        );
+        let flex = update_queue(
+            stored.and_then(|decay| Some((decay.flex?, decay.flex_observation()))),
+            read.flex,
+            read.observation,
+        );
+        let observation = solo.or(flex)?.1;
+        Some(Decay {
+            observation,
+            solo: solo.map(|(days, _)| days),
+            flex: flex.map(|(days, _)| days),
+            flex_decay_limit: if read.flex == QueueDecay::Unavailable {
+                stored.and_then(|decay| decay.flex_decay_limit)
+            } else {
+                read.flex_decay_limit
+            },
+            flex_observation: flex.map(|(_, flex)| flex).filter(|flex| *flex != observation),
+        })
+    });
+    (next != stored).then_some(next)
+}
+
+/// Keep counting down from the last change in banked days, or from the last
+/// game if it banked back the day that elapsed. An unavailable queue keeps its
+/// entire previous observation and a queue that cannot decay is cleared.
+fn update_queue(
+    stored: Option<(u32, DecayObservation)>,
+    days: QueueDecay,
+    read: DecayObservation,
+) -> Option<(u32, DecayObservation)> {
+    let days = match days {
+        QueueDecay::Unavailable => return stored,
+        QueueDecay::NoDecay => return None,
+        QueueDecay::Banked(days) => days,
+    };
+    if let Some((previous_days, previous)) = stored {
+        if days == previous_days && !previous.games_played_before(read) {
+            let observation = if read.seen_at.saturating_sub(previous.seen_at) >= SEEN_REFRESH_MS {
+                DecayObservation { read_at: previous.read_at, ..read }
+            } else {
+                previous
+            };
+            return Some((days, observation));
         }
-        (None, None) => None,
-        (_, read) => Some(read),
     }
+    Some((days, read))
 }
 
 #[cfg(test)]
@@ -157,16 +192,38 @@ mod tests {
     }
 
     fn decay(read_at: u64, seen_at: u64, solo: Option<u32>, flex: Option<u32>) -> Option<Decay> {
-        Some(Decay { read_at, seen_at, solo, flex, flex_decay_limit: None, games: Some(40) })
+        Some(Decay {
+            observation: DecayObservation { read_at, seen_at, games: Some(40) },
+            solo,
+            flex,
+            flex_decay_limit: None,
+            flex_observation: None,
+        })
+    }
+
+    fn reading(now: u64, solo: QueueDecay, flex: QueueDecay) -> RankedDecayReading {
+        RankedDecayReading {
+            observation: DecayObservation { read_at: now, seen_at: now, games: Some(40) },
+            solo,
+            flex,
+            flex_decay_limit: None,
+        }
     }
 
     #[test]
     fn a_change_in_banked_days_restarts_the_countdown() {
+        use QueueDecay::{Banked, NoDecay};
+
         let stored = decay(1_000, 1_000, Some(9), None);
-        assert_eq!(updated(stored, decay(2_000, 2_000, Some(8), None)), Some(decay(2_000, 2_000, Some(8), None)));
-        assert_eq!(updated(stored, decay(2_000, 2_000, Some(9), Some(14))), Some(decay(2_000, 2_000, Some(9), Some(14))));
+        assert_eq!(updated(stored, Some(reading(2_000, Banked(8), NoDecay))), Some(decay(2_000, 2_000, Some(8), None)));
+        let both = reading(2_000, Banked(9), Banked(14));
+        assert_eq!(updated(stored, Some(both)), Some(Some(Decay {
+            flex_observation: Some(both.observation),
+            ..decay(1_000, 1_000, Some(9), Some(14)).unwrap()
+        })));
         // Reaching Diamond starts a reading; dropping below it clears one.
-        assert_eq!(updated(None, decay(2_000, 2_000, Some(28), None)), Some(decay(2_000, 2_000, Some(28), None)));
+        assert_eq!(updated(None, Some(reading(2_000, Banked(28), NoDecay))), Some(decay(2_000, 2_000, Some(28), None)));
+        assert_eq!(updated(stored, Some(reading(2_000, NoDecay, NoDecay))), Some(None));
         assert_eq!(updated(stored, None), Some(None));
         assert_eq!(updated(None, None), None);
     }
@@ -174,7 +231,7 @@ mod tests {
     #[test]
     fn unchanged_days_keep_the_countdown_start_until_a_game_is_played() {
         let stored = decay(1_000, 1_000, Some(9), None);
-        let at = |now| decay(now, now, Some(9), None);
+        let at = |now| Some(reading(now, QueueDecay::Banked(9), QueueDecay::NoDecay));
         // Read again a minute later: nothing to save.
         assert_eq!(updated(stored, at(1_000 + 60_000)), None);
         // Read again later that day: only the last-read time moves.
@@ -186,13 +243,41 @@ mod tests {
         let days_later = 1_000 + 3 * DAY_MS;
         assert_eq!(updated(stored, at(days_later)), Some(decay(1_000, days_later, Some(9), None)));
         // A game banked back the night's day: same count, new start.
-        let played = Some(Decay { games: Some(41), ..at(1_000 + DAY_MS).unwrap() });
-        assert_eq!(updated(stored, played), Some(played));
+        let mut played = at(1_000 + DAY_MS).unwrap();
+        played.observation.games = Some(41);
+        let reset = Some(Decay { observation: played.observation, ..stored.unwrap() });
+        assert_eq!(updated(stored, Some(played)), Some(reset));
         // A reading saved before `seen_at` and `games` existed gets them, and
         // an unknown game count is not taken as a game.
-        let old = Some(Decay { seen_at: 0, games: None, ..stored.unwrap() });
+        let old = Some(Decay {
+            observation: DecayObservation { read_at: 1_000, seen_at: 0, games: None },
+            ..stored.unwrap()
+        });
         assert_eq!(updated(old, at(later)), Some(decay(1_000, later, Some(9), None)));
         assert_eq!(updated(old, at(days_later)), Some(decay(1_000, days_later, Some(9), None)));
+    }
+
+    #[test]
+    fn partial_readings_update_only_the_queue_with_a_count() {
+        use QueueDecay::{Banked, Unavailable};
+
+        let stored = Decay {
+            flex_decay_limit: Some(5),
+            ..decay(1_000, 1_000, Some(9), Some(1)).unwrap()
+        };
+        let now = 1_000 + DAY_MS;
+        let solo = reading(now, Banked(9), Unavailable);
+        let next = updated(Some(stored), Some(solo)).flatten().unwrap();
+        assert_eq!(next.solo, Some(9));
+        assert_eq!((next.observation.read_at, next.observation.seen_at), (1_000, now));
+        assert_eq!((next.flex, next.flex_decay_limit), (Some(1), Some(5)));
+        assert_eq!(next.flex_observation(), stored.observation);
+
+        let flex = reading(now + DAY_MS, Unavailable, Banked(7));
+        let next = updated(Some(next), Some(flex)).flatten().unwrap();
+        assert_eq!(next.observation.read_at, 1_000);
+        assert_eq!(next.observation.seen_at, now);
+        assert_eq!((next.flex, next.flex_observation()), (Some(7), flex.observation));
     }
 
     #[test]

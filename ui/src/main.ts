@@ -4,7 +4,7 @@ import "./login.css";
 import "./league.css";
 import "./client-controls.css";
 
-import { ApiError, accountLabel, api, events, keyId, keyOf, parseAccountLine, type AccountView, type Ban, type Key, type LocaleOption, type Schedule, type Settings, type UpdateAccount } from "./api";
+import { ApiError, accountLabel, api, events, keyId, keyOf, parseAccountLine, type AccountView, type Ban, type Decay, type DecayObservation, type Key, type LocaleOption, type Schedule, type Settings, type UpdateAccount } from "./api";
 import { openLoginOverlay, type LoginOverlay } from "./login";
 import { LANGUAGES, applyStatic, asLang, en, errorText, fromBrowser, lang, localeTag, localizeRank, needsLanguageChoice, setLang, t, tierName, useLang, type Lang, type MessageKey } from "./i18n";
 import { $, closeMenu, contextMenu, esc, fragment, leave, modal, reducedMotion, toast } from "./dom";
@@ -174,11 +174,10 @@ interface DecayLeft {
  * client, so this is an estimate until the client is open on that account
  * again, accurate to about a day (Riot's nightly check runs at its own hour).
  */
-function decayLeft(account: AccountView): DecayLeft | null {
-  const decay = account.decay;
-  if (!decay) return null;
-  const elapsed = Math.max(0, Math.floor((Date.now() - decay.readAt) / DAY_MS));
-  const left = (days: number | null) => (days == null ? null : Math.max(0, days - elapsed));
+function decayLeft(account: AccountView, decay: Decay): DecayLeft | null {
+  const now = Date.now();
+  const elapsed = (readAt: number) => Math.max(0, Math.floor((now - readAt) / DAY_MS));
+  const flexElapsed = elapsed((decay.flexObservation ?? decay).readAt);
   // A Solo/Duo rank OP.GG shows below Diamond since the reading can no longer
   // decay (decay itself demotes out of Diamond). An OP.GG rank older than the
   // reading is not trusted over it: OP.GG lags behind a promotion. Flex has no
@@ -187,38 +186,43 @@ function decayLeft(account: AccountView): DecayLeft | null {
   const solo = rankOf(account, "lol");
   const provenance = account.rankProvenance;
   const rankAt = provenance?.sourceUpdatedAt ?? provenance?.fetchedAt ?? 0;
-  const soloDecays = (lastRead(decay) ?? 0) > rankAt || !isRanked(solo) || DECAY_TIERS.has(normalizeTier(solo.tier));
-  const flexDecays = decay.flex != null && elapsed - decay.flex <= (decay.flexDecayLimit ?? FLEX_DECAY_DAYS);
-  const result = { solo: soloDecays ? left(decay.solo) : null, flex: flexDecays ? left(decay.flex) : null };
+  const soloDecays = lastRead(decay) > rankAt || !isRanked(solo) || DECAY_TIERS.has(normalizeTier(solo.tier));
+  const result = {
+    solo: soloDecays && decay.solo != null ? Math.max(0, decay.solo - elapsed(decay.readAt)) : null,
+    flex: decay.flex != null && flexElapsed - decay.flex <= (decay.flexDecayLimit ?? FLEX_DECAY_DAYS)
+      ? Math.max(0, decay.flex - flexElapsed) : null,
+  };
   const known = [result.solo, result.flex].filter((days): days is number => days != null);
   return known.length ? { ...result, soonest: Math.min(...known) } : null;
 }
 
 /** When the League client last reported this reading; older saves only know when it changed. */
-const lastRead = (decay: AccountView["decay"]): number | undefined =>
-  decay ? Math.max(decay.readAt, decay.seenAt) : undefined;
+const lastRead = (observation: DecayObservation): number =>
+  Math.max(observation.readAt, observation.seenAt);
 
 /** Explain the countdown: what each queue has left, how decay works and how fresh the count is. */
-function decayDetail(account: AccountView, left: DecayLeft): string {
+function decayDetail(decay: Decay, left: DecayLeft): string {
   const queues = [
     left.solo == null ? "" : t("decay.solo", { d: left.solo }),
     left.flex == null ? "" : t("decay.flex", { d: left.flex }),
   ].filter(Boolean).join(" · ");
+  const observation = left.flex === left.soonest && left.solo !== left.soonest
+    ? decay.flexObservation ?? decay : decay;
   return [
     t("decay.banked", { queues }),
     t("decay.rules", { diamond: tierName("Diamond"), master: tierName("Master") }),
-    t("decay.read", { date: dateTime(lastRead(account.decay) ?? Date.now()) }),
+    t("decay.read", { date: dateTime(lastRead(observation)) }),
   ].join("\n");
 }
 
 function decayChip(account: AccountView): string {
-  if (state.mode !== "lol") return "";
-  const left = decayLeft(account);
+  if (state.mode !== "lol" || !account.decay) return "";
+  const left = decayLeft(account, account.decay);
   if (!left) return "";
   const decaying = left.soonest === 0;
   const urgency = decaying ? " is-decaying" : left.soonest <= 3 ? " is-soon" : "";
   const label = decaying ? t("decay.now") : t("decay.chip", { d: left.soonest });
-  return `<span class="chip chip-decay${urgency}" data-tooltip="${esc(decayDetail(account, left))}">${icon("clock", 11)}${esc(label)}</span>`;
+  return `<span class="chip chip-decay${urgency}" data-tooltip="${esc(decayDetail(account.decay, left))}">${icon("clock", 11)}${esc(label)}</span>`;
 }
 
 function cardInner(account: AccountView, pending: boolean): string {

@@ -155,18 +155,22 @@ export interface Ban {
   until: number | null;
 }
 
-/** Banked days before each queue starts losing LP, as the League client reported them. Null for a queue that does not decay. */
-export interface Decay {
-  /** Unix ms the countdown starts from: when these days were first reported, or confirmed a day or more later. */
+export interface DecayObservation {
+  /** Unix ms the countdown starts from: when the banked days last changed or a game was played. */
   readAt: number;
   /** Unix ms the client last reported these days; 0 in older saves. */
   seenAt: number;
+  games?: number | null;
+}
+
+/** Banked days before each queue starts losing LP, as the League client reported them. */
+export interface Decay extends DecayObservation {
   solo: number | null;
   flex: number | null;
   /** Days the Flex rank can lose LP once out of days before it surely leaves Diamond; absent in older saves. */
   flexDecayLimit?: number | null;
-  /** Ranked Solo/Duo and Flex games played so far; absent in older saves. */
-  games?: number | null;
+  /** Flex's observation when it differs from Solo/Duo's. */
+  flexObservation?: DecayObservation;
 }
 
 export const accountLabel = (account: AccountView): string => account.name || account.accountId;
