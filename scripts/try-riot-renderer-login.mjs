@@ -202,9 +202,17 @@ async function loginAttempt(account) {
     const script = [...document.scripts].find(s => new URL(s.src || location.href).pathname.endsWith("/renderer.js"));
     if (!script) return false;
     const source = await (await fetch(script.src)).text();
-    const exportName = source.slice(-30000).match(/getBinding as ([\w$]+)/)?.[1];
+    // Older clients export getBinding from renderer.js; newer ones import it from a chunk.
+    let url = script.src;
+    let exportName = source.slice(-30000).match(/getBinding as ([\w$]+)/)?.[1];
+    for (const [, names, from] of exportName ? [] : source.matchAll(/import\s*\{([^}]*)\}\s*from\s*["']([^"']+)["']/g)) {
+      for (const specifier of names.split(",")) {
+        const [imported, local = imported] = specifier.trim().split(/\s+as\s+/);
+        if (!exportName && local === "getBinding") [url, exportName] = [new URL(from, script.src).href, imported];
+      }
+    }
     if (!exportName) return false;
-    const module = await import(script.src);
+    const module = await import(url);
     const binding = module[exportName]();
     const original = binding.post;
     binding.post = async function(route, body, ...rest) {
