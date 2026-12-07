@@ -269,27 +269,37 @@ button:focus-visible, a:focus-visible { color: #f0e6d2; }
 .toast { border-radius: 0; background: #0d1e2b; border-color: #53636a; }
 .toast-icon, .toast-close { border-radius: 0; }
 .login-overlay { background: linear-gradient(90deg, #061019e8, #061019ed), url('/league/backgrounds/collection.jpg') center / cover; backdrop-filter: blur(8px); overflow-y: auto; padding: 30px; }
-.login-stage { width: min(900px,100%); display: grid; grid-template-columns: minmax(220px,.9fr) minmax(320px,1.1fr); column-gap: 62px; align-items: center; }
-.login-identity { align-self: center; text-align: center; }
-.login-orbit { width: 280px; height: 220px; margin: 0 auto 10px; background: radial-gradient(ellipse, #c8aa6e0b, transparent 68%); }
+/* One centred composition: the crest and who is signing in, then the steps
+   as a horizontal track across the width. */
+.login-stage { width: min(820px,100%); display: flex; flex-direction: column; align-items: center; gap: 34px; }
+.login-identity { text-align: center; }
+.login-orbit { width: 340px; height: 230px; margin: 0 auto 8px; background: radial-gradient(ellipse, #c8aa6e0d, transparent 68%); }
 .login-emblem { animation: none; filter: none; }
-.login-emblem .emblem { --emblem-size: 240px !important; }
+.login-emblem .emblem { --emblem-size: 290px !important; }
 /* The animation fills only the middle of its canvas: oversize it so the drawing matches the crest it gives way to. */
-.login-loader { position: absolute; top: 50%; left: 50%; translate: -50% -50%; width: 520px; aspect-ratio: 1; pointer-events: none; }
-.login-title { font-size: 27px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: #f0e6d2; }
-.login-account { color: #bfac83; margin: 12px 0 0; font-size: 16px; }
-.login-details { border-left: 1px solid #c8aa6e36; padding-left: 35px; }
-/* The rows keep their inset for the active highlight but bleed out by it, so
-   icons line up with the progress bar, message and buttons on one edge. */
-.login-steps { width: calc(100% + 20px); margin-inline: -10px; }
-.login-steps li { border-radius: 0; padding: 8px 10px; font-size: 13px; }
-.login-steps li.active { background: linear-gradient(90deg, #c8aa6e14, transparent); color: #e7d8b4; }
-.login-steps li.done .step-icon { background: #24524c; color: #9cdbcd; }
+.login-loader { position: absolute; top: 50%; left: 50%; translate: -50% -50%; width: 600px; aspect-ratio: 1; pointer-events: none; }
+.login-title { font-size: 30px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: #f0e6d2; }
+.login-account { color: #bfac83; margin: 10px 0 0; font-size: 16px; }
+.login-details { width: 100%; display: flex; flex-direction: column; align-items: center; }
+/* The steps draw the progress, so the bar is kept only for assistive technology. */
+.login-progress { position: absolute; width: 1px; height: 1px; margin: 0; padding: 0; border: 0; overflow: hidden; clip-path: inset(50%); }
+.login-steps { flex-direction: row; gap: 0; width: 100%; }
+.login-steps li { --node: 24px; position: relative; flex: 1 1 0; min-width: 0; flex-direction: column; justify-content: flex-start; gap: 12px; padding: 0 8px; background: none; font-size: 13px; line-height: 1.35; text-align: center; }
+/* The track between two nodes, lit once the later node is reached. */
+.login-steps li + li::before { content: ''; position: absolute; top: calc(var(--node) / 2 - 1px); left: calc(-50% + var(--node) / 2 + 8px); right: calc(50% + var(--node) / 2 + 8px); height: 2px; background: #c8aa6e26; transition: background .3s; }
+.login-steps li:is(.active, .done)::before { background: linear-gradient(90deg, #785a28, #c8aa6e); }
+.login-steps li.error::before { background: linear-gradient(90deg, #785a28, #f05252aa); }
+.login-overlay .login-steps .step-icon { width: var(--node); height: var(--node); border: 1px solid #785a2899; background: #010a13; }
+.login-overlay .login-steps li.done .step-icon { border-color: #c8aa6e; background: #010a13; color: #c8aa6e; }
+.login-overlay .login-steps li.active .step-icon { border: 0; }
+.login-overlay .login-steps li.error .step-icon { border-color: transparent; background: var(--danger); color: #fff; }
+.login-steps li.active { background: none; color: #f0e6d2; }
+.login-steps li.done { color: #a09b8c; }
 .login-overlay.is-success .login-title { color: #bde6d6; }
 .login-overlay:is(.is-success, .is-info, .is-error) .login-emblem { animation: crest-settle .5s var(--ease) both; }
-.login-message { text-align: left; font-size: 13px; }
-.login-update { text-align: left; }
-.login-actions { justify-content: flex-end; }
+.login-message { max-width: 520px; text-align: center; font-size: 13px; }
+.login-update { margin-top: 18px; text-align: center; }
+.login-actions { justify-content: center; margin-top: 26px; }
 @keyframes crest-settle { from { opacity: .5; transform: translateY(5px); } }
 @media (max-width: 1180px) {
   .shell { grid-template-columns: 204px minmax(0,1fr); }
@@ -308,9 +318,10 @@ button:focus-visible, a:focus-visible { color: #f0e6d2; }
   .dist-row { padding-top: 3px; padding-bottom: 3px; }
   .side-link { padding-top: 5px; padding-bottom: 5px; }
   .collection-header { padding-top: 23px; padding-bottom: 20px; }
-  .login-orbit { height: 185px; }
+  .login-stage { gap: 22px; }
+  .login-orbit { height: 160px; }
+  .login-emblem .emblem { --emblem-size: 210px !important; }
   .login-loader { width: 440px; }
-  .login-steps li { padding-top: 5px; padding-bottom: 5px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .main { scroll-behavior: auto; }
@@ -334,11 +345,10 @@ button:focus-visible, a:focus-visible { color: #f0e6d2; }
   .accounts.list .card { grid-template-columns: minmax(125px,1fr) minmax(165px,1fr) auto; gap: 9px; padding: 9px; }
   .accounts.list .card-actions .btn-play { font-size: 10px; padding: 0 8px; }
   .accounts.list .card-actions .btn-play .icon { display: none; }
-  .login-stage { grid-template-columns: minmax(0,1fr); gap: 24px; width: 440px; max-width: 100%; }
-  .login-orbit { height: 110px; margin-bottom: 10px; }
-  .login-emblem .emblem { --emblem-size: 130px !important; }
-  .login-loader { width: 280px; }
-  .login-details { padding-left: 0; border: 0; }
+  .login-orbit { width: 240px; height: 140px; margin-bottom: 6px; }
+  .login-emblem .emblem { --emblem-size: 180px !important; }
+  .login-loader { width: 380px; }
+  .login-steps li { padding: 0 4px; font-size: 12px; }
 }
 
 .card-rank .emblem { --emblem-size: 116px !important; }
