@@ -18,29 +18,75 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          # The merge commit and its base, to list what a pull request changes.
+          fetch-depth: 2
+      # `check` is a required status, so it must always report. A change that
+      # touches only Markdown or docs/ (README, screenshots) passes without
+      # building; anything else, or an unknown range, runs everything.
+      - name: Detect code changes
+        id: changes
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          base=""
+          if [ "$EVENT" = "pull_request" ]; then
+            base="HEAD^1"
+          elif [ "$EVENT" = "push" ] && [ -n "$BEFORE" ] && [ "$BEFORE" != "0000000000000000000000000000000000000000" ]; then
+            git fetch --quiet --depth=1 origin "$BEFORE" && base="$BEFORE"
+          fi
+          code=true
+          if [ -n "$base" ] && files=$(git diff --name-only "$base" HEAD); then
+            echo "Changed files:"
+            echo "$files"
+            if [ -n "$files" ] && ! grep -qvE '(^docs/|\.md$)' <<< "$files"; then
+              code=false
+              echo "::notice::Only Markdown or docs/ changed: skipping the build and tests."
+            fi
+          fi
+          echo "code=$code" >> "$GITHUB_OUTPUT"
       # Node from mise.toml; Rust comes from rustup below.
       - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        if: steps.changes.outputs.code == 'true'
         with:
           install_args: node
       - uses: actions/cache@v5
+        if: steps.changes.outputs.code == 'true'
         with:
           path: ~/AppData/Local/npm-cache
           key: npm-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
           restore-keys: npm-${{ runner.os }}-
       - name: Install stable Rust and Clippy
+        if: steps.changes.outputs.code == 'true'
         run: rustup toolchain install stable --profile minimal --component clippy
+      # Compiled dependencies for the test, Clippy and release profiles. Only
+      # main saves the cache; pull requests restore it. The Release workflow
+      # stays uncached, so nothing from here reaches a published executable.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: steps.changes.outputs.code == 'true'
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install frontend dependencies
+        if: steps.changes.outputs.code == 'true'
         run: npm ci
       # The Tauri shell embeds ../dist at compile time, so build the UI first.
       - name: Type-check and build the UI
+        if: steps.changes.outputs.code == 'true'
         run: npm run build
       - name: Renderer authentication regressions
+        if: steps.changes.outputs.code == 'true'
         run: npm test
       - name: Account interface and motion regressions
+        if: steps.changes.outputs.code == 'true'
         run: npm run test:ui
       - name: Unit and regression tests
+        if: steps.changes.outputs.code == 'true'
         run: cargo +stable test --locked --workspace --all-targets
       - name: Clippy
+        if: steps.changes.outputs.code == 'true'
         run: cargo +stable clippy --locked --workspace --all-targets -- -D warnings
       - name: Release build
+        if: steps.changes.outputs.code == 'true'
         run: npx tauri build --no-bundle
