@@ -16,13 +16,13 @@ test("updates: offer, install on request, restart on request", { timeout: 120000
     });
     return page;
   };
-  async function launch(scene) {
+  async function launch(scene, lang = "en") {
     const page = watch(await demo.browser.newPage());
     await page.setViewport({ width: 1360, height: 860, deviceScaleFactor: 1 });
-    await page.evaluateOnNewDocument(() => {
+    await page.evaluateOnNewDocument(code => {
       localStorage.clear();
-      localStorage.setItem("leagueaccounts.dev.lang", "en");
-    });
+      localStorage.setItem("leagueaccounts.dev.lang", code);
+    }, lang);
     await page.goto(`${demo.base}?scene=${scene}`, { waitUntil: "domcontentloaded" });
     await page.waitForSelector("body.ready #accounts > .card");
     return page;
@@ -113,6 +113,21 @@ test("updates: offer, install on request, restart on request", { timeout: 120000
         await page.click(".modal [data-check-update]");
         await page.waitForFunction(() => /Version 3\.1\.0 is available/.test(document.querySelector(".update-result").textContent));
         await page.waitForSelector('.update-banner [data-update="install"]');
+      } finally {
+        await page.close();
+      }
+    });
+
+    // "zhTw" is not a BCP-47 tag: handed to Intl it threw, which broke both
+    // the download size and the Settings page (#61).
+    await t.test("Traditional Chinese can download an update and open Settings", async () => {
+      const page = await launch("update", "zhTw");
+      try {
+        await page.click('.update-banner [data-update="install"]');
+        await page.waitForSelector(".update-banner[data-update-progress]");
+        await page.waitForFunction(() => /\d\.\d \/ 14\.0 MB/.test(document.querySelector(".update-progress-detail").textContent));
+        await page.click('.side-link[data-action="settings"]');
+        await page.waitForSelector('.modal [name="autoUpdate"]');
       } finally {
         await page.close();
       }

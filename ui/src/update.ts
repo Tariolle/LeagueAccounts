@@ -4,7 +4,7 @@
 // falls back to the release page.
 import { ApiError, api, events, type UpdateStatus } from "./api";
 import { $, esc, fragment, leave, toast } from "./dom";
-import { errorText, lang, t } from "./i18n";
+import { errorText, localeTag, t } from "./i18n";
 import { icon } from "./icons";
 
 type Kind = "offer" | "manual" | "progress" | "ready";
@@ -48,7 +48,7 @@ function kindOf(status: UpdateStatus): Kind | null {
 }
 
 const megabytes = (bytes: number): string =>
-  new Intl.NumberFormat(lang(), { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(bytes / 1048576);
+  new Intl.NumberFormat(localeTag(), { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(bytes / 1048576);
 
 const closeButton = (): string =>
   `<button class="icon-btn" data-update="close" aria-label="${esc(t("common.close"))}" data-tooltip="${esc(t("common.close"))}">${icon("x")}</button>`;

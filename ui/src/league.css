@@ -271,7 +271,7 @@ button:focus-visible, a:focus-visible { color: #f0e6d2; }
 .login-overlay { background: linear-gradient(90deg, #061019e8, #061019ed), url('/league/backgrounds/collection.jpg') center / cover; backdrop-filter: blur(8px); overflow-y: auto; padding: 30px; }
 .login-stage { width: min(900px,100%); display: grid; grid-template-columns: minmax(220px,.9fr) minmax(320px,1.1fr); column-gap: 62px; align-items: center; }
 .login-identity { align-self: center; text-align: center; }
-.login-orbit { width: 280px; height: 220px; margin: 0 auto 22px; background: radial-gradient(ellipse, #c8aa6e0b, transparent 68%); }
+.login-orbit { width: 280px; height: 220px; margin: 0 auto 10px; background: radial-gradient(ellipse, #c8aa6e0b, transparent 68%); }
 .login-emblem { animation: none; filter: none; }
 .login-emblem .emblem { --emblem-size: 240px !important; }
 /* The animation fills only the middle of its canvas: oversize it so the drawing matches the crest it gives way to. */
@@ -279,12 +279,16 @@ button:focus-visible, a:focus-visible { color: #f0e6d2; }
 .login-title { font-size: 27px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: #f0e6d2; }
 .login-account { color: #bfac83; margin: 12px 0 0; font-size: 16px; }
 .login-details { border-left: 1px solid #c8aa6e36; padding-left: 35px; }
+/* The rows keep their inset for the active highlight but bleed out by it, so
+   icons line up with the progress bar, message and buttons on one edge. */
+.login-steps { width: calc(100% + 20px); margin-inline: -10px; }
 .login-steps li { border-radius: 0; padding: 8px 10px; font-size: 13px; }
 .login-steps li.active { background: linear-gradient(90deg, #c8aa6e14, transparent); color: #e7d8b4; }
 .login-steps li.done .step-icon { background: #24524c; color: #9cdbcd; }
 .login-overlay.is-success .login-title { color: #bde6d6; }
 .login-overlay:is(.is-success, .is-info, .is-error) .login-emblem { animation: crest-settle .5s var(--ease) both; }
 .login-message { text-align: left; font-size: 13px; }
+.login-update { text-align: left; }
 .login-actions { justify-content: flex-end; }
 @keyframes crest-settle { from { opacity: .5; transform: translateY(5px); } }
 @media (max-width: 1180px) {

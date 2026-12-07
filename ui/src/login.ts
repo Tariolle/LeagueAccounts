@@ -26,7 +26,7 @@ const LABELS: Record<LoginStep, MessageKey> = {
 export interface LoginOverlay {
   step(step: LoginStep): void;
   update(progress: LoginUpdate | null): void;
-  succeed(title: string, detail: string): void;
+  succeed(title: string): void;
   finishInClient(): void;
   fail(message: string, title?: string): void;
   close(): void;
@@ -226,10 +226,12 @@ export function openLoginOverlay(options: {
       }
       line.hidden = false;
     },
-    succeed(title, detail) {
+    // The account is already named under the title and the checked rows say
+    // what was done, so a success needs no extra message.
+    succeed(title) {
       api.step("done");
       $(".login-title", overlay).textContent = title;
-      finish("success", detail);
+      finish("success", "");
     },
     finishInClient() {
       updating = false;
