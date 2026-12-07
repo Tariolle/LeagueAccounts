@@ -1,6 +1,6 @@
 # Automatic updates
 
-How League Accounts replaces itself. The user-facing behavior is in the [README](../README.md#updates); releasing is under [Releasing](../README.md#releasing).
+How League Accounts replaces itself. The user-facing behavior is in the [README](../README.md#updates); releasing is under [Releasing](../CONTRIBUTING.md#releasing).
 
 ## Why the app replaces itself
 
