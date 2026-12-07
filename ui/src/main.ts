@@ -534,12 +534,12 @@ async function runLogin(account: AccountView, closeRunning = false, launchBanned
   try {
     const result = await api.login(key, state.mode === "tft", closeRunning, launchBanned);
     if (result === "signedIn") {
-      overlay.succeed(t("login.success"), launching ? t("toast.gameLaunched") : accountLabel(account));
+      overlay.succeed(t("login.success"));
     } else if (result === "alreadySignedIn") {
-      overlay.succeed(t("toast.alreadySignedIn"), launching ? t("toast.gameLaunched") : accountLabel(account));
+      overlay.succeed(t("toast.alreadySignedIn"));
     } else if (result === "typed") {
       if (viaRiot) overlay.finishInClient();
-      else overlay.succeed(t("toast.loggedIn"), accountLabel(account));
+      else overlay.succeed(t("toast.loggedIn"));
     }
   } catch (error) {
     if (error instanceof ApiError && error.code === "login_cancelled") {
@@ -841,7 +841,7 @@ async function openSettings(): Promise<void> {
   const languageOptions = LANGUAGES.map(
     (language) => `<option value="${language.code}"${language.code === lang() ? " selected" : ""}>${esc(language.name)}</option>`,
   ).join("");
-  const percent = new Intl.NumberFormat(lang(), { style: "percent" });
+  const percent = new Intl.NumberFormat(localeTag(), { style: "percent" });
   // Keep a size set outside the presets (edited settings file) selectable.
   const scaleOptions = [...new Set([...UI_SCALES, current.uiScale])]
     .sort((a, b) => a - b)
