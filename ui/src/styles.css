@@ -1500,6 +1500,9 @@ code {
   gap: 8px;
   pointer-events: none;
 }
+/* The modal owns its controls; the add drawer needs its right-hand column. */
+body:has(.overlay) .notification-rail { z-index: 39; }
+body:has(.drawer-overlay) .notification-rail { left: 20px; right: auto; align-items: flex-start; }
 .toasts {
   display: flex;
   flex-direction: column;

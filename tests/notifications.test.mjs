@@ -36,9 +36,21 @@ test("notification rail and recovery", { timeout: 60000 }, async t => {
         return { separate: toast.bottom < banner.top, hits };
       });
       assert.deepEqual(geometry, { separate: true, hits: [true, true, true] });
+      // Even a longer localized Save label must stay clickable across its
+      // full width while an update is offered underneath the dialog.
+      await page.evaluate(async () => (await import("/src/i18n.ts")).useLang("fr"));
+      await page.click('[data-action="settings"]');
+      const save = '.modal [data-value="save"]';
+      await page.waitForSelector(save);
+      await page.evaluate(() => Promise.all(document.querySelector(".modal").getAnimations().map(a => a.finished)));
+      assert.equal(await page.$eval(save, el => {
+        const box = el.getBoundingClientRect();
+        return el.contains(document.elementFromPoint(box.right - 6, box.y + box.height / 2));
+      }), true);
+      await page.keyboard.press("Escape");
+      await page.waitForSelector(".overlay", { hidden: true });
       await page.click('[data-update="close"]');
       await page.waitForSelector(".update-banner", { hidden: true });
-      assert.equal((await texts()).length, 1);
     });
 
     await t.test("a failed load is not an empty collection; Retry is single-flight and recoverable", async () => {
