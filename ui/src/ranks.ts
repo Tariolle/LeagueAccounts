@@ -117,8 +117,9 @@ export function canPlayWith(rank: RankLike, friendTier: string, friendDivision: 
       return ["platinum", "emerald", "gold"].includes(tier);
     case "iron":
       return ["iron", "bronze", "silver"].includes(tier);
-    case "bronze":
     case "silver":
+      return ["iron", "bronze", "silver", "gold"].includes(tier);
+    case "bronze":
     case "gold": {
       const index = TIER_ORDER.findIndex((name) => name.toLowerCase() === friend);
       const allowed = [TIER_ORDER[index - 1], TIER_ORDER[index]];
