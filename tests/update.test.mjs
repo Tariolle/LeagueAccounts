@@ -123,6 +123,7 @@ test("updates: offer, install on request, restart on request", { timeout: 120000
     await t.test("Traditional Chinese can download an update and open Settings", async () => {
       const page = await launch("update", "zhTw");
       try {
+        await page.waitForSelector('.update-banner [data-update="install"]');
         await page.click('.update-banner [data-update="install"]');
         await page.waitForSelector(".update-banner[data-update-progress]");
         await page.waitForFunction(() => /\d\.\d \/ 14\.0 MB/.test(document.querySelector(".update-progress-detail").textContent));

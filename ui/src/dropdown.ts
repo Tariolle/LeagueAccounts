@@ -271,7 +271,7 @@ function enhance(select: HTMLSelectElement): void {
   if (frame && !frame.dataset.framedClick) {
     frame.dataset.framedClick = "1";
     frame.addEventListener("click", (event) => {
-      if ((event.target as Element).closest(".framed-dropdown")) return;
+      if ((event.target as Element).closest(".framed-dropdown, input")) return;
       const first = frame.querySelector<HTMLElement>(".framed-dropdown:not(.is-disabled) .framed-dropdown-current");
       // Focus first, as a <label> does for its select, so the keyboard follows the click.
       first?.focus();

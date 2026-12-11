@@ -99,36 +99,73 @@ function divisionNumber(division: string): number | null {
   return index === undefined ? null : index + 1;
 }
 
-/** League ranked duo rules ("Friend Elo"), ported from the original app. */
-export function canPlayWith(rank: RankLike, friendTier: string, friendDivision: string): boolean {
-  const tier = normalizeTier(rank.tier).toLowerCase();
-  const friend = friendTier.toLowerCase();
-  const own = divisionNumber(rank.division);
-  const theirs = divisionNumber(friendDivision);
-  switch (friend) {
-    case "master":
-      return tier === "master" || (tier === "diamond" && own === 1);
-    case "diamond":
-      if (tier === "diamond" && own !== null && theirs !== null && Math.abs(own - theirs) <= 2) return true;
-      return (tier === "emerald" && own === 1 && theirs === 4) || (tier === "master" && theirs === 1);
-    case "emerald":
-      return tier === "emerald" || tier === "platinum" || (theirs === 1 && tier === "diamond" && own === 4);
-    case "platinum":
-      return ["platinum", "emerald", "gold"].includes(tier);
-    case "iron":
-      return ["iron", "bronze", "silver"].includes(tier);
-    case "silver":
-      return ["iron", "bronze", "silver", "gold"].includes(tier);
-    case "bronze":
-    case "gold": {
-      const index = TIER_ORDER.findIndex((name) => name.toLowerCase() === friend);
-      const allowed = [TIER_ORDER[index - 1], TIER_ORDER[index]];
-      if (index < TIER_ORDER.length - 3) allowed.push(TIER_ORDER[index + 1]);
-      return allowed.some((name) => name?.toLowerCase() === tier);
+export type DuoResult = "candidate" | "outside" | "check";
+
+function masterLp(value: string): number | null {
+  const lp = Number(value);
+  return /^\d+$/.test(value.trim()) && Number.isSafeInteger(lp) ? lp : null;
+}
+
+/**
+ * Visible Solo/Duo ranks on one server, not a guarantee of eligibility.
+ * https://support.riotgames.com/en-us/league-of-legends/gameplay/ranked-tiers-divisions-and-queues
+ * The client alone knows MMR and whether a Master is competing for Grandmaster.
+ */
+export function duoEligibility(a: RankLike, b: RankLike, region: string | null): DuoResult {
+  // Put the higher rank first so a pair always takes the same path.
+  const [high, low] = compareRanks(a, b) <= 0 ? [a, b] : [b, a];
+  const upper = normalizeTier(high.tier);
+  const lower = normalizeTier(low.tier);
+  if (upper === "Challenger" || upper === "Grandmaster") return "outside";
+  if (upper === "Master" && region?.trim().toUpperCase() === "KR") return "outside";
+  if (!region?.trim() || !isRanked(high) || !isRanked(low)) return "check";
+
+  const hi = divisionNumber(high.division);
+  const lo = divisionNumber(low.division);
+  if (upper === "Master") {
+    const lp = masterLp(high.lp);
+    if (lower === "Master") {
+      const other = masterLp(low.lp);
+      return lp !== null && other !== null && Math.abs(lp - other) > 400 ? "outside" : "check";
     }
-    default:
-      return false;
+    if (lower === "Diamond" && lo === null) return "check";
+    if (lower !== "Diamond" || lo !== 1) return "outside";
+    return lp !== null && lp >= 200 ? "outside" : "check";
   }
+
+  if (hi === null || lo === null) return "check";
+  if (upper === "Diamond") {
+    if (lower !== "Diamond" && lower !== "Emerald") return "outside";
+    // Continue the four Diamond divisions into Emerald I and II.
+    const gap = (lower === "Emerald" ? 4 : 0) + lo - hi;
+    return gap <= 2 ? "check" : "outside";
+  }
+  if (upper === "Emerald") return lower === "Emerald" || lower === "Platinum" ? "check" : "outside";
+  // Iron through Silver share a range. Otherwise allow at most one tier apart.
+  const gap = rankScore(low)[0] - rankScore(high)[0];
+  return gap <= 1 || (upper === "Silver" && lower === "Iron") ? "candidate" : "outside";
+}
+
+type RankStatus = "fresh" | "stale" | "unknown" | "rate_limited" | "unavailable";
+
+function observedAt(value: number | null | undefined, now: number): number | null {
+  return value && Number.isSafeInteger(value) && value > 0 && value <= now ? value : null;
+}
+
+/** Never use a successful page fetch as evidence of a recent source update. */
+export function rankObservation(account: AccountView, mode: Mode, now = Date.now()) {
+  const data = mode === "lol" ? account.rankProvenance : account.tftProvenance;
+  const sourceAt = observedAt(data?.sourceUpdatedAt, now);
+  const fetchedAt = observedAt(data?.fetchedAt, now);
+  let status: RankStatus = "unknown";
+  if (data?.error === "rate_limited") status = "rate_limited";
+  else if (data?.error === "renewal_failed") status = "stale";
+  else if (data?.error || normalizeTier(rankOf(account, mode).tier) === "Error") status = "unavailable";
+  else if (data?.freshness === "stale") status = "stale";
+  else if (data?.freshness === "fresh" && sourceAt && data.freshUntil != null && Number.isSafeInteger(data.freshUntil)) {
+    status = now > data.freshUntil ? "stale" : "fresh";
+  }
+  return { status, sourceAt, fetchedAt, source: data?.source };
 }
 
 /** Riot's ranked art: small crests stay crisp in filters; cards use the full emblem in both
