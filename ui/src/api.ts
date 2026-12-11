@@ -291,6 +291,7 @@ export const api = {
   bootstrap: () => call<Bootstrap>("bootstrap"),
   appReady: () => call<boolean>("app_ready"),
   listAccounts: () => call<AccountView[]>("list_accounts"),
+  retryLoadAccounts: () => call<AccountView[]>("retry_load_accounts"),
   addAccount: (input: NewAccount) => call<AccountView>("add_account", { input }),
   multiAdd: (text: string, region: string, locale: string | null) =>
     call<BulkAddResult>("multi_add", { text, region, locale }),

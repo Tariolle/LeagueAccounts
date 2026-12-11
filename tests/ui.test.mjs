@@ -626,6 +626,8 @@ test("account collection, client frames and silent motion", { timeout: 180000 },
       await page.evaluate(() => window.__finishSave());
       await page.waitForFunction(() => !document.querySelector('.modal [data-value="save"]').disabled);
       assert.doesNotMatch(await text('#accounts'), /Committed only once/);
+      assert.match(await text('.modal .form-error[role="alert"]'), /Couldn.t save/);
+      assert.equal(await page.$('.toast-error'), null);
       await page.click('.modal [data-value="save"]');
       await page.waitForSelector('.modal', { hidden: true });
       assert.equal(await page.evaluate(() => window.__saveCalls), 2);

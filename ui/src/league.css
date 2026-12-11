@@ -266,8 +266,6 @@ button:focus-visible, a:focus-visible { color: #f0e6d2; }
 .menu { border-radius: 0; background: #0c1b25; border-color: #756440; box-shadow: 0 12px 35px #0008; }
 .menu-item { border-radius: 0; }
 .menu-item:hover { background: #c8aa6e14; }
-.toast { border-radius: 0; background: #0d1e2b; border-color: #53636a; }
-.toast-icon, .toast-close { border-radius: 0; }
 .login-overlay { background: linear-gradient(90deg, #061019e8, #061019ed), url('/league/backgrounds/collection.jpg') center / cover; backdrop-filter: blur(8px); overflow-y: auto; padding: 30px; }
 /* One centred composition: the crest and who is signing in, then the steps
    as a horizontal track across the width. */

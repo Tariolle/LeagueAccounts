@@ -127,7 +127,6 @@ pub struct Shared {
     pub clipboard_generation: AtomicU64,
     pub login: Arc<LoginControl>,
     pub updater: Updater,
-    pub load_error: Option<AppError>,
 }
 
 pub fn now_ms() -> u64 {

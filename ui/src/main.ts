@@ -37,6 +37,7 @@ type Sort = "rank" | "name" | "level" | "region";
 
 const state = {
   accounts: [] as AccountView[],
+  loadFailed: false,
   regions: [] as string[],
   locales: [] as LocaleOption[],
   mode: "lol" as Mode,
@@ -317,7 +318,12 @@ let firstRender = true;
 
 function renderAccounts(): void {
   const container = $("#accounts");
-  const list = visibleAccounts();
+  const list = state.loadFailed ? [] : visibleAccounts();
+  $("#load-error").hidden = !state.loadFailed;
+  for (const selector of ["#open-add", '[data-action="import"]', '[data-action="export"]']) {
+    $<HTMLButtonElement>(selector).disabled = state.loadFailed;
+  }
+  $("#account-count").hidden = state.loadFailed;
   $("#account-count").textContent = t("page.count", { shown: list.length, total: state.accounts.length });
   $("#clear-filters").hidden = !state.search && state.regionFilter === "all" && !state.tierFilter && (state.mode === "tft" || state.friendTier === "all");
   const existing = new Map<string, HTMLElement>();
@@ -358,8 +364,8 @@ function renderAccounts(): void {
   firstRender = false;
 
   const empty = $("#empty");
-  empty.hidden = list.length > 0;
-  if (!list.length) {
+  empty.hidden = state.loadFailed || list.length > 0;
+  if (!empty.hidden) {
     const noAccounts = state.accounts.length === 0;
     empty.innerHTML = `
       <div class="empty-art"><img src="/league/icons/empty-poro.svg" width="88" height="88" alt="" /></div>
@@ -439,18 +445,57 @@ function upsert(account: AccountView): void {
 const describe = (error: unknown): string =>
   error instanceof ApiError ? errorText(error.code, error.detail) : errorText("unknown", String(error));
 
-async function guard<T>(work: () => Promise<T>, failTitle: MessageKey): Promise<{ ok: true; value: T } | { ok: false }> {
+async function retryLoad(): Promise<void> {
+  const button = $<HTMLButtonElement>("#retry-load");
+  if (button.disabled || !state.loadFailed) return;
+  button.disabled = true;
+  button.setAttribute("aria-busy", "true");
+  const hint = $("#load-error p");
+  hint.textContent = "";
+  try {
+    state.accounts = await api.retryLoadAccounts();
+    state.loadFailed = false;
+    render();
+    if (document.activeElement === document.body || document.activeElement === button) {
+      $(state.accounts.length ? "#search" : "#open-add").focus();
+    }
+  } catch {
+    hint.dataset.i18n = "load.failedAgain";
+    hint.textContent = t("load.failedAgain");
+  } finally {
+    button.disabled = false;
+    button.removeAttribute("aria-busy");
+    if (state.loadFailed && document.activeElement === document.body) button.focus();
+  }
+}
+
+async function guard<T>(
+  work: () => Promise<T>, failTitle: MessageKey, form?: HTMLElement,
+): Promise<{ ok: true; value: T } | { ok: false }> {
+  form?.querySelector(".form-error")?.remove();
   try {
     return { ok: true, value: await work() };
   } catch (error) {
-    toast("error", t(failTitle), describe(error), 5000);
+    // Backend details may include paths or account identifiers. Show only translated copy.
+    const reason = error instanceof ApiError && !["unknown", "save_failed"].includes(error.code)
+      ? errorText(error.code) : "";
+    if (form) {
+      const note = fragment(`<div class="inline-error form-error" role="alert">${icon("alert", 16)}<span></span></div>`);
+      $("span:last-child", note).textContent = reason || t(failTitle);
+      const body = form.querySelector(".modal-body");
+      if (body) body.after(note);
+      else form.append(note);
+      note.scrollIntoView({ block: "nearest" });
+    } else {
+      toast("error", t(failTitle), reason, 5000);
+    }
     return { ok: false };
   }
 }
 
 async function copyId(account: AccountView): Promise<void> {
   if ((await guard(() => api.copyAccountId(keyOf(account)), "toast.copyFailed")).ok) {
-    toast("success", t("toast.idCopied"), account.accountId);
+    toast("success", t("toast.idCopied"));
   }
 }
 
@@ -463,7 +508,7 @@ async function copyUsername(account: AccountView): Promise<void> {
     toast("error", t("toast.copyFailed"));
     return;
   }
-  toast("success", t("toast.usernameCopied"), account.accountId);
+  toast("success", t("toast.usernameCopied"));
 }
 
 /// Copy the account's `Name#TAG`. A Riot ID is public information, so like the
@@ -476,7 +521,7 @@ async function copyRiotId(account: AccountView): Promise<void> {
     toast("error", t("toast.copyFailed"));
     return;
   }
-  toast("success", t("toast.riotIdCopied"), riotId);
+  toast("success", t("toast.riotIdCopied"));
 }
 
 async function copyPassword(account: AccountView): Promise<void> {
@@ -754,7 +799,7 @@ async function editAccount(account: AccountView): Promise<void> {
         skipProfileUpdate,
       };
       const updated = await guard(() => api.updateAccount(keyOf(account), input),
-        "toast.saveFailed",
+        "toast.saveFailed", root,
       );
       if (!updated.ok) return false;
       upsert(updated.value);
@@ -787,7 +832,7 @@ async function deleteAccount(account: AccountView): Promise<void> {
   state.accounts = state.accounts.filter((candidate) => keyId(keyOf(candidate)) !== id);
   if (state.selected === id) state.selected = null;
   render();
-  toast("success", t("toast.deleted"), accountLabel(account));
+  toast("success", t("toast.deleted"));
 }
 
 function openMenu(account: AccountView, x: number, y: number): void {
@@ -807,7 +852,7 @@ function openMenu(account: AccountView, x: number, y: number): void {
 }
 
 async function refreshAll(force = false): Promise<void> {
-  if (state.refreshing || state.schedule?.running) return;
+  if (state.loadFailed || state.refreshing || state.schedule?.running) return;
   state.refreshing = true;
   state.refreshTotal = 0;
   state.refreshDone = 0;
@@ -853,7 +898,8 @@ function renderSchedule(): void {
   }
   root.classList.toggle("off", !schedule?.enabled && !running);
   root.classList.toggle("running", running);
-  root.disabled = running;
+  root.disabled = state.loadFailed || running;
+  $<HTMLButtonElement>("#rank-save-error button").disabled = root.disabled;
   root.setAttribute("aria-busy", String(running));
   $(".ladder-update-label", root).textContent = label;
   $(".ladder-update-time", root).textContent = time;
@@ -970,7 +1016,7 @@ async function openSettings(): Promise<void> {
             autoUpdate: checked("autoUpdate"),
             uiScale: Number($<HTMLSelectElement>('[name="uiScale"]', root).value),
           }),
-        "toast.settingsFailed",
+        "toast.settingsFailed", root,
       );
       if (!saved.ok) return false;
       state.settings = saved.value;
@@ -985,7 +1031,7 @@ async function openSettings(): Promise<void> {
 // ---------------------------------------------------------------- add drawer
 
 function openAddDrawer(tab: "single" | "multi" = "single"): void {
-  if (document.querySelector(".drawer-overlay")) return;
+  if (state.loadFailed || document.querySelector(".drawer-overlay")) return;
   const regionOptions = state.regions
     .map((region) => `<option${region === lastRegion() ? " selected" : ""}>${esc(region)}</option>`)
     .join("");
@@ -1114,7 +1160,7 @@ function openAddDrawer(tab: "single" | "multi" = "single"): void {
           locale: value("locale") || null,
           skipProfileUpdate: single.querySelector<HTMLInputElement>('[name="skipProfileUpdate"]')?.checked ?? false,
         }),
-      "toast.addFailed",
+      "toast.addFailed", single,
     );
     button.disabled = false;
     if (!added.ok) return;
@@ -1124,7 +1170,7 @@ function openAddDrawer(tab: "single" | "multi" = "single"): void {
     single.reset();
     $<HTMLSelectElement>('[name="region"]', single).value = lastRegion();
     $<HTMLInputElement>('[name="accountId"]', single).focus();
-    toast("success", t("toast.added"), added.value.name ? t("toast.addedText", { name: added.value.name }) : added.value.accountId);
+    toast("success", t("toast.added"));
   });
 
   const multi = $<HTMLFormElement>('[data-panel="multi"]', overlay);
@@ -1146,7 +1192,7 @@ function openAddDrawer(tab: "single" | "multi" = "single"): void {
     textarea.readOnly = true;
     regionSelect.disabled = true;
     try {
-      const response = await guard(() => api.multiAdd(text, region, locale || null), "toast.multiFailed");
+      const response = await guard(() => api.multiAdd(text, region, locale || null), "toast.multiFailed", multi);
       if (!response.ok) return;
       const result = response.value;
       const lines = text.split("\n");
@@ -1225,7 +1271,7 @@ async function exportData(): Promise<void> {
   });
   if (answer !== "export") return;
   const path = await guard(() => api.exportData(t("export.dialog")), "toast.exportFailed");
-  if (path.ok && path.value) toast("success", t("toast.exported"), path.value, 4500);
+  if (path.ok && path.value) toast("success", t("toast.exported"));
 }
 
 async function importData(): Promise<void> {
@@ -1382,6 +1428,8 @@ function wire(): void {
   });
 
   $("#schedule").addEventListener("click", () => void refreshAll());
+  $("#rank-save-error button").addEventListener("click", () => void refreshAll());
+  $("#retry-load").addEventListener("click", () => void retryLoad());
   $("#open-add").addEventListener("click", () => openAddDrawer());
   document.querySelectorAll<HTMLButtonElement>("[data-action]").forEach((button) => {
     button.addEventListener("click", () => {
@@ -1619,7 +1667,8 @@ async function wireEvents(): Promise<void> {
     renderAccounts();
   });
   await events.onRefreshDone(({ error, exclusive }) => {
-    if (error) toast("error", t("toast.ranksSaveFailed"), describe(new ApiError(error.code, error.detail)), 5000);
+    // A single-account success must not erase a failed full save.
+    if (error || exclusive) $("#rank-save-error").hidden = !error;
     // Only a full refresh ends the progress state; single-account refreshes
     // (after adding or renaming) may finish while it is still running.
     // Success is silent: the cards and the header countdown already show it.
@@ -1677,6 +1726,7 @@ async function start(): Promise<void> {
   wire();
   const boot = await api.bootstrap();
   state.accounts = boot.accounts;
+  state.loadFailed = Boolean(boot.loadError);
   state.regions = boot.regions;
   state.locales = boot.locales;
   state.settings = boot.settings;
@@ -1696,7 +1746,6 @@ async function start(): Promise<void> {
   }
   $("#version").textContent = `v${boot.version}`;
   render();
-  if (boot.loadError) toast("error", t("toast.loadFailed"), errorText(boot.loadError.code, boot.loadError.detail), 8000);
   if (!boot.loggingAvailable) toast("info", t("toast.noLogging"), t("toast.noLoggingText"));
   await Promise.all([wireEvents(), wireUpdates(), IN_TAURI ? wireWindow() : Promise.resolve()]);
   renderSchedule();
