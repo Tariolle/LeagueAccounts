@@ -99,6 +99,17 @@ test("account collection, client frames and silent motion", { timeout: 180000 },
       await page.keyboard.press("ArrowRight");
       assert.match(await text("#accounts > .selected"), /Hextech Fox/);
     });
+    await t.test("Duo Finder includes Iron and Silver in either direction", async () => {
+      await open();
+      await page.select("#friend-tier", "Silver");
+      assert.equal(await count(), 4);
+      assert.match(await text("#accounts"), /Iron/);
+      assert.match(await text("#accounts"), /Gold/);
+      await page.select("#friend-tier", "Iron");
+      assert.equal(await count(), 3);
+      assert.match(await text("#accounts"), /Silver/);
+      assert.doesNotMatch(await text("#accounts"), /Gold/);
+    });
     await t.test("game modes use their respective client crests; compact view fits minimum size", async () => {
       await open();
       await page.click('.mode-btn[data-mode="tft"]');
