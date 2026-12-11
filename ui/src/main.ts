@@ -18,7 +18,9 @@ import { checkUpdateNow, wireUpdates } from "./update";
 import {
   APEX,
   TIER_ORDER,
-  canPlayWith,
+  duoEligibility,
+  rankObservation,
+  type DuoResult,
   compareRanks,
   emblem,
   isRanked,
@@ -87,6 +89,14 @@ function splitRiotId(name: string): [string, string] {
   return index < 0 ? [name.trim(), ""] : [name.slice(0, index).trim(), name.slice(index + 1).trim()];
 }
 
+function duoFor(account: AccountView): DuoResult | null {
+  if (state.mode !== "lol" || state.friendTier === "all") return null;
+  const friend = { tier: state.friendTier, division: state.friendDivision, lp: "" };
+  const server = state.regions.includes(account.regionDisplay) ? account.regionDisplay : null;
+  // Filter on the rank the card shows, however old it is.
+  return duoEligibility(account.lol, friend, server);
+}
+
 function visibleAccounts(): AccountView[] {
   const query = state.search.trim().toLowerCase();
   const list = state.accounts.filter((account) => {
@@ -96,10 +106,7 @@ function visibleAccounts(): AccountView[] {
     }
     if (state.regionFilter !== "all" && account.regionDisplay !== state.regionFilter) return false;
     if (state.tierFilter && normalizeTier(rank.tier) !== state.tierFilter) return false;
-    if (state.mode === "lol" && state.friendTier !== "all") {
-      return canPlayWith(rank, state.friendTier, state.friendDivision);
-    }
-    return true;
+    return duoFor(account) !== "outside";
   });
   const byName = (a: AccountView, b: AccountView) => accountLabel(a).localeCompare(accountLabel(b), "tr");
   const sorters: Record<Sort, (a: AccountView, b: AccountView) => number> = {
@@ -122,7 +129,10 @@ function historyLine(account: AccountView): string {
 }
 
 function cardSignature(account: AccountView, pending: boolean): string {
-  return JSON.stringify([account, state.mode, pending, lang(), banChip(account), decayChip(account)]);
+  return JSON.stringify([
+    account, state.mode, pending, lang(), banChip(account), decayChip(account),
+    rankObservation(account, state.mode).status,
+  ]);
 }
 
 /** The suspension still in force; a timed one disappears once it ends. */
@@ -225,6 +235,20 @@ function decayChip(account: AccountView): string {
   return `<span class="chip chip-decay${urgency}" data-tooltip="${esc(decayDetail(account.decay, left))}">${icon("clock", 11)}${esc(label)}</span>`;
 }
 
+/** Where the rank comes from and when, in the rank's tooltip rather than on the card. */
+function rankTooltip(account: AccountView): string {
+  const { status, source, sourceAt, fetchedAt } = rankObservation(account, state.mode);
+  const label = status === "rate_limited" ? t("rank.limited")
+    : status === "unavailable" && normalizeTier(rankOf(account, state.mode).tier) !== "Error" ? t("rank.error")
+    : status === "stale" ? t("rank.stale") : "";
+  return [
+    label,
+    source,
+    sourceAt && t("rank.asOf", { date: dateTime(sourceAt) }),
+    fetchedAt && t("rank.checked", { date: dateTime(fetchedAt) }),
+  ].filter(Boolean).join("\n");
+}
+
 function cardInner(account: AccountView, pending: boolean): string {
   const rank = rankOf(account, state.mode);
   const tier = normalizeTier(rank.tier);
@@ -253,7 +277,7 @@ function cardInner(account: AccountView, pending: boolean): string {
       ${!account.name || account.riotIdNotFound ? `
       <div class="rank-notice${account.riotIdNotFound ? " rank-not-found" : ""}">${esc(t(account.name ? "card.riotIdNotFound" : "card.noRiotId"))}</div>
       <button class="rank-edit" data-act="edit">${esc(t(account.name ? "card.updateRiotId" : "card.addRiotId"))}</button>` : `
-      <div class="rank-line"><span class="rank-name">${esc(rankLabel(rank))}</span></div>
+      <div class="rank-line"><span class="rank-name" data-tooltip="${esc(rankTooltip(account))}">${esc(rankLabel(rank))}</span></div>
       ${lp}
       <div class="lp-bar${APEX.has(tier) ? " apex" : ""}"><span style="--p:${lpProgress(rank)}"></span></div>
       `}
@@ -341,6 +365,9 @@ function renderAccounts(): void {
       <div class="empty-art"><img src="/league/icons/empty-poro.svg" width="88" height="88" alt="" /></div>
       <h2>${t(noAccounts ? "empty.noneTitle" : "empty.noMatchTitle")}</h2>
       <p>${t(noAccounts ? "empty.noneText" : "empty.noMatchText")}</p>
+      ${noAccounts && state.settings ? `<p class="client-detection">${state.settings.riotClientFound
+        ? t("empty.clientFound")
+        : `${t("settings.clientMissing")} ${t("empty.clientHelp")}`}</p>` : ""}
       ${
         noAccounts
           ? `<button class="btn btn-primary" data-empty="add">${icon("plus")} ${t("side.add")}</button>`
@@ -388,6 +415,7 @@ function renderControls(): void {
   accounts.classList.toggle("grid", state.view === "grid");
   accounts.classList.toggle("list", state.view === "list");
   $("#friend-wrap").classList.toggle("collapsed", state.mode !== "lol");
+  $("#friend-wrap").inert = state.mode !== "lol";
   $<HTMLSelectElement>("#sort").value = state.sort;
 }
 

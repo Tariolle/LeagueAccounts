@@ -99,16 +99,114 @@ test("account collection, client frames and silent motion", { timeout: 180000 },
       await page.keyboard.press("ArrowRight");
       assert.match(await text("#accounts > .selected"), /Hextech Fox/);
     });
-    await t.test("Duo Finder includes Iron and Silver in either direction", async () => {
+    await t.test("Duo Finder includes Iron and Silver in either direction and keeps unranked", async () => {
       await open();
+      const ranks = () => page.$$eval("#accounts > .card .rank-name", els => els.map(el => el.textContent));
       await page.select("#friend-tier", "Silver");
-      assert.equal(await count(), 4);
-      assert.match(await text("#accounts"), /Iron/);
-      assert.match(await text("#accounts"), /Gold/);
+      assert.deepEqual(await ranks(), ["Gold III", "Silver I", "Bronze I", "Iron IV", "Unranked"]);
       await page.select("#friend-tier", "Iron");
-      assert.equal(await count(), 3);
-      assert.match(await text("#accounts"), /Silver/);
-      assert.doesNotMatch(await text("#accounts"), /Gold/);
+      assert.deepEqual(await ranks(), ["Silver I", "Bronze I", "Iron IV", "Unranked"]);
+      assert.equal(await page.$(".duo-check"), null);
+      await page.click("#clear-filters");
+      assert.equal(await count(), 11);
+    });
+    await t.test("Duo Finder filters on the shown rank even when it is stale", async () => {
+      await open();
+      await page.evaluate(async () => {
+        const { api } = await import("/src/api.ts");
+        for (const account of await api.listAccounts()) if (account.rankProvenance) account.rankProvenance.freshness = "stale";
+      });
+      await page.select("#friend-tier", "Diamond");
+      const ranks = await page.$$eval("#accounts > .card .rank-name", els => els.map(el => el.textContent));
+      assert.equal(ranks.some(rank => /Platinum|Gold|Silver|Bronze|Iron/.test(rank)), false, ranks.join());
+    });
+    await t.test("Solo/Duo boundaries give the same estimate in both orders", async () => {
+      await open();
+      const rank = (tier, division = "I", lp = "") => ({ tier, division, lp });
+      const master = lp => rank("Master", "", lp);
+      const diamond = div => rank("Diamond", div);
+      const emerald = div => rank("Emerald", div);
+      const cases = [
+        [rank("Iron"), rank("Silver"), "candidate"],
+        [rank("Bronze"), rank("Gold"), "outside"],
+        [rank("Gold"), rank("Platinum"), "candidate"],
+        [rank("Platinum"), emerald("IV"), "check"],
+        [emerald("II"), diamond("IV"), "check"],
+        [emerald("III"), diamond("IV"), "outside"],
+        [emerald("I"), diamond("3"), "check"],
+        [emerald("II"), diamond("III"), "outside"],
+        [diamond("I"), diamond("III"), "check"],
+        [diamond("I"), diamond("IV"), "outside"],
+        [diamond("?"), diamond("IV"), "check"],
+        [diamond("I"), master("199"), "check"],
+        [diamond("I"), master("200"), "outside"],
+        [diamond("I"), master("201"), "outside"],
+        [diamond("II"), master("0"), "outside"],
+        [diamond("I"), master(""), "check"],
+        [diamond("I"), master("201 LP"), "check"],
+        [master("100"), master("500"), "check"],
+        [master("100"), master("501"), "outside"],
+        [master(""), master("501"), "check"],
+        [master("0"), master("1"), "outside", "KR"],
+        [master("1"), diamond("I"), "outside", "kr"],
+        [master("100"), master("501"), "check", null],
+        [rank("Grandmaster"), master("400"), "outside"],
+        [rank("Challenger"), rank("Challenger"), "outside"],
+        [rank("Unranked"), rank("Iron"), "check"],
+        [rank("Error"), rank("Gold"), "check"],
+        [rank("Unknown"), rank("Gold"), "check"],
+      ];
+      const results = await page.evaluate(async rows => {
+        const { duoEligibility } = await import("/src/ranks.ts");
+        return rows.map(([a, b, , region = "EUW"]) => [duoEligibility(a, b, region), duoEligibility(b, a, region)]);
+      }, cases);
+      cases.forEach((row, i) => assert.deepEqual(results[i], [row[2], row[2]], JSON.stringify(row)));
+    });
+    await t.test("a Master friend keeps Masters without asking for LP; Diamond I applies the 200 LP cap", async () => {
+      await open("main", { width: 980, height: 640 });
+      assert.equal(await page.$("#friend-lp"), null);
+      await page.select("#friend-tier", "Master");
+      assert.match(await text("#accounts"), /Arcane Scholar/);
+      await noHorizontalOverflow(".main");
+      await page.select("#friend-tier", "Diamond");
+      await page.select("#friend-division", "I");
+      assert.doesNotMatch(await text("#accounts"), /Arcane Scholar/); // 210 LP in the demo
+    });
+    await t.test("cards retain last observations and age LoL and TFT independently", async () => {
+      await open();
+      const results = await page.evaluate(async () => {
+        const { api } = await import("/src/api.ts");
+        const { rankObservation } = await import("/src/ranks.ts");
+        const [fox, kebab, queen, snow] = await api.listAccounts();
+        const cutoff = fox.rankProvenance.freshUntil;
+        const at = now => rankObservation(fox, "lol", now).status;
+        const statuses = [at(cutoff), at(cutoff + 1)];
+        fox.rankProvenance.freshUntil = Date.now() - 1;
+        kebab.rankProvenance.error = "rate_limited";
+        queen.rankProvenance.error = "provider_unavailable";
+        snow.rankProvenance = null;
+        fox.tftProvenance.error = "rate_limited";
+        return statuses;
+      });
+      assert.deepEqual(results, ["fresh", "stale"]);
+      await page.select("#sort", "level"); // re-render with the edited observations
+      // Freshness lives in the rank tooltip, not as extra lines on the card.
+      assert.doesNotMatch(await text("#accounts"), /Check in client|As of|Checked|Stale|Rate limited/);
+      const tips = () => page.$$eval(".rank-name", els => els.map(el => el.dataset.tooltip.split("\n")[0]));
+      const statuses = async () => (await tips()).filter(tip => ["Rate limited", "Stale", "Unavailable"].includes(tip)).sort();
+      assert.deepEqual(await statuses(), ["Rate limited", "Stale", "Unavailable"]);
+      assert.equal((await page.$$eval(".rank-name", els => els.map(el => el.dataset.tooltip))).some(tip => /As of/.test(tip)), true);
+      await page.click('.mode-btn[data-mode="tft"]');
+      assert.deepEqual(await statuses(), ["Rate limited"]);
+    });
+    await t.test("the empty collection reports startup client detection, not a running client", async () => {
+      await open();
+      for (const [scene, status] of [["empty", /Riot Client detected/], ["client-missing", /not found.*Install it/]]) {
+        await page.goto(`${demo.base}?scene=${scene}`, { waitUntil: "networkidle0" });
+        await page.waitForSelector("#empty .client-detection", { visible: true });
+        assert.match(await text("#empty .client-detection"), status);
+        assert.equal(await count(), 0);
+      }
     });
     await t.test("game modes use their respective client crests; compact view fits minimum size", async () => {
       await open();
@@ -413,7 +511,14 @@ test("account collection, client frames and silent motion", { timeout: 180000 },
       // A clicked option closes the flyout; the frame's label handler must not reopen it.
       await page.click("#friend-tier + .framed-dropdown .framed-dropdown-current");
       const gold = await page.$$eval("#friend-tier option", options => options.findIndex(option => option.value === "Gold"));
-      await page.click(`#friend-tier + .framed-dropdown .framed-dropdown-option[data-index="${gold}"]`);
+      // Wait until the animated flyout actually exposes the option to pointer events.
+      const option = `#friend-tier + .framed-dropdown .framed-dropdown-option[data-index="${gold}"]`;
+      await page.waitForFunction(selector => {
+        const item = document.querySelector(selector);
+        const box = item.getBoundingClientRect();
+        return item.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+      }, {}, option);
+      await page.click(option);
       assert.equal(await page.$eval("#friend-tier", el => el.value), "Gold");
       assert.equal((await flyout("#friend-tier")).open, false);
       await page.click('[data-action="settings"]');

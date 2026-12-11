@@ -18,8 +18,8 @@ One-click login, live ranks and ban countdowns, with passwords kept in Windows C
 ## Features
 
 - **One-click login** to LoL or TFT through the Riot Client.
-- **Live ranks** for both games, from OP.GG.
-- **Duo finder:** see which accounts can queue ranked with a friend.
+- **Live ranks** for both games, from OP.GG. Hover a rank to see when OP.GG last updated it.
+- **Duo finder:** filter by [visible Solo/Duo ranks](https://support.riotgames.com/en-us/league-of-legends/gameplay/ranked-tiers-divisions-and-queues) on the same server. Hidden MMR restrictions aren't visible, so the client has the final say. KR doesn't allow Master duos.
 - **Ban check:** a banned account shows the time left instead of launching.
 - **Decay countdown** for Diamond and above ([how it works](docs/rank-decay.md)).
 - **Passwords stay in Windows Credential Manager.**

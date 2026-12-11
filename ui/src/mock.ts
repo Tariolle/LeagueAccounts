@@ -24,6 +24,7 @@ const demoDecay: Record<string, AccountView["decay"]> = {
   scholarly: { readAt: twoDaysAgo, seenAt: twoDaysAgo, solo: 1, flex: null },
 };
 
+const now = Date.now();
 const sample: AccountView[] = [
   ["mainacc01", "Hextech Fox#EUW", "EUW", "412", "main", lol("Diamond", "II", "57", "Emerald I", "Diamond IV 12LP"), tft("Master", "", "142", "Diamond I")],
   ["smurfy_tr", "Kebab Enjoyer#TR1", "TR", "187", "smurf", lol("Emerald", "IV", "23", "Platinum I"), tft("Gold", "III", "64", "Gold IV")],
@@ -51,6 +52,16 @@ const sample: AccountView[] = [
   skipProfileUpdate: (regionDisplay as string) === "VN2",
   lol: lolRank as AccountView["lol"],
   tft: tftRank as AccountView["tft"],
+  rankProvenance: {
+    source: "OP.GG", fetchedAt: now - 60_000, sourceUpdatedAt: now - 300_000,
+    freshness: "fresh" as const, freshUntil: now + 600_000,
+    renewalAttempted: false, renewalSucceeded: false, error: null,
+  },
+  tftProvenance: {
+    source: "OP.GG", fetchedAt: now - 120_000, sourceUpdatedAt: null,
+    freshness: "unknown" as const, freshUntil: null,
+    renewalAttempted: false, renewalSucceeded: false, error: null,
+  },
   ban: accountId === "smurfy_tr" ? { until: Date.now() + (6 * 24 + 13) * 3_600_000 } : null,
   decay: demoDecay[accountId as string] ?? null,
 }));
@@ -111,6 +122,10 @@ export function installMock(): void {
     else setUpdate({ phase: "upToDate", release: { ...release, version: "3.0.3" } });
   }, 300);
   let accounts = structuredClone(sample);
+  if (scene === "empty" || scene === "client-missing") {
+    accounts = [];
+    settings.riotClientFound = scene === "empty";
+  }
   const find = (key: Key) => accounts.find((account) => keyId(account) === keyId(key));
   const fakeFetch = (targets: AccountView[], exclusive = false) => {
     listeners.pending.forEach((handler) => handler(targets.map((account) => ({ accountId: account.accountId, region: account.region }))));
