@@ -121,7 +121,9 @@ export function installMock(): void {
     else if (scene === "restart") setUpdate({ phase: "ready", release, installable: true });
     else setUpdate({ phase: "upToDate", release: { ...release, version: "3.0.3" } });
   }, 300);
-  let accounts = structuredClone(sample);
+  let loadFailed = scene === "load-failed";
+  let rankSaveFailed = scene === "rank-save-failed";
+  let accounts = loadFailed ? [] : structuredClone(sample);
   if (scene === "empty" || scene === "client-missing") {
     accounts = [];
     settings.riotClientFound = scene === "empty";
@@ -156,7 +158,7 @@ export function installMock(): void {
       ],
       version: "3.0.3-dev",
       loggingAvailable: true,
-      loadError: null,
+      loadError: loadFailed ? { code: "load_failed", detail: null } : null,
       settings,
       schedule: { enabled: true, intervalMinutes: 30, nextAt: Date.now() + 23 * 60_000, lastAt: Date.now() - 7 * 60_000, running: false },
       };
@@ -202,6 +204,11 @@ export function installMock(): void {
     },
     openRelease: async () => {},
     listAccounts: async () => accounts,
+    retryLoadAccounts: async () => {
+      if (loadFailed) accounts = structuredClone(sample);
+      loadFailed = false;
+      return accounts;
+    },
     addAccount: async (input: NewAccount) => {
       const account: AccountView = {
         accountId: input.accountId,
@@ -257,6 +264,12 @@ export function installMock(): void {
       accounts = accounts.filter((account) => keyId(account) !== keyId(key));
     },
     refreshRanks: async () => {
+      if (rankSaveFailed) {
+        rankSaveFailed = false;
+        const error = { code: "save_failed", detail: null };
+        listeners.done.forEach(handler => handler({ error, exclusive: true, auto: false }));
+        return 0;
+      }
       setTimeout(() => fakeFetch(accounts, true), 50);
       return accounts.length;
     },

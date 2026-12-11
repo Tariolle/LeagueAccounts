@@ -52,23 +52,119 @@ type ToastKind = "success" | "error" | "info";
 
 const TOAST_ICONS: Record<ToastKind, string> = { success: "check", error: "alert", info: "info" };
 
+interface Notice {
+  kind: ToastKind;
+  title: string;
+  body: string;
+  duration: number;
+  count: number;
+  refresh?: () => void;
+  dismissIfIdle?: () => void;
+}
+
+const visible = new Set<Notice>();
+const pending: Notice[] = [];
+
+/** Never take focus on arrival. Return it only if the user was inside when closing. */
+export function noticeFocus(element: HTMLElement): () => void {
+  let previous = document.activeElement;
+  element.addEventListener("focusin", (event) => {
+    if (event.relatedTarget instanceof HTMLElement && !element.contains(event.relatedTarget)) previous = event.relatedTarget;
+  });
+  return () => {
+    if (!element.contains(document.activeElement)) return;
+    if (previous instanceof HTMLElement && previous.isConnected) previous.focus({ preventScroll: true });
+    if (element.contains(document.activeElement)) $("#search").focus({ preventScroll: true });
+  };
+}
+
 export function toast(kind: ToastKind, title: string, message = "", duration = 3200): void {
-  const root = $("#toasts");
+  const clean = (text: string) => text.trim().replace(/[.。!！…]+$/, "");
+  const body = clean(title) === clean(message) ? "" : message;
+  const same = (item: Notice) => item.kind === kind && item.title === title && item.body === body;
+  const match = [...visible].find(item => item.refresh && same(item)) ?? pending.find(same);
+  if (match) {
+    match.count++;
+    match.refresh?.();
+    return;
+  }
+
+  // At most two on screen. Queue errors ahead of routine feedback, without
+  // displacing an error or interrupting someone reading a hovered/focused notice.
+  const item: Notice = { kind, title, body, duration, count: 1 };
+  const routine = pending.findIndex(entry => entry.kind !== "error");
+  if (kind === "error" && routine >= 0) pending.splice(routine, 0, item);
+  else pending.push(item);
+  if (pending.length > 4) pending.pop();
+  if (visible.size >= 2 && kind === "error") {
+    [...visible].find(entry => entry.kind !== "error")?.dismissIfIdle?.();
+  }
+  showNext();
+}
+
+function showNext(): void {
+  if (visible.size >= 2) return;
+  const item = pending.shift();
+  if (!item) return;
+  visible.add(item);
+  const { kind, title, body, duration } = item;
   const element = fragment(`
-    <div class="toast toast-${kind}" role="status" style="--life:${duration}ms">
-      <span class="toast-icon">${icon(TOAST_ICONS[kind], 16)}</span>
-      <div class="toast-body">
-        <strong>${esc(title)}</strong>
-        ${message ? `<span>${esc(message)}</span>` : ""}
+    <div class="toast toast-${kind}">
+      <span class="toast-icon" aria-hidden="true">${icon(TOAST_ICONS[kind], 17)}</span>
+      <div class="toast-body" role="${kind === "error" ? "alert" : "status"}" aria-atomic="true">
+        <strong>${esc(title)}<span class="toast-count"></span></strong>
+        ${body ? `<span>${esc(body)}</span>` : ""}
       </div>
       <button class="toast-close" aria-label="${esc(t("common.close"))}">${icon("x", 14)}</button>
-      <span class="toast-life"></span>
     </div>`);
-  root.append(element);
-  while (root.children.length > 4) root.firstElementChild?.remove();
-  const dismiss = () => void leave(element, "toast-out");
-  element.querySelector("button")?.addEventListener("click", dismiss);
-  setTimeout(dismiss, duration);
+  const restoreFocus = noticeFocus(element);
+  let remaining = duration;
+  let started = 0;
+  let timer: number | undefined;
+  let closing = false;
+  const busy = () => element.matches(":hover, :focus-within");
+  const pause = () => {
+    if (timer === undefined) return;
+    clearTimeout(timer);
+    timer = undefined;
+    remaining = Math.max(0, remaining - (performance.now() - started));
+  };
+  const dismiss = async () => {
+    if (closing) return;
+    closing = true;
+    item.refresh = undefined;
+    pause();
+    restoreFocus();
+    element.inert = true;
+    await leave(element, "toast-out");
+    visible.delete(item);
+    showNext();
+  };
+  const resume = () => {
+    if (closing || timer !== undefined || busy()) return;
+    started = performance.now();
+    timer = window.setTimeout(dismiss, remaining);
+  };
+  item.refresh = () => {
+    pause();
+    $(".toast-count", element).textContent = item.count > 1 ? ` ×${item.count}` : "";
+    remaining = duration;
+    resume();
+  };
+  item.dismissIfIdle = () => { if (!busy()) void dismiss(); };
+  element.addEventListener("pointerenter", pause);
+  element.addEventListener("pointerleave", resume);
+  element.addEventListener("focusin", pause);
+  element.addEventListener("focusout", () => queueMicrotask(resume));
+  element.addEventListener("keydown", event => {
+    if (event.key === "Escape") {
+      event.stopPropagation();
+      void dismiss();
+    }
+  });
+  $("button", element).addEventListener("click", dismiss);
+  $("#toasts").append(element);
+  item.refresh();
 }
 
 // ---------------------------------------------------------------- modals
@@ -175,6 +271,9 @@ export function modal(options: {
       } finally {
         submitting = false;
         lock(false);
+        if (!accepted && document.activeElement === document.body) {
+          overlay.querySelector<HTMLElement>('[data-value="save"]')?.focus();
+        }
       }
       if (closed || !accepted) return;
       close(value);
