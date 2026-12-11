@@ -46,7 +46,6 @@ const state = {
   regionFilter: "all",
   friendTier: "all",
   friendDivision: "I",
-  friendLp: "",
   tierFilter: null as string | null,
   selected: null as string | null,
   pending: new Set<string>(),
@@ -92,12 +91,10 @@ function splitRiotId(name: string): [string, string] {
 
 function duoFor(account: AccountView): DuoResult | null {
   if (state.mode !== "lol" || state.friendTier === "all") return null;
-  const friend = { tier: state.friendTier, division: state.friendDivision, lp: state.friendLp };
+  const friend = { tier: state.friendTier, division: state.friendDivision, lp: "" };
   const server = state.regions.includes(account.regionDisplay) ? account.regionDisplay : null;
-  // Don't exclude an account on an old observation. Server-wide rules still apply.
-  const current = account.name && !account.riotIdNotFound && rankObservation(account, "lol").status === "fresh";
-  const own = current ? account.lol : { tier: "Unranked", division: "", lp: "" };
-  return duoEligibility(own, friend, server);
+  // Filter on the rank the card shows, however old it is.
+  return duoEligibility(account.lol, friend, server);
 }
 
 function visibleAccounts(): AccountView[] {
@@ -134,7 +131,7 @@ function historyLine(account: AccountView): string {
 function cardSignature(account: AccountView, pending: boolean): string {
   return JSON.stringify([
     account, state.mode, pending, lang(), banChip(account), decayChip(account),
-    rankObservation(account, state.mode).status, duoFor(account),
+    rankObservation(account, state.mode).status,
   ]);
 }
 
@@ -238,19 +235,18 @@ function decayChip(account: AccountView): string {
   return `<span class="chip chip-decay${urgency}" data-tooltip="${esc(decayDetail(account.decay, left))}">${icon("clock", 11)}${esc(label)}</span>`;
 }
 
-function rankDetails(account: AccountView): string {
+/** Where the rank comes from and when, in the rank's tooltip rather than on the card. */
+function rankTooltip(account: AccountView): string {
   const { status, source, sourceAt, fetchedAt } = rankObservation(account, state.mode);
-  const asOf = sourceAt && t("rank.asOf", { date: dateTime(sourceAt) });
-  const checked = fetchedAt && t("rank.checked", { date: dateTime(fetchedAt) });
-  const detail = [source, asOf, checked].filter(Boolean).join("\n");
   const label = status === "rate_limited" ? t("rank.limited")
     : status === "unavailable" && normalizeTier(rankOf(account, state.mode).tier) !== "Error" ? t("rank.error")
     : status === "stale" ? t("rank.stale") : "";
-  const time = asOf || checked || (label ? "" : t("rank.unknown"));
-  return `<div class="rank-meta" data-tooltip="${esc(detail)}">
-    ${label ? `<span class="rank-status">${esc(label)}</span>` : ""}
-    ${time ? `<span class="rank-time">${esc(time)}</span>` : ""}
-  </div>`;
+  return [
+    label,
+    source,
+    sourceAt && t("rank.asOf", { date: dateTime(sourceAt) }),
+    fetchedAt && t("rank.checked", { date: dateTime(fetchedAt) }),
+  ].filter(Boolean).join("\n");
 }
 
 function cardInner(account: AccountView, pending: boolean): string {
@@ -281,12 +277,10 @@ function cardInner(account: AccountView, pending: boolean): string {
       ${!account.name || account.riotIdNotFound ? `
       <div class="rank-notice${account.riotIdNotFound ? " rank-not-found" : ""}">${esc(t(account.name ? "card.riotIdNotFound" : "card.noRiotId"))}</div>
       <button class="rank-edit" data-act="edit">${esc(t(account.name ? "card.updateRiotId" : "card.addRiotId"))}</button>` : `
-      <div class="rank-line"><span class="rank-name">${esc(rankLabel(rank))}</span></div>
+      <div class="rank-line"><span class="rank-name" data-tooltip="${esc(rankTooltip(account))}">${esc(rankLabel(rank))}</span></div>
       ${lp}
       <div class="lp-bar${APEX.has(tier) ? " apex" : ""}"><span style="--p:${lpProgress(rank)}"></span></div>
-      ${rankDetails(account)}
       `}
-      ${duoFor(account) === "check" ? `<div class="duo-check">${esc(t("duo.check"))}</div>` : ""}
       </div>
     </div>
     ${account.name && !account.riotIdNotFound ? `<div class="history">${historyLine(account)}</div>` : ""}
@@ -1369,22 +1363,15 @@ function wire(): void {
   });
   const friendTier = $<HTMLSelectElement>("#friend-tier");
   const friendDivision = $<HTMLSelectElement>("#friend-division");
-  const friendLp = $<HTMLInputElement>("#friend-lp");
   friendDivision.innerHTML = ["I", "II", "III", "IV"].map((division) => `<option>${division}</option>`).join("");
   const onFriend = () => {
-    if (state.friendTier !== friendTier.value) friendLp.value = state.friendLp = "";
     state.friendTier = friendTier.value;
-    friendLp.hidden = state.friendTier !== "Master";
     state.friendDivision = friendDivision.value;
     friendDivision.disabled = state.friendTier === "all" || state.friendTier === "Master";
     render();
   };
   friendTier.addEventListener("change", onFriend);
   friendDivision.addEventListener("change", onFriend);
-  friendLp.addEventListener("input", () => {
-    state.friendLp = friendLp.value;
-    renderAccounts();
-  });
   friendDivision.disabled = true;
 
   const sort = $<HTMLSelectElement>("#sort");
@@ -1466,9 +1453,6 @@ function clearFilters(): void {
   $<HTMLSelectElement>("#region-filter").value = "all";
   $<HTMLSelectElement>("#friend-tier").value = "all";
   $<HTMLSelectElement>("#friend-division").disabled = true;
-  const friendLp = $<HTMLInputElement>("#friend-lp");
-  friendLp.hidden = true;
-  friendLp.value = state.friendLp = "";
   render();
 }
 

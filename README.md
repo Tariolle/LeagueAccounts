@@ -18,8 +18,8 @@ One-click login, live ranks and ban countdowns, with passwords kept in Windows C
 ## Features
 
 - **One-click login** to LoL or TFT through the Riot Client.
-- **LoL and TFT ranks:** “As of” is the OP.GG update time; “Checked” is when the app last fetched the profile, not a guarantee the rank is current.
-- **Duo finder:** filter by [visible Solo/Duo ranks](https://support.riotgames.com/en-us/league-of-legends/gameplay/ranked-tiers-divisions-and-queues) on the same server. Enter your friend's Master LP if known. “Check in client” flags uncertain matches, including hidden MMR restrictions. KR doesn't allow Master duos.
+- **Live ranks** for both games, from OP.GG. Hover a rank to see when OP.GG last updated it.
+- **Duo finder:** filter by [visible Solo/Duo ranks](https://support.riotgames.com/en-us/league-of-legends/gameplay/ranked-tiers-divisions-and-queues) on the same server. Hidden MMR restrictions aren't visible, so the client has the final say. KR doesn't allow Master duos.
 - **Ban check:** a banned account shows the time left instead of launching.
 - **Decay countdown** for Diamond and above ([how it works](docs/rank-decay.md)).
 - **Passwords stay in Windows Credential Manager.**
@@ -84,7 +84,7 @@ New versions are offered at launch: **Install**, then **Restart to update**. Tur
 | *Riot Client was not found* | Install the Riot Client, or use **Settings → Login → Type into the previous window**. |
 | The Riot Client wasn't ready in time | Open it once yourself (it may be updating), then retry. |
 | Shown online with [Deceive](https://github.com/molenzwiebel/Deceive) | Start Deceive first, then log in with League Accounts. |
-| Ranks show **Stale**, **Unavailable** or **Rate limited** | A previous rank may still be visible. Refresh stale data, check the Riot ID and region if unavailable, or wait before retrying a rate-limited request. |
+| Ranks show **Unavailable** | Check the Riot ID and region. OP.GG may also be rate-limiting. |
 | Blank client home page with game language `zh_CN` | A Riot content gap. Switch to `zh_MY` or `zh_TW`, or use the [zh-cn-home-locale](https://github.com/pengu-lol/pengu-loader) Pengu Loader plugin. |
 | Anything else | Open an [issue](https://github.com/Tariolle/LeagueAccounts/issues) with the newest file from **Log folder** (sidebar). |
 

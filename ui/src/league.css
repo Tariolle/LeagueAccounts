@@ -172,11 +172,6 @@ button:focus-visible, a:focus-visible { color: #f0e6d2; }
 .lp-bar { margin: 10px 0 0; height: 2px; border-radius: 0; background: #ffffff0f; }
 .lp-bar span { border-radius: 0; box-shadow: none; background: linear-gradient(90deg, var(--tier-dark), var(--tier-light)); }
 .lp-bar span::after { display: none; }
-.rank-meta, .duo-check { margin-top: 4px; font: 12px/1.2 Spiegel, NotoCJK, sans-serif; color: #a09b8c; }
-.rank-meta span { display: block; }
-.rank-status, .duo-check { color: #e8bd52; }
-#friend-lp { width: 52px; padding: 2px 4px; margin-right: 4px; border: 1px solid #695625; background: #010a13; color: #f0e6d2; }
-#friend-lp:focus { outline: 1px solid #c89b3c; }
 .history { font-size: 11px; letter-spacing: .025em; color: #a09b8c; padding-top: 11px; border-top: 1px solid #c8aa6e19; gap: 5px; min-height: 27px; flex-wrap: wrap; }
 .history b { font-weight: 400; color: #f0e6d2; }
 .desc { margin: 5px 0 10px; min-height: 14px; height: 14px; font-size: 11px; font-style: normal; color: #a09b8c; }

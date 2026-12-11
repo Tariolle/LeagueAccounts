@@ -99,20 +99,26 @@ test("account collection, client frames and silent motion", { timeout: 180000 },
       await page.keyboard.press("ArrowRight");
       assert.match(await text("#accounts > .selected"), /Hextech Fox/);
     });
-    await t.test("Duo Finder includes Iron and Silver in either direction and flags unranked", async () => {
+    await t.test("Duo Finder includes Iron and Silver in either direction and keeps unranked", async () => {
       await open();
-      const candidates = () => page.$$eval("#accounts > .card:not(:has(.duo-check)) .rank-name", els => els.map(el => el.textContent));
+      const ranks = () => page.$$eval("#accounts > .card .rank-name", els => els.map(el => el.textContent));
       await page.select("#friend-tier", "Silver");
-      assert.deepEqual(await candidates(), ["Gold III", "Silver I", "Bronze I", "Iron IV"]);
-      assert.equal(await count(), 5);
-      assert.match(await text(".card:has(.duo-check)"), /Unranked/);
+      assert.deepEqual(await ranks(), ["Gold III", "Silver I", "Bronze I", "Iron IV", "Unranked"]);
       await page.select("#friend-tier", "Iron");
-      assert.deepEqual(await candidates(), ["Silver I", "Bronze I", "Iron IV"]);
-      assert.equal(await count(), 4);
-      assert.doesNotMatch(await text("#accounts"), /Gold/);
-      assert.equal(await text(".duo-check"), "Check in client");
-      await page.click("#clear-filters");
+      assert.deepEqual(await ranks(), ["Silver I", "Bronze I", "Iron IV", "Unranked"]);
       assert.equal(await page.$(".duo-check"), null);
+      await page.click("#clear-filters");
+      assert.equal(await count(), 11);
+    });
+    await t.test("Duo Finder filters on the shown rank even when it is stale", async () => {
+      await open();
+      await page.evaluate(async () => {
+        const { api } = await import("/src/api.ts");
+        for (const account of await api.listAccounts()) if (account.rankProvenance) account.rankProvenance.freshness = "stale";
+      });
+      await page.select("#friend-tier", "Diamond");
+      const ranks = await page.$$eval("#accounts > .card .rank-name", els => els.map(el => el.textContent));
+      assert.equal(ranks.some(rank => /Platinum|Gold|Silver|Bronze|Iron/.test(rank)), false, ranks.join());
     });
     await t.test("Solo/Duo boundaries give the same estimate in both orders", async () => {
       await open();
@@ -156,20 +162,15 @@ test("account collection, client frames and silent motion", { timeout: 180000 },
       }, cases);
       cases.forEach((row, i) => assert.deepEqual(results[i], [row[2], row[2]], JSON.stringify(row)));
     });
-    await t.test("Master LP input filters only known mismatches and resets with the controls", async () => {
+    await t.test("a Master friend keeps Masters without asking for LP; Diamond I applies the 200 LP cap", async () => {
       await open("main", { width: 980, height: 640 });
+      assert.equal(await page.$("#friend-lp"), null);
       await page.select("#friend-tier", "Master");
       assert.match(await text("#accounts"), /Arcane Scholar/);
-      assert.equal(await text(".card:has(.lp) .duo-check"), "Check in client");
-      await page.click("#friend-lp");
-      await page.keyboard.type("610");
-      assert.match(await text("#accounts"), /Arcane Scholar/); // 210 LP in the demo
-      await page.keyboard.press("Backspace");
-      await page.keyboard.type("1");
-      assert.doesNotMatch(await text("#accounts"), /Arcane Scholar/);
       await noHorizontalOverflow(".main");
-      await page.click("#clear-filters");
-      assert.equal(await page.$eval("#friend-lp", el => el.hidden && el.value === ""), true);
+      await page.select("#friend-tier", "Diamond");
+      await page.select("#friend-division", "I");
+      assert.doesNotMatch(await text("#accounts"), /Arcane Scholar/); // 210 LP in the demo
     });
     await t.test("cards retain last observations and age LoL and TFT independently", async () => {
       await open();
@@ -188,16 +189,15 @@ test("account collection, client frames and silent motion", { timeout: 180000 },
         return statuses;
       });
       assert.deepEqual(results, ["fresh", "stale"]);
-      await page.select("#friend-tier", "Silver");
-      assert.equal(await text(".card:has(.chip-decay):has(.rank-status) .duo-check"), "Check in client");
-      assert.match(await text(".card:has(.rank-status) .rank-time"), /As of/);
-      const statuses = () => page.$$eval(".rank-status", els => els.map(el => el.textContent).sort());
+      await page.select("#sort", "level"); // re-render with the edited observations
+      // Freshness lives in the rank tooltip, not as extra lines on the card.
+      assert.doesNotMatch(await text("#accounts"), /Check in client|As of|Checked|Stale|Rate limited/);
+      const tips = () => page.$$eval(".rank-name", els => els.map(el => el.dataset.tooltip.split("\n")[0]));
+      const statuses = async () => (await tips()).filter(tip => ["Rate limited", "Stale", "Unavailable"].includes(tip)).sort();
       assert.deepEqual(await statuses(), ["Rate limited", "Stale", "Unavailable"]);
-      assert.match(await text("#accounts"), /Update time unknown/);
+      assert.equal((await page.$$eval(".rank-name", els => els.map(el => el.dataset.tooltip))).some(tip => /As of/.test(tip)), true);
       await page.click('.mode-btn[data-mode="tft"]');
       assert.deepEqual(await statuses(), ["Rate limited"]);
-      assert.match(await text(".card:has(.rank-status) .rank-time"), /^Checked /);
-      assert.doesNotMatch(await text("#accounts"), /Check in client|As of/);
     });
     await t.test("the empty collection reports startup client detection, not a running client", async () => {
       await open();
