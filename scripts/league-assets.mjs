@@ -31,7 +31,7 @@ const assets = [
   ["icons/profile.svg", `${shared}nav-icon-profile.svg`],
   ["icons/lol.png", `${shared}lol_icon.png`],
   ["icons/tft.svg", "rcp-fe-lol-parties/global/default/tft-game-select-icon-default.svg"],
-  ...["sub-border-primary-horizontal", "sub-border-secondary-horizontal", "sub-border-primary-vertical", "sub-border-secondary-vertical", "frame-button-close-top-down", "x-icon", "title_divider"].map(name => [`frame/${name}.png`, `${uikit}${name}.png`]),
+  ...["sub-border-primary-horizontal", "sub-border-secondary-horizontal", "sub-border-primary-vertical", "sub-border-secondary-vertical", "frame-button-close-top-down", "x-icon", "close", "title_divider"].map(name => [`frame/${name}.png`, `${uikit}${name}.png`]),
   ...["checkbox-spritesheet", "up-down-arrow", "up-down-arrow-locked", "dropdown-check", "nav-pointer", "nav-highlight", "sheen"].map(name => [`controls/${name}.png`, `${uikit}${name}.png`]),
   ...["icon_copy", "icon_delete", "icon_edit", "icon_import", "icon_export", "icon_plus", "icon_remove", "icon_settings", "icon_next", "refresh", "external-link-mask"].map(name => [`icons/${name}.png`, `${uikit}${name}.png`]),
   ...["ellipses", "preview", "info-icon", "attention-info"].map(name => [`icons/${name}.svg`, `${uikit}${name}.svg`]),
