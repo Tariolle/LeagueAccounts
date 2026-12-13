@@ -19,6 +19,9 @@ pub struct LoginControl {
     state: Mutex<State>,
     idle: Condvar,
     pub cancel: AtomicBool,
+    /// Set together with `exiting`, for network work that cannot see `state`:
+    /// the rank fetcher stops renewing profiles once it is set.
+    pub shutdown: Arc<AtomicBool>,
 }
 
 pub struct LoginGuard(Arc<LoginControl>);
@@ -77,13 +80,18 @@ impl LoginControl {
         if state.running {
             return false;
         }
-        state.exiting = true;
+        self.begin_exit(&mut state);
         true
+    }
+
+    fn begin_exit(&self, state: &mut State) {
+        state.exiting = true;
+        self.shutdown.store(true, Ordering::SeqCst);
     }
 
     fn request_exit(&self) -> ExitAction {
         let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
-        state.exiting = true;
+        self.begin_exit(&mut state);
         self.request_cancel();
         if !state.running && state.refreshes == 0 {
             ExitAction::Ready
@@ -96,12 +104,22 @@ impl LoginControl {
         }
     }
 
-    fn wait_idle(&self) {
+    /// Block until no login or refresh is running.
+    pub fn wait_idle(&self) {
+        drop(self.lock_idle());
+    }
+
+    fn lock_idle(&self) -> std::sync::MutexGuard<'_, State> {
         let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
-        let _idle = self
-            .idle
+        self.idle
             .wait_while(state, |state| state.running || state.refreshes != 0)
-            .unwrap_or_else(|error| error.into_inner());
+            .unwrap_or_else(|error| error.into_inner())
+    }
+
+    /// The deferred exit's wait is over: a later exit request checks for
+    /// idle again instead of relying on this waiter's exit going through.
+    fn finish_exit_wait(&self) {
+        self.lock_idle().exit_waiting = false;
     }
 }
 
@@ -133,7 +151,7 @@ fn defer_exit(app: &AppHandle, control: &Arc<LoginControl>, code: i32) -> bool {
             let control = Arc::clone(control);
             std::thread::spawn(move || {
                 // Do not block Tauri's event loop while native cleanup runs.
-                control.wait_idle();
+                control.finish_exit_wait();
                 app.exit(code);
             });
             true
@@ -271,6 +289,7 @@ mod tests {
         let full = control.try_start_refresh(true).unwrap();
         assert!(control.close_unless_login());
         assert!(control.is_exiting());
+        assert!(control.shutdown.load(Ordering::SeqCst));
         assert!(control.try_start_refresh(false).is_none());
         assert!(control.try_start().is_none());
         // The exit that follows waits for the refresh workers to finish.
@@ -279,6 +298,27 @@ mod tests {
         drop(full);
         drop(partial);
         assert_eq!(control.request_exit(), ExitAction::Ready);
+    }
+
+    #[test]
+    fn a_finished_exit_wait_lets_a_later_request_check_again() {
+        let control = Arc::new(LoginControl::default());
+        let refresh = control.try_start_refresh(false).unwrap();
+        assert_eq!(control.request_exit(), ExitAction::Wait);
+        let waiter = {
+            let control = Arc::clone(&control);
+            std::thread::spawn(move || control.finish_exit_wait())
+        };
+        drop(refresh);
+        waiter.join().unwrap();
+        assert_eq!(control.request_exit(), ExitAction::Ready);
+        // Even if that exit were lost, a later request is not stuck on Waiting.
+        let control = Arc::new(LoginControl::default());
+        let refresh = control.try_start_refresh(false).unwrap();
+        assert_eq!(control.request_exit(), ExitAction::Wait);
+        drop(refresh);
+        control.finish_exit_wait();
+        assert!(!control.state.lock().unwrap().exit_waiting);
     }
 
     #[test]

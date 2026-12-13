@@ -260,7 +260,8 @@ pub fn check_now(app: AppHandle, shared: Arc<Shared>) -> CommandResult<UpdateSta
 
 /// Exit and start the installed version, unless a login is running. A rank
 /// refresh does not block it: it stops after the accounts already being
-/// fetched, which are saved before the app exits.
+/// fetched (without renewing them), and this waits for it to save before
+/// exiting, so the exit never depends on being deferred.
 pub fn restart(app: &AppHandle, shared: &Shared) -> CommandResult<()> {
     let updater = &shared.updater;
     if updater.status().phase != Phase::Ready {
@@ -277,6 +278,8 @@ pub fn restart(app: &AppHandle, shared: &Shared) -> CommandResult<()> {
     *updater.restart.lock().unwrap_or_else(|error| error.into_inner()) =
         Some(self_update::restart_args(&args, std::process::id(), minimized));
     updater.set(app, |status| status.phase = Phase::Restarting);
+    // Admission is closed, so only running refreshes remain, and they stop soon.
+    shared.login.wait_idle();
     app.exit(0);
     Ok(())
 }
