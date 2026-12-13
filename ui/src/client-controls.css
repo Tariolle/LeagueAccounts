@@ -184,3 +184,4 @@
 .toast-close > *, .update-banner [data-update="close"] > * { display: none; }
 .toast-close:focus-visible, .notice-action:focus-visible { outline: 1px solid #c8aa6e; outline-offset: 0; }
 .toast-out { animation: fade-out 200ms linear forwards; }
+@media (prefers-reduced-motion: reduce) { .toast, .update-banner { animation: none; } }
