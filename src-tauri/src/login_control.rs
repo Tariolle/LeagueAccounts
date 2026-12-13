@@ -8,6 +8,8 @@ use tauri::{plugin::TauriPlugin, AppHandle, RunEvent, WindowEvent, Wry};
 struct State {
     running: bool,
     exiting: bool,
+    /// An exit is already waiting for running work to finish.
+    exit_waiting: bool,
     refreshes: usize,
     full_refresh: bool,
 }
@@ -17,6 +19,9 @@ pub struct LoginControl {
     state: Mutex<State>,
     idle: Condvar,
     pub cancel: AtomicBool,
+    /// Set together with `exiting`, for network work that cannot see `state`:
+    /// the rank fetcher stops renewing profiles once it is set.
+    pub shutdown: Arc<AtomicBool>,
 }
 
 pub struct LoginGuard(Arc<LoginControl>);
@@ -64,44 +69,57 @@ impl LoginControl {
         self.state.lock().unwrap_or_else(|error| error.into_inner()).full_refresh
     }
 
-    pub fn has_refreshes(&self) -> bool {
-        self.state.lock().unwrap_or_else(|error| error.into_inner()).refreshes != 0
-    }
-
     pub fn is_exiting(&self) -> bool {
         self.state.lock().unwrap_or_else(|error| error.into_inner()).exiting
     }
 
-    /// Atomically close all admission only after login and refreshes are idle.
-    pub fn close_if_idle(&self) -> bool {
+    /// Atomically close all admission unless a login is running. Running
+    /// refreshes stop after their current account; the exit waits for them.
+    pub fn close_unless_login(&self) -> bool {
         let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
-        if state.running || state.refreshes != 0 {
+        if state.running {
             return false;
         }
-        state.exiting = true;
+        self.begin_exit(&mut state);
         true
+    }
+
+    fn begin_exit(&self, state: &mut State) {
+        state.exiting = true;
+        self.shutdown.store(true, Ordering::SeqCst);
     }
 
     fn request_exit(&self) -> ExitAction {
         let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
-        let first_request = !state.exiting;
-        state.exiting = true;
+        self.begin_exit(&mut state);
         self.request_cancel();
         if !state.running && state.refreshes == 0 {
             ExitAction::Ready
-        } else if first_request {
-            ExitAction::Wait
-        } else {
+        } else if state.exit_waiting {
             ExitAction::Waiting
+        } else {
+            // Admission may already be closed (update restart) without a waiter.
+            state.exit_waiting = true;
+            ExitAction::Wait
         }
     }
 
-    fn wait_idle(&self) {
+    /// Block until no login or refresh is running.
+    pub fn wait_idle(&self) {
+        drop(self.lock_idle());
+    }
+
+    fn lock_idle(&self) -> std::sync::MutexGuard<'_, State> {
         let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
-        let _idle = self
-            .idle
+        self.idle
             .wait_while(state, |state| state.running || state.refreshes != 0)
-            .unwrap_or_else(|error| error.into_inner());
+            .unwrap_or_else(|error| error.into_inner())
+    }
+
+    /// The deferred exit's wait is over: a later exit request checks for
+    /// idle again instead of relying on this waiter's exit going through.
+    fn finish_exit_wait(&self) {
+        self.lock_idle().exit_waiting = false;
     }
 }
 
@@ -133,7 +151,7 @@ fn defer_exit(app: &AppHandle, control: &Arc<LoginControl>, code: i32) -> bool {
             let control = Arc::clone(control);
             std::thread::spawn(move || {
                 // Do not block Tauri's event loop while native cleanup runs.
-                control.wait_idle();
+                control.finish_exit_wait();
                 app.exit(code);
             });
             true
@@ -205,10 +223,10 @@ mod tests {
     fn update_restart_waits_for_a_running_login_and_then_blocks_new_ones() {
         let control = Arc::new(LoginControl::default());
         let guard = control.try_start().unwrap();
-        assert!(!control.close_if_idle());
+        assert!(!control.close_unless_login());
         assert!(!control.cancel.load(Ordering::SeqCst));
         drop(guard);
-        assert!(control.close_if_idle());
+        assert!(control.close_unless_login());
         assert!(control.try_start().is_none());
         // The exit that follows proceeds at once.
         assert_eq!(control.request_exit(), ExitAction::Ready);
@@ -255,19 +273,52 @@ mod tests {
     }
 
     #[test]
-    fn refresh_admission_blocks_restart_and_is_released_on_failure() {
+    fn full_refresh_admission_is_exclusive_and_released_on_failure() {
+        let control = Arc::new(LoginControl::default());
+        let full = control.try_start_refresh(true).unwrap();
+        assert!(control.try_start_refresh(true).is_none());
+        drop(full);
+        assert!(!control.refresh_running());
+        assert!(control.try_start_refresh(true).is_some());
+    }
+
+    #[test]
+    fn update_restart_stops_running_refreshes_and_waits_for_them() {
         let control = Arc::new(LoginControl::default());
         let partial = control.try_start_refresh(false).unwrap();
         let full = control.try_start_refresh(true).unwrap();
-        assert!(control.try_start_refresh(true).is_none());
-        assert!(!control.close_if_idle());
-        drop(full);
-        assert!(!control.refresh_running());
-        assert!(!control.close_if_idle());
-        drop(partial);
-        assert!(control.close_if_idle());
+        assert!(control.close_unless_login());
+        assert!(control.is_exiting());
+        assert!(control.shutdown.load(Ordering::SeqCst));
         assert!(control.try_start_refresh(false).is_none());
-        assert!(control.try_start_refresh(true).is_none());
+        assert!(control.try_start().is_none());
+        // The exit that follows waits for the refresh workers to finish.
+        assert_eq!(control.request_exit(), ExitAction::Wait);
+        assert_eq!(control.request_exit(), ExitAction::Waiting);
+        drop(full);
+        drop(partial);
+        assert_eq!(control.request_exit(), ExitAction::Ready);
+    }
+
+    #[test]
+    fn a_finished_exit_wait_lets_a_later_request_check_again() {
+        let control = Arc::new(LoginControl::default());
+        let refresh = control.try_start_refresh(false).unwrap();
+        assert_eq!(control.request_exit(), ExitAction::Wait);
+        let waiter = {
+            let control = Arc::clone(&control);
+            std::thread::spawn(move || control.finish_exit_wait())
+        };
+        drop(refresh);
+        waiter.join().unwrap();
+        assert_eq!(control.request_exit(), ExitAction::Ready);
+        // Even if that exit were lost, a later request is not stuck on Waiting.
+        let control = Arc::new(LoginControl::default());
+        let refresh = control.try_start_refresh(false).unwrap();
+        assert_eq!(control.request_exit(), ExitAction::Wait);
+        drop(refresh);
+        control.finish_exit_wait();
+        assert!(!control.state.lock().unwrap().exit_waiting);
     }
 
     #[test]

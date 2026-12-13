@@ -162,7 +162,7 @@ async function act(action: string, element: HTMLElement, key: string): Promise<v
     // The app exits into the new version.
     if (action === "restart") await api.restartToUpdate();
   } catch (error) {
-    // A login or rank refresh is running, for example: try again later.
+    // A login is running, for example: try again later.
     toast("error", t("toast.updateInstallFailed"), describe(error), 5000);
     buttons.forEach((button) => (button.disabled = false));
   }

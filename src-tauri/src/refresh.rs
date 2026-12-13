@@ -264,6 +264,10 @@ pub fn start_refresh(app: AppHandle, shared: Arc<Shared>, accounts: Vec<Account>
         for worker in workers {
             let _ = worker.join();
         }
+        // A shutdown leaves accounts unfetched, or fetched without renewal:
+        // not a completed full refresh, so the next launch still owes one.
+        let complete = !shared.login.is_exiting()
+            && queue.lock().map(|queue| queue.is_empty()).unwrap_or(false);
 
         let mut error = match shared.manager.lock() {
             Ok(mut manager) => {
@@ -275,10 +279,10 @@ pub fn start_refresh(app: AppHandle, shared: Arc<Shared>, accounts: Vec<Account>
             }
             Err(_) => Some(fail("storage_locked")),
         };
-        if error.is_none() {
+        if error.is_none() && complete {
             logging::record(Event::RankRefreshCompleted, Reason::None);
         }
-        if exclusive {
+        if exclusive && complete {
             if let Ok(mut settings) = shared.settings.lock() {
                 let mut candidate = settings.clone();
                 candidate.last_full_refresh = now_ms();

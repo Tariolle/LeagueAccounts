@@ -5,6 +5,7 @@ use crate::models::{Freshness, RankFetchError};
 use regex::Regex;
 use serde_json::{json, Value};
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, LazyLock, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -25,6 +26,8 @@ const ACTION_CACHE_MAX_AGE: Duration = Duration::from_secs(15 * 60);
 const MAX_COOLDOWN: Duration = Duration::from_secs(15 * 60);
 const DEFAULT_COOLDOWN: Duration = Duration::from_secs(60);
 const ASSET_TIMEOUT: Duration = Duration::from_secs(3);
+/// How often a waiting renewal checks whether the app is shutting down.
+const STOP_POLL: Duration = Duration::from_millis(200);
 
 #[derive(Default)]
 pub(super) struct RenewalState {
@@ -102,23 +105,26 @@ impl RenewalState {
         Ok(())
     }
 
-    fn acquire(self: &Arc<Self>, deadline: Instant) -> Result<Permit, RankFetchError> {
+    /// Wait for a permit until `deadline`, or until `stop` is set.
+    fn acquire(
+        self: &Arc<Self>,
+        deadline: Instant,
+        stop: &AtomicBool,
+    ) -> Result<Permit, RankFetchError> {
         let mut active = self
             .active
             .lock()
             .map_err(|_| RankFetchError::ProviderUnavailable)?;
         while *active >= MAX_CONCURRENT_RENEWALS {
-            let remaining = deadline
-                .checked_duration_since(Instant::now())
-                .ok_or(RankFetchError::Timeout)?;
-            let (next, result) = self
-                .available
-                .wait_timeout(active, remaining)
-                .map_err(|_| RankFetchError::ProviderUnavailable)?;
-            active = next;
-            if result.timed_out() {
+            if stop.load(Ordering::SeqCst) {
                 return Err(RankFetchError::Timeout);
             }
+            let remaining = remaining(deadline)?;
+            let (next, _) = self
+                .available
+                .wait_timeout(active, remaining.min(STOP_POLL))
+                .map_err(|_| RankFetchError::ProviderUnavailable)?;
+            active = next;
         }
         *active += 1;
         Ok(Permit(Arc::clone(self)))
@@ -262,6 +268,18 @@ fn parse_response(body: &str) -> Result<RenewalResponse, RankFetchError> {
 pub(super) enum RenewalError {
     NotSent(RankFetchError),
     Failed(RankFetchError),
+}
+
+/// Sleep for `wait`, waking early once `stop` is set. Returns false if stopped.
+fn sleep_unless(stop: &AtomicBool, wait: Duration) -> bool {
+    let until = Instant::now() + wait;
+    while !stop.load(Ordering::SeqCst) {
+        let Some(left) = until.checked_duration_since(Instant::now()).filter(|d| !d.is_zero()) else {
+            return true;
+        };
+        std::thread::sleep(left.min(STOP_POLL));
+    }
+    false
 }
 
 fn remaining(deadline: Instant) -> Result<Duration, RankFetchError> {
@@ -409,8 +427,11 @@ impl RankFetcher {
     ) -> Result<u64, RenewalError> {
         let _permit = self
             .renewal
-            .acquire(Instant::now() + PERMIT_WAIT)
+            .acquire(Instant::now() + PERMIT_WAIT, &self.shutdown)
             .map_err(RenewalError::NotSent)?;
+        if self.stopping() {
+            return Err(RenewalError::NotSent(RankFetchError::Timeout));
+        }
         if self.renewal.rate_limited() {
             return Err(RenewalError::NotSent(RankFetchError::RateLimited));
         }
@@ -418,6 +439,9 @@ impl RankFetcher {
         let actions = self
             .discover_actions(body, deadline)
             .map_err(RenewalError::NotSent)?;
+        if self.stopping() {
+            return Err(RenewalError::NotSent(RankFetchError::Timeout));
+        }
         // Admit only now that the POST is one step away: this single check+insert
         // keeps concurrent renewals of the same profile from double-posting, and
         // a failure after admission is reported as a real attempt. Nothing is
@@ -456,7 +480,10 @@ impl RankFetcher {
                     if wait >= remaining(deadline)? {
                         return Err(RankFetchError::Timeout);
                     }
-                    std::thread::sleep(wait);
+                    // Shutting down: stop polling, the next launch reads the result.
+                    if !sleep_unless(&self.shutdown, wait) {
+                        return Err(RankFetchError::Timeout);
+                    }
                     status = self.call_update(
                         url,
                         &actions.status,
@@ -539,6 +566,7 @@ mod tests {
                 .build()
                 .unwrap(),
             renewal: Arc::default(),
+            shutdown: Arc::default(),
         };
         *fetcher.renewal.actions.lock().unwrap() = Some(CachedActions {
             build: "https://c-lol-web.op.gg/test-build".into(),
@@ -969,6 +997,7 @@ mod tests {
                 .build()
                 .unwrap(),
             renewal: Arc::default(),
+            shutdown: Arc::default(),
         };
         fetcher
             .discover_actions_with(
@@ -1037,15 +1066,23 @@ mod tests {
     fn permits_bound_concurrency_and_are_released_after_failure() {
         let state = Arc::new(RenewalState::default());
         let deadline = Instant::now() + Duration::from_millis(10);
-        let first = state.acquire(deadline).unwrap();
-        let second = state.acquire(deadline).unwrap();
+        let run = AtomicBool::new(false);
+        let first = state.acquire(deadline, &run).unwrap();
+        let second = state.acquire(deadline, &run).unwrap();
         assert!(matches!(
-            state.acquire(deadline),
+            state.acquire(deadline, &run),
             Err(RankFetchError::Timeout)
         ));
+        // Shutdown ends the wait at once instead of after the whole budget.
+        let started = Instant::now();
+        assert!(matches!(
+            state.acquire(Instant::now() + Duration::from_secs(30), &AtomicBool::new(true)),
+            Err(RankFetchError::Timeout)
+        ));
+        assert!(started.elapsed() < Duration::from_secs(1));
         drop(first);
         assert!(state
-            .acquire(Instant::now() + Duration::from_millis(10))
+            .acquire(Instant::now() + Duration::from_millis(10), &run)
             .is_ok());
         drop(second);
         state.set_cooldown(Some(60));

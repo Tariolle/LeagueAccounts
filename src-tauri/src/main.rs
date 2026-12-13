@@ -1029,7 +1029,8 @@ fn main() {
     // A VN login that was killed mid-way could not restore `hosts` itself.
     leagueaccounts::vn_hosts::restore_leftovers();
 
-    let provider: Arc<dyn RankProvider> = Arc::new(RankFetcher::new());
+    let login = Arc::new(LoginControl::default());
+    let provider: Arc<dyn RankProvider> = Arc::new(RankFetcher::with_shutdown(Arc::clone(&login.shutdown)));
     let mut manager = match AccountManager::new(provider) {
         Ok(manager) => manager,
         Err(_) => {
@@ -1056,7 +1057,7 @@ fn main() {
         settings: Mutex::new(settings),
         settings_path,
         clipboard_generation: AtomicU64::new(0),
-        login: Arc::new(LoginControl::default()),
+        login,
         updater,
     });
             app.manage(Arc::clone(&shared));
