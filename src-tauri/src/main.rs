@@ -217,8 +217,13 @@ async fn blocking<T: Send + 'static>(work: impl FnOnce() -> CommandResult<T> + S
 async fn bootstrap(app: AppHandle, state: AppState<'_>) -> CommandResult<Bootstrap> {
     let state = Arc::clone(&state);
     blocking(move || {
+    let (accounts, load_error) = {
+        let manager = manager(&state)?;
+        let accounts = manager.accounts.iter().map(account_view).collect();
+        (accounts, manager.load_failed().then(|| fail("load_failed")))
+    };
     Ok(Bootstrap {
-        accounts: views(&state)?,
+        accounts,
         regions: REGION_MAP
             .iter()
             .map(|(label, _)| (*label).to_owned())
@@ -234,10 +239,24 @@ async fn bootstrap(app: AppHandle, state: AppState<'_>) -> CommandResult<Bootstr
             .collect(),
         version: env!("CARGO_PKG_VERSION"),
         logging_available: logging::is_available(),
-        load_error: state.load_error.clone(),
+        load_error,
         settings: settings_view(&app, &state),
         schedule: schedule(&state),
     })
+    }).await
+}
+
+/// Retry a failed startup read, never reload a healthy in-memory collection.
+/// Checking the gate and reading under one lock also serializes double clicks.
+#[tauri::command]
+async fn retry_load_accounts(state: AppState<'_>) -> CommandResult<Vec<AccountView>> {
+    let state = Arc::clone(&state);
+    blocking(move || {
+        let mut manager = manager(&state)?;
+        if manager.load_failed() {
+            manager.load_accounts().map_err(|_| fail("load_failed"))?;
+        }
+        Ok(manager.accounts.iter().map(account_view).collect())
     }).await
 }
 
@@ -942,7 +961,7 @@ fn square_corners(window: &tauri::WebviewWindow) {
 async fn app_ready(state: AppState<'_>) -> CommandResult<bool> {
     let state = Arc::clone(&state);
     blocking(move || {
-        if state.load_error.is_some() { return Ok(false); }
+        if manager(&state)?.load_failed() { return Ok(false); }
         let Some(paths) = leagueaccounts::self_update::Paths::current() else { return Ok(false); };
         if leagueaccounts::self_update::installed_target(&paths).as_deref() != Some(env!("CARGO_PKG_VERSION")) {
             return Ok(false);
@@ -976,6 +995,7 @@ fn main() {
             bootstrap,
             app_ready,
             list_accounts,
+            retry_load_accounts,
             add_account,
             multi_add,
             update_account,
@@ -1017,10 +1037,8 @@ fn main() {
             std::process::exit(1);
         }
     };
-    let load_error = manager
-        .load_accounts()
-        .err()
-        .map(|error| fail_with("load_failed", error));
+    // The manager records failed reads and blocks writes until recovery.
+    let _ = manager.load_accounts();
     let settings_path = settings_file().ok();
     let mut settings = Settings::load(settings_path.as_ref());
     // Remember a mislabeled release across launches, not just this restart.
@@ -1040,7 +1058,6 @@ fn main() {
         clipboard_generation: AtomicU64::new(0),
         login: Arc::new(LoginControl::default()),
         updater,
-        load_error,
     });
             app.manage(Arc::clone(&shared));
             app.handle().plugin(login_control::plugin(Arc::clone(&shared.login)))?;

@@ -123,6 +123,11 @@ impl AccountManager {
         }
     }
 
+    /// The same gate that protects writes after a failed read.
+    pub fn load_failed(&self) -> bool {
+        self.load_failed
+    }
+
     pub fn load_accounts(&mut self) -> ManagerResult<()> {
         self.load_accounts_with_service(KEYRING_SERVICE)
     }
@@ -940,8 +945,10 @@ mod tests {
         assert_eq!(manager.accounts, original_memory);
 
         // Only an explicit successful reload recovers the manager.
+        assert!(manager.load_failed());
         std::fs::write(&path, "[]").unwrap();
         manager.load_accounts().unwrap();
+        assert!(!manager.load_failed());
         assert!(manager.accounts.is_empty());
         assert!(manager.save_accounts().is_ok());
     }

@@ -108,6 +108,17 @@
           </div>
         </div>
 
+        <div id="rank-save-error" class="inline-error" hidden>
+          <span data-icon="alert"></span>
+          <span role="alert" data-i18n="toast.ranksSaveFailed"></span>
+          <button type="button" class="notice-action" data-i18n="sc.refresh"></button>
+        </div>
+        <section id="load-error" class="empty" aria-labelledby="load-error-title" hidden>
+          <span data-icon="alert"></span>
+          <h2 id="load-error-title" data-i18n="toast.loadFailed"></h2>
+          <p role="alert" data-i18n="load.help"></p>
+          <button type="button" id="retry-load" class="btn btn-primary" data-i18n="load.retry"></button>
+        </section>
         <div id="accounts" class="accounts grid"></div>
         <div id="empty" class="empty" hidden></div>
       </main>
@@ -116,7 +127,9 @@
     <div id="drawer-root"></div>
     <div id="modal-root"></div>
     <div id="menu-root"></div>
-    <div id="toasts" class="toasts" aria-live="polite"></div>
+    <div class="notification-rail">
+      <div id="toasts" class="toasts"></div>
+    </div>
 
     <script type="module" src="/src/entry.ts"></script>
   </body>

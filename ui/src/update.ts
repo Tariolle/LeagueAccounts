@@ -3,7 +3,7 @@
 // runs the new version. A release the app can't install, or a failed install,
 // falls back to the release page.
 import { ApiError, api, events, type UpdateStatus } from "./api";
-import { $, esc, fragment, leave, toast } from "./dom";
+import { $, esc, fragment, leave, noticeFocus, toast } from "./dom";
 import { errorText, localeTag, t } from "./i18n";
 import { icon } from "./icons";
 
@@ -15,7 +15,7 @@ let banner: HTMLElement | null = null;
 const dismissed = new Set<string>();
 
 const describe = (error: unknown): string =>
-  error instanceof ApiError ? errorText(error.code, error.detail) : errorText("unknown", String(error));
+  error instanceof ApiError ? errorText(error.code) : "";
 
 /** Subscribe before reading the state, so no change in between is missed. */
 export async function wireUpdates(): Promise<void> {
@@ -111,9 +111,11 @@ function showBanner(force = false): void {
   const element = fragment(`<div class="update-banner" role="status" data-key="${esc(key)}"${kind === "progress" ? " data-update-progress" : ""}>${template(kind, status)}</div>`);
   banner = element;
   document.querySelectorAll(".update-banner").forEach((old) => old.remove());
-  $("#toasts").before(element);
+  const restoreFocus = noticeFocus(element);
+  $("#toasts").after(element);
   element.addEventListener("click", (event) => {
     const button = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-update]");
+    if (button?.dataset.update === "close") restoreFocus();
     if (button) void act(button.dataset.update!, element, key);
   });
   renderBanner();
@@ -170,6 +172,7 @@ async function act(action: string, element: HTMLElement, key: string): Promise<v
 
 export async function checkUpdateNow(button: HTMLButtonElement, output: HTMLElement): Promise<void> {
   button.disabled = true;
+  output.removeAttribute("role");
   output.dataset.live = "";
   output.textContent = "…";
   try {
@@ -179,8 +182,8 @@ export async function checkUpdateNow(button: HTMLButtonElement, output: HTMLElem
     renderResult();
   } catch (error) {
     delete output.dataset.live;
-    output.textContent = "";
-    toast("error", t("toast.updateFailed"), describe(error), 5000);
+    output.setAttribute("role", "alert");
+    output.textContent = describe(error) || t("toast.updateFailed");
   } finally {
     button.disabled = false;
   }

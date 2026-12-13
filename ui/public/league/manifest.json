@@ -303,6 +303,12 @@
       "sha256": "28dbd782ac5bb0cda5406a9e4b038df69e8d4255d957b7f434754bb92ece6aa2"
     },
     {
+      "file": "frame/close.png",
+      "url": "https://raw.communitydragon.org/16.20/plugins/rcp-fe-lol-uikit/global/default/images/close.png",
+      "bytes": 373,
+      "sha256": "844a0855d3a4746fe52dae6da26f65bf624ba5884cbc4b2ae744493617ea72dc"
+    },
+    {
       "file": "frame/title_divider.png",
       "url": "https://raw.communitydragon.org/16.20/plugins/rcp-fe-lol-uikit/global/default/images/title_divider.png",
       "bytes": 207,

@@ -1488,117 +1488,84 @@ code {
   background: rgba(240, 82, 82, 0.12);
 }
 
-/* ------------------------------------------------------------------ toasts */
-
-.toasts {
+/* Shared notification rail: updates stay anchored, alerts stack above them. */
+.notification-rail {
   position: fixed;
-  right: 22px;
-  bottom: 22px;
+  inset: auto 20px 20px auto;
   z-index: 80;
+  width: min(400px, calc(100vw - 40px));
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  width: 340px;
+  align-items: flex-end;
+  gap: 8px;
   pointer-events: none;
 }
-.toast {
-  position: relative;
-  display: flex;
-  align-items: flex-start;
-  gap: 11px;
-  padding: 13px 12px 15px 14px;
-  border-radius: 0;
-  background: rgba(22, 28, 42, 0.96);
-  backdrop-filter: blur(16px);
-  border: 1px solid var(--line-2);
-  box-shadow: 0 20px 50px -14px rgba(0, 0, 0, 0.7);
-  overflow: hidden;
-  pointer-events: auto;
-  animation: toast-in 0.45s var(--spring) both;
-}
-.toast.toast-out {
-  animation: toast-out 0.3s var(--ease) forwards;
-}
-@keyframes toast-in {
-  from {
-    opacity: 0;
-    transform: translateX(40px) scale(0.96);
-  }
-}
-@keyframes toast-out {
-  to {
-    opacity: 0;
-    transform: translateX(40px);
-  }
-}
-.toast-icon {
-  flex: none;
-  display: grid;
-  place-items: center;
-  width: 26px;
-  height: 26px;
-  border-radius: 0;
-}
-.toast-success .toast-icon {
-  color: var(--success);
-  background: rgba(52, 210, 122, 0.14);
-}
-.toast-error .toast-icon {
-  color: var(--danger);
-  background: rgba(240, 82, 82, 0.14);
-}
-.toast-info .toast-icon {
-  color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 15%, transparent);
-}
-.toast-body {
-  flex: 1;
-  min-width: 0;
+/* The modal owns its controls; the add drawer needs its right-hand column. */
+body:has(.overlay) .notification-rail { z-index: 39; }
+body:has(.drawer-overlay) .notification-rail { left: 20px; right: auto; align-items: flex-start; }
+.toasts {
   display: flex;
   flex-direction: column;
-  gap: 3px;
-  padding-top: 3px;
+  align-items: flex-end;
+  gap: 8px;
+  max-width: 100%;
 }
-.toast-body strong {
-  font-size: 13.5px;
-}
-.toast-body span {
-  font-size: 12.5px;
-  color: var(--muted);
+.toasts:empty { display: none; }
+.toast, .update-banner {
+  pointer-events: auto;
+  max-width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 10px 10px 15px;
+  background: #0c1c29;
+  border: 1px solid #304554;
+  border-radius: 9px;
+  box-shadow: 0 6px 24px #0006;
+  font-size: 14px;
+  line-height: 1.35;
   overflow-wrap: anywhere;
+  animation: notice-in 160ms ease-out;
 }
+.update-banner { width: 100%; }
+.toast-out { animation: notice-out 120ms ease-in forwards; }
+@keyframes notice-in { from { opacity: 0; transform: translateY(5px); } }
+@keyframes notice-out { to { opacity: 0; } }
+.toast-icon { flex: none; display: grid; place-items: center; color: #85d8e5; }
+.toast-success .toast-icon { color: #65d8a1; }
+.toast-error .toast-icon, #load-error .icon, .inline-error .icon { color: #ff908a; }
+.toast-body { min-width: 0; }
+.toast-body strong { font-weight: 600; }
+.toast-body > span, .toast-count { font-size: 13px; color: var(--muted); }
+.toast-body > span { display: block; margin-top: 2px; }
 .toast-close {
-  color: var(--faint);
-  padding: 3px;
-  border-radius: 0;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 6px;
+  color: var(--muted);
 }
-.toast-close:hover {
-  color: var(--text);
-  background: rgba(255, 255, 255, 0.08);
+.toast-close:hover { background: #ffffff10; color: var(--text); }
+.toast-close:focus-visible, .notice-action:focus-visible { outline: 2px solid #85d8e5; outline-offset: 1px; }
+.inline-error:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+  background: #251b24;
+  padding: 10px 14px;
+  border-radius: 6px;
+  font-size: 14px;
+  color: #ffd3cf;
 }
-.toast-life {
-  position: absolute;
-  left: 0;
-  bottom: 0;
-  height: 2px;
-  width: 100%;
-  transform-origin: left;
-  background: currentColor;
-  animation: life var(--life) linear forwards;
-}
-.toast-success .toast-life {
-  color: var(--success);
-}
-.toast-error .toast-life {
-  color: var(--danger);
-}
-.toast-info .toast-life {
-  color: var(--accent);
-}
-@keyframes life {
-  to {
-    transform: scaleX(0);
-  }
+#rank-save-error { margin-bottom: 16px; }
+.notice-action { color: #a4e7ef; padding: 6px; margin-left: auto; font-weight: 600; }
+.modal > .form-error { margin: 0 24px 6px; }
+#load-error .icon { --icon-size: 32px; }
+@media (prefers-reduced-motion: reduce) {
+  .toast, .update-banner { animation: none; }
 }
 
 /* ------------------------------------------------------------------ responsive & motion */

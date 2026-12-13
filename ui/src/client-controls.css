@@ -160,10 +160,28 @@
 .menu-item.danger, .menu-item.danger .icon { color: #ff2345; }
 .menu-item.danger:is(:hover, :focus-visible), .menu-item.danger:is(:hover, :focus-visible) .icon { color: #ff4461; background: #1e2328; }
 .menu-item.danger:active, .menu-item.danger:active .icon { color: #ff062c; }
-.toast { border-radius: 0; background: #010a13; border-color: #785a28; }
 .client-tooltip { position: fixed; z-index: 20000; pointer-events: none; box-sizing: border-box; max-width: min(280px, calc(100vw - 16px)); max-height: calc(100vh - 32px); overflow-wrap: anywhere; white-space: pre-line; padding: 10px 12px; border: 2px solid transparent; border-image: linear-gradient(to top, #785a28, #463714 50%) 1; background: #1a1c21; box-shadow: 0 0 0 1px #010a137a, 0 0 10px 1px #0008; color: #cdbe91; font: 12px/18px Spiegel, NotoCJK, sans-serif; letter-spacing: .025em; animation: client-fade 160ms linear; }
 .client-tooltip::after { content: ''; position: absolute; width: 16px; height: 11px; left: calc(var(--caret-x) - 10px); bottom: -11px; background: url('/league/frame/tooltip-system-caret.png') center / contain no-repeat; }
 .client-tooltip[data-position='bottom'] { border-image: linear-gradient(to bottom, #785a28, #463714 50%) 1; }
 .client-tooltip[data-position='bottom']::after { top: -11px; bottom: auto; transform: rotate(180deg); }
 @keyframes client-spin { to { transform: rotate(1turn); } }
 @keyframes client-fade { from { opacity: 0; } to { opacity: 1; } }
+/* Notifications use the client's toast: lol-uikit-dialog-frame (orientation bottom,
+   dismissable-icon) as in rcp-fe-lol-uikit 16.20. Void panel, 2px gold gradient
+   border, sub-border rails, 24px close.png button; h5 title, body in #a09b8c. */
+.toast, .update-banner { position: relative; gap: 12px; padding: 14px 40px 14px 16px; border: 2px solid transparent; border-image: linear-gradient(to top, #785a28 0, #463714 50%, #463714 100%) 1 stretch; border-radius: 0; background: #010a13; box-shadow: 0 0 0 1px rgba(1,10,19,.48), 0 0 10px 1px rgba(0,0,0,.5); color: #a09b8c; font: 12px/18px Spiegel, NotoCJK, sans-serif; letter-spacing: .025em; animation: client-fade 200ms linear both; }
+.toast::before, .toast::after, .update-banner::before, .update-banner::after { content: ''; position: absolute; pointer-events: none; left: 12px; width: calc(100% - 24px); height: 0; border: solid transparent; border-width: 4px 4px 0; border-image-slice: 4 4 0 4; border-image-width: 4px 4px 0; border-image-repeat: stretch; }
+.toast::before, .update-banner::before { top: -6px; border-image-source: url('/league/frame/sub-border-secondary-horizontal.png'); }
+.toast::after, .update-banner::after { bottom: -6px; border-image-source: url('/league/frame/sub-border-primary-horizontal.png'); }
+.toast-icon { color: #c8aa6e; }
+.toast-success .toast-icon { color: #c8aa6e; }
+.toast-error .toast-icon { color: #ff2345; }
+.toast-body strong, .update-body strong { display: block; color: #f0e6d2; font: 700 14px/18px Beaufort, WenKai, NotoCJK, serif; letter-spacing: .075em; }
+.toast-body > span, .update-body span { color: #a09b8c; font-size: 12px; }
+.toast-count { color: #a09b8c; font: inherit; }
+.toast-close, .update-banner [data-update="close"] { position: absolute; top: 8px; right: 8px; width: 24px; height: 24px; min-width: 0; padding: 0; border: 0; border-radius: 4px; background: url('/league/frame/close.png') center / 75% 75% no-repeat, rgba(0,0,0,.5); }
+.toast-close:hover, .update-banner [data-update="close"]:hover { background: url('/league/frame/close.png') center / 75% 75% no-repeat, rgba(10,20,40,.5); }
+.toast-close > *, .update-banner [data-update="close"] > * { display: none; }
+.toast-close:focus-visible, .notice-action:focus-visible { outline: 1px solid #c8aa6e; outline-offset: 0; }
+.toast-out { animation: fade-out 200ms linear forwards; }
+@media (prefers-reduced-motion: reduce) { .toast, .update-banner { animation: none; } }
