@@ -8,6 +8,8 @@ use tauri::{plugin::TauriPlugin, AppHandle, RunEvent, WindowEvent, Wry};
 struct State {
     running: bool,
     exiting: bool,
+    /// An exit is already waiting for running work to finish.
+    exit_waiting: bool,
     refreshes: usize,
     full_refresh: bool,
 }
@@ -64,18 +66,15 @@ impl LoginControl {
         self.state.lock().unwrap_or_else(|error| error.into_inner()).full_refresh
     }
 
-    pub fn has_refreshes(&self) -> bool {
-        self.state.lock().unwrap_or_else(|error| error.into_inner()).refreshes != 0
-    }
-
     pub fn is_exiting(&self) -> bool {
         self.state.lock().unwrap_or_else(|error| error.into_inner()).exiting
     }
 
-    /// Atomically close all admission only after login and refreshes are idle.
-    pub fn close_if_idle(&self) -> bool {
+    /// Atomically close all admission unless a login is running. Running
+    /// refreshes stop after their current account; the exit waits for them.
+    pub fn close_unless_login(&self) -> bool {
         let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
-        if state.running || state.refreshes != 0 {
+        if state.running {
             return false;
         }
         state.exiting = true;
@@ -84,15 +83,16 @@ impl LoginControl {
 
     fn request_exit(&self) -> ExitAction {
         let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
-        let first_request = !state.exiting;
         state.exiting = true;
         self.request_cancel();
         if !state.running && state.refreshes == 0 {
             ExitAction::Ready
-        } else if first_request {
-            ExitAction::Wait
-        } else {
+        } else if state.exit_waiting {
             ExitAction::Waiting
+        } else {
+            // Admission may already be closed (update restart) without a waiter.
+            state.exit_waiting = true;
+            ExitAction::Wait
         }
     }
 
@@ -205,10 +205,10 @@ mod tests {
     fn update_restart_waits_for_a_running_login_and_then_blocks_new_ones() {
         let control = Arc::new(LoginControl::default());
         let guard = control.try_start().unwrap();
-        assert!(!control.close_if_idle());
+        assert!(!control.close_unless_login());
         assert!(!control.cancel.load(Ordering::SeqCst));
         drop(guard);
-        assert!(control.close_if_idle());
+        assert!(control.close_unless_login());
         assert!(control.try_start().is_none());
         // The exit that follows proceeds at once.
         assert_eq!(control.request_exit(), ExitAction::Ready);
@@ -255,19 +255,30 @@ mod tests {
     }
 
     #[test]
-    fn refresh_admission_blocks_restart_and_is_released_on_failure() {
+    fn full_refresh_admission_is_exclusive_and_released_on_failure() {
+        let control = Arc::new(LoginControl::default());
+        let full = control.try_start_refresh(true).unwrap();
+        assert!(control.try_start_refresh(true).is_none());
+        drop(full);
+        assert!(!control.refresh_running());
+        assert!(control.try_start_refresh(true).is_some());
+    }
+
+    #[test]
+    fn update_restart_stops_running_refreshes_and_waits_for_them() {
         let control = Arc::new(LoginControl::default());
         let partial = control.try_start_refresh(false).unwrap();
         let full = control.try_start_refresh(true).unwrap();
-        assert!(control.try_start_refresh(true).is_none());
-        assert!(!control.close_if_idle());
-        drop(full);
-        assert!(!control.refresh_running());
-        assert!(!control.close_if_idle());
-        drop(partial);
-        assert!(control.close_if_idle());
+        assert!(control.close_unless_login());
+        assert!(control.is_exiting());
         assert!(control.try_start_refresh(false).is_none());
-        assert!(control.try_start_refresh(true).is_none());
+        assert!(control.try_start().is_none());
+        // The exit that follows waits for the refresh workers to finish.
+        assert_eq!(control.request_exit(), ExitAction::Wait);
+        assert_eq!(control.request_exit(), ExitAction::Waiting);
+        drop(full);
+        drop(partial);
+        assert_eq!(control.request_exit(), ExitAction::Ready);
     }
 
     #[test]

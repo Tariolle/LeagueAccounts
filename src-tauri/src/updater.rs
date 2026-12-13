@@ -258,16 +258,15 @@ pub fn check_now(app: AppHandle, shared: Arc<Shared>) -> CommandResult<UpdateSta
     Ok(shared.updater.status())
 }
 
-/// Exit and start the installed version, unless a login or refresh is running.
+/// Exit and start the installed version, unless a login is running. A rank
+/// refresh does not block it: it stops after the accounts already being
+/// fetched, which are saved before the app exits.
 pub fn restart(app: &AppHandle, shared: &Shared) -> CommandResult<()> {
     let updater = &shared.updater;
     if updater.status().phase != Phase::Ready {
         return Err(fail("update_not_ready"));
     }
-    if shared.login.has_refreshes() {
-        return Err(fail("refresh_running"));
-    }
-    if !shared.login.close_if_idle() {
+    if !shared.login.close_unless_login() {
         return Err(fail("login_busy"));
     }
     // Never bring the window in front of another app, a game in particular.
