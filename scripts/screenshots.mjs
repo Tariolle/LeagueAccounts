@@ -21,7 +21,8 @@ async function capturePage(browser, base, scene) {
   await page.emulateMediaFeatures([{ name: "prefers-reduced-motion", value: "no-preference" }]);
   await page.evaluate((version) => {
     document.getElementById("dev-tools").hidden = true;
-    document.getElementById("version").textContent = `v${version}`;
+    const versionEl = document.getElementById("version");
+    if (versionEl) versionEl.textContent = `v${version}`;
     // Settings may already be open, showing the mock's version.
     for (const row of document.querySelectorAll(".update-row > span:first-child")) {
       row.textContent = row.textContent.replace(/\d[\w.-]*$/, version);

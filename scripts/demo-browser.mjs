@@ -43,7 +43,7 @@ export async function demoBrowser() {
   };
 }
 
-export async function demoPage(browser, base, scene = "main", viewport = { width: 1360, height: 860 }) {
+export async function demoPage(browser, base, scene = "main", viewport = { width: 1440, height: 810 }) {
   const page = await browser.newPage();
   await page.setViewport({ ...viewport, deviceScaleFactor: 1 });
   await page.evaluateOnNewDocument(() => {

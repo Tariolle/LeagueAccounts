@@ -18,7 +18,7 @@ test("updates: offer, install on request, restart on request", { timeout: 120000
   };
   async function launch(scene, lang = "en") {
     const page = watch(await demo.browser.newPage());
-    await page.setViewport({ width: 1360, height: 860, deviceScaleFactor: 1 });
+    await page.setViewport({ width: 1440, height: 810, deviceScaleFactor: 1 });
     await page.evaluateOnNewDocument(code => {
       localStorage.clear();
       localStorage.setItem("leagueaccounts.dev.lang", code);
@@ -63,7 +63,7 @@ test("updates: offer, install on request, restart on request", { timeout: 120000
         await page.waitForSelector('.update-banner [data-update="install"]');
         await page.click('.update-banner [data-update="close"]');
         await page.waitForSelector(".update-banner", { hidden: true });
-        await page.click('.side-link[data-action="settings"]');
+        await page.click('[data-action="settings"]');
         await page.waitForSelector(".modal [data-check-update]");
         await page.click(".modal [data-check-update]");
         await page.waitForFunction(() => /Version 3\.1\.0 is available/.test(document.querySelector(".update-result").textContent));
@@ -107,7 +107,7 @@ test("updates: offer, install on request, restart on request", { timeout: 120000
         await page.click('.modal [name="autoUpdate"] + .switch');
         await page.click('.modal [data-value="save"]');
         await page.waitForSelector(".modal", { hidden: true });
-        await page.click('.side-link[data-action="settings"]');
+        await page.click('[data-action="settings"]');
         await page.waitForSelector('.modal [name="autoUpdate"]');
         assert.equal(await page.$eval('.modal [name="autoUpdate"]', el => el.checked), false);
         await page.click(".modal [data-check-update]");
@@ -127,7 +127,7 @@ test("updates: offer, install on request, restart on request", { timeout: 120000
         await page.click('.update-banner [data-update="install"]');
         await page.waitForSelector(".update-banner[data-update-progress]");
         await page.waitForFunction(() => /\d\.\d \/ 14\.0 MB/.test(document.querySelector(".update-progress-detail").textContent));
-        await page.click('.side-link[data-action="settings"]');
+        await page.click('[data-action="settings"]');
         await page.waitForSelector('.modal [name="autoUpdate"]');
       } finally {
         await page.close();

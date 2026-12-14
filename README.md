@@ -60,7 +60,7 @@ New versions are offered at launch: **Install**, then **Restart to update**. Tur
 | Shortcut | Action |
 |---|---|
 | `Ctrl+Shift+V` | Log in with the selected account |
-| `Ctrl+C` | Copy the account ID (press again for the password) |
+| `Ctrl+C` / `Ctrl+Shift+C` | Copy the account ID / password |
 | `↑ ↓ ← →` | Move between accounts |
 | `Delete` | Delete the selected account (asks first) |
 | `Ctrl+F` / `Ctrl+N` / `Ctrl+,` | Search / Add account / Settings |
@@ -86,7 +86,7 @@ New versions are offered at launch: **Install**, then **Restart to update**. Tur
 | Shown online with [Deceive](https://github.com/molenzwiebel/Deceive) | Start Deceive first, then log in with League Accounts. |
 | Ranks show **Unavailable** | Check the Riot ID and region. OP.GG may also be rate-limiting. |
 | Blank client home page with game language `zh_CN` | A Riot content gap. Switch to `zh_MY` or `zh_TW`, or use the [zh-cn-home-locale](https://github.com/pengu-lol/pengu-loader) Pengu Loader plugin. |
-| Anything else | Open an [issue](https://github.com/Tariolle/LeagueAccounts/issues) with the newest file from **Log folder** (sidebar). |
+| Anything else | Open an [issue](https://github.com/Tariolle/LeagueAccounts/issues) with the newest file from **Log folder** (Settings). |
 
 Want to build or contribute? See [CONTRIBUTING.md](CONTRIBUTING.md).
 

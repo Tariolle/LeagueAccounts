@@ -185,6 +185,7 @@ export function modal(options: {
   title: string;
   body: string;
   actions: ModalAction[];
+  defaultValue?: string;
   wide?: boolean;
   /// Stack the footer actions vertically; for dialogs whose labels are long
   /// enough that a single row would overflow the modal width.
@@ -219,6 +220,9 @@ export function modal(options: {
     const fields = overlay.querySelector<HTMLElement>("input, textarea, select");
     /** A no-input danger confirm defaults to its cancel action, not the danger. */
     const defaultAction = (): ModalAction | undefined => {
+      if (options.defaultValue !== undefined) {
+        return options.actions.find((action) => action.value === options.defaultValue);
+      }
       if (!fields && options.actions.some((action) => action.kind === "danger")) {
         return options.actions.find((action) => action.kind !== "danger");
       }

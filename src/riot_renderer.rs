@@ -21,6 +21,7 @@ use tungstenite::{Message, WebSocket};
 fn command(path: &Path) -> Command {
     let mut command = Command::new(path);
     command
+        .env_remove("ELECTRON_RUN_AS_NODE")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
@@ -48,14 +49,36 @@ fn launch_error(error: &io::Error, fallback: LoginError) -> LoginError {
     }
 }
 
-fn start_service(path: &Path, headless: bool, kept: &[OsString]) -> Result<(), LoginError> {
-    let mut process = command(path);
-    if headless {
-        process.arg("--headless");
+/// Spawn a long-lived Riot process detached from any kill-on-close parent Job
+/// Object (such as a dev runner or launcher) so terminating LeagueAccounts
+/// never kills Riot Client or an active League/TFT session. Falls back to the
+/// normal spawn if the parent job forbids breakaway (`ERROR_ACCESS_DENIED`).
+fn spawn_detached(path: &Path, args: &[OsString]) -> io::Result<std::process::Child> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
+        let mut breakaway = command(path);
+        breakaway
+            .args(args)
+            .creation_flags(CREATE_NO_WINDOW | CREATE_BREAKAWAY_FROM_JOB);
+        match breakaway.spawn() {
+            Ok(child) => return Ok(child),
+            Err(err) if err.kind() == io::ErrorKind::PermissionDenied => {}
+            Err(err) => return Err(err),
+        }
     }
-    process
-        .args(kept)
-        .spawn()
+    command(path).args(args).spawn()
+}
+
+fn start_service(path: &Path, headless: bool, kept: &[OsString]) -> Result<(), LoginError> {
+    let mut args = Vec::with_capacity(kept.len() + usize::from(headless));
+    if headless {
+        args.push(OsString::from("--headless"));
+    }
+    args.extend(kept.iter().cloned());
+    spawn_detached(path, &args)
         .map(|_| ())
         .map_err(|error| launch_error(&error, LoginError::LaunchFailed))
 }
@@ -392,7 +415,7 @@ impl Renderer {
         let restored = self.normal.as_ref().is_some_and(|(path, args, endpoint)| {
             LocalApi::read().is_some_and(|api| {
                 &api.base == endpoint && api.session() != Session::Unknown(Reason::AuthUnavailable)
-            }) && command(path).args(args).spawn().is_ok()
+            }) && spawn_detached(path, args).is_ok()
         });
         if !restored {
             (self.service_start)(&self.service, false, &self.service_args)?;

@@ -21,7 +21,11 @@ test("notification rail and recovery", { timeout: 60000 }, async t => {
         const { api, ApiError } = await import("/src/api.ts");
         api.openLogsFolder = async () => { throw new ApiError("logs_folder", "private-path"); };
       });
-      for (let i = 0; i < 3; i++) await page.click('[data-action="logs"]');
+      await page.click('[data-action="settings"]');
+      await page.waitForSelector('[data-tool="logs"]');
+      for (let i = 0; i < 3; i++) await page.click('[data-tool="logs"]');
+      await page.keyboard.press("Escape");
+      await page.waitForSelector(".overlay", { hidden: true });
       assert.deepEqual(await texts(), ["Couldn't open the log folder ×3"]);
       assert.equal(await page.$(".toast-life"), null);
       await page.evaluate(() => Promise.all(document.getAnimations().filter(a => a.animationName === "notice-in").map(a => a.finished)));
@@ -59,7 +63,11 @@ test("notification rail and recovery", { timeout: 60000 }, async t => {
       await page.waitForSelector("body.ready #retry-load", { visible: true });
       assert.equal(await page.$eval("#empty", el => el.hidden), true);
       assert.equal(await page.$eval("#open-add", el => el.disabled), true);
-      assert.equal(await page.$eval('[data-action="import"]', el => el.disabled), true);
+      await page.click('[data-action="settings"]');
+      await page.waitForSelector('[data-tool="logs"]');
+      assert.equal(await page.$('[data-tool="import"]'), null);
+      await page.keyboard.press("Escape");
+      await page.waitForSelector(".overlay", { hidden: true });
       await page.evaluate(async () => {
         const { api } = await import("/src/api.ts");
         const retry = api.retryLoadAccounts;

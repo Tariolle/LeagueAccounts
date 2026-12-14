@@ -43,17 +43,16 @@ const state = {
   mode: "lol" as Mode,
   view: "grid" as View,
   sort: "rank" as Sort,
+  tierFilter: null as string | null,
   search: "",
   regionFilter: "all",
   friendTier: "all",
   friendDivision: "I",
-  tierFilter: null as string | null,
   selected: null as string | null,
   pending: new Set<string>(),
   refreshing: false,
   refreshTotal: 0,
   refreshDone: 0,
-  copyStage: { id: "", count: 0 },
   settings: null as Settings | null,
   schedule: null as Schedule | null,
 };
@@ -267,6 +266,7 @@ function cardInner(account: AccountView, pending: boolean): string {
           ${account.level ? `<span class="chip chip-level">${esc(t("card.level"))} <b>${esc(account.level)}</b></span>` : ""}
           ${banChip(account)}
           ${decayChip(account)}
+          ${account.description ? `<span class="chip chip-note" tabindex="0" data-tooltip="${esc(account.description)}" aria-label="${esc(account.description)}">${icon("info", 12)}</span>` : ""}
           <span class="acc-id" data-tooltip="${esc(t("card.accountId"))}">${icon("users", 12)}${esc(account.accountId)}</span>
         </div>
       </div>
@@ -285,7 +285,6 @@ function cardInner(account: AccountView, pending: boolean): string {
       </div>
     </div>
     ${account.name && !account.riotIdNotFound ? `<div class="history">${historyLine(account)}</div>` : ""}
-    ${account.description ? `<p class="desc" data-tooltip="${esc(account.description)}">${esc(account.description)}</p>` : `<p class="desc desc-empty"></p>`}
     <div class="card-actions">
       <button class="btn btn-play" data-act="login" data-tooltip="${esc(t("card.loginTitle"))}">${icon("login", 15)}${esc(t("card.login"))}</button>
     </div>`;
@@ -314,18 +313,17 @@ function updateCard(element: HTMLElement, account: AccountView): void {
   }
 }
 
+/** The running version, from the backend at boot; Settings shows it. */
+let appVersion = "";
 let firstRender = true;
 
 function renderAccounts(): void {
   const container = $("#accounts");
   const list = state.loadFailed ? [] : visibleAccounts();
   $("#load-error").hidden = !state.loadFailed;
-  for (const selector of ["#open-add", '[data-action="import"]', '[data-action="export"]']) {
-    $<HTMLButtonElement>(selector).disabled = state.loadFailed;
-  }
+  $<HTMLButtonElement>("#open-add").disabled = state.loadFailed;
   $("#account-count").hidden = state.loadFailed;
   $("#account-count").textContent = t("page.count", { shown: list.length, total: state.accounts.length });
-  $("#clear-filters").hidden = !state.search && state.regionFilter === "all" && !state.tierFilter && (state.mode === "tft" || state.friendTier === "all");
   const existing = new Map<string, HTMLElement>();
   container.querySelectorAll<HTMLElement>(":scope > .card").forEach((element) => {
     existing.set(element.dataset.key ?? "", element);
@@ -382,27 +380,21 @@ function renderAccounts(): void {
   }
 }
 
-// ---------------------------------------------------------------- sidebar
+// ---------------------------------------------------------------- tier filter
 
+/** The tiers that have accounts, as crests: a click filters to that tier, a second click clears it. */
 function renderDistribution(): void {
   const counts = new Map<string, number>();
-  state.accounts.forEach((account) => {
+  for (const account of state.accounts) {
     const tier = normalizeTier(rankOf(account, state.mode).tier);
     counts.set(tier, (counts.get(tier) ?? 0) + 1);
-  });
-  const tiers = TIER_ORDER.filter((tier) => counts.get(tier) || (tier !== "Error" && tier !== "Unranked"));
-  const max = Math.max(1, ...counts.values());
-  const root = $("#distribution");
-  root.innerHTML = tiers
+  }
+  $("#distribution").innerHTML = TIER_ORDER.filter((tier) => counts.has(tier))
     .map((tier) => {
-      const count = counts.get(tier) ?? 0;
-      const colors = palette(tier);
       const active = state.tierFilter === tier;
-      return `<button class="dist-row${active ? " active" : ""}${count ? "" : " zero"}" data-tier="${tier}" aria-pressed="${active}" style="--tier:${colors.base};--w:${count / max}" ${count ? "" : "disabled"}>
-        <span class="dist-emblem">${emblem(tier, 20, state.mode)}</span>
-        <span class="dist-name">${tierName(tier)}</span>
-        <span class="dist-bar"><span></span></span>
-        <span class="dist-count">${count}</span>
+      const label = `${tierName(tier)} (${counts.get(tier) ?? 0})`;
+      return `<button class="dist-row${active ? " active" : ""}" data-tier="${tier}" aria-pressed="${active}" aria-label="${esc(label)}" data-tooltip="${esc(label)}">
+        <span class="dist-emblem">${emblem(tier, 24, state.mode)}</span>
       </button>`;
     })
     .join("");
@@ -532,13 +524,15 @@ async function copyPassword(account: AccountView): Promise<void> {
 let loginBusy = false;
 let activeLogin: LoginOverlay | null = null;
 
-/** Ask before closing an open League client/match that belongs to another account. */
+/** Ask before closing an open League/TFT client or match that belongs to another account. */
 async function confirmCloseLeague(account: AccountView, inGame: boolean): Promise<boolean> {
   const answer = await modal({
     title: t(inGame ? "login.inGameTitle" : "login.closeTitle"),
     body: `<div class="warning${inGame ? " danger" : ""}">${icon("alert", 18)}<p>${esc(
       t(inGame ? "login.inGameText" : "login.closeText", { name: accountLabel(account) }),
     )}</p></div>`,
+    // Standalone TFT does not report in-match state, so Enter always cancels rather than closing an active client.
+    defaultValue: "cancel",
     actions: [
       { label: t("common.cancel"), value: "cancel" },
       { label: t("login.closeConfirm"), value: "close", kind: inGame ? "danger" : "primary" },
@@ -908,7 +902,19 @@ function renderSchedule(): void {
 /** Interface size presets in percent; the backend zooms the window and resizes it with them. */
 const UI_SCALES = [80, 90, 100, 110, 125, 150, 175, 200];
 
+let settingsOpen = false;
+
 async function openSettings(): Promise<void> {
+  if (settingsOpen) return;
+  settingsOpen = true;
+  try {
+    await openSettingsModal();
+  } finally {
+    settingsOpen = false;
+  }
+}
+
+async function openSettingsModal(): Promise<void> {
   const loaded = await guard(() => api.getSettings(), "toast.settingsFailed");
   if (!loaded.ok) return;
   const current = loaded.value;
@@ -943,17 +949,6 @@ async function openSettings(): Promise<void> {
         ${toggle("startMinimized", current.startMinimized, t("settings.minimized"), t("settings.minimizedHint"))}
       </section>
       <section class="settings-section">
-        <h3>${esc(t("settings.updates"))}</h3>
-        ${toggle("autoUpdate", current.autoUpdate, t("settings.autoUpdate"), t("settings.autoUpdateHint"))}
-        <div class="update-row">
-          <span>${esc(t("settings.version", { version: $("#version").textContent?.replace(/^v/, "") ?? "" }))}</span>
-          <span class="update-result"></span>
-          <button type="button" class="btn btn-ghost" data-check-update>${icon("refresh-cw", 14)}${esc(t("settings.checkNow"))}</button>
-        </div>
-      </section>
-      </div>
-      <div class="settings-col">
-      <section class="settings-section">
         <h3>${esc(t("settings.refresh"))}</h3>
         ${toggle("autoRefresh", current.autoRefresh, t("settings.autoRefresh"))}
         <div class="interval-row">
@@ -962,6 +957,8 @@ async function openSettings(): Promise<void> {
           <label class="interval-input"><input name="intervalMinutes" type="number" min="5" max="1440" step="5" value="${current.intervalMinutes}"/><span>${esc(t("settings.minutes"))}</span></label>
         </div>
       </section>
+      </div>
+      <div class="settings-col">
       <section class="settings-section">
         <h3>${esc(t("settings.login"))}</h3>
         <label class="radio-row"><input type="radio" name="loginMethod" value="riot" ${current.loginMethod === "riot" ? "checked" : ""}/>
@@ -970,7 +967,27 @@ async function openSettings(): Promise<void> {
           <span class="toggle-text"><strong>${esc(t("settings.methodPrevious"))}</strong><span>${esc(t("settings.methodPreviousHint"))}</span></span></label>
         ${toggle("launchGame", current.launchGame, t("settings.launchGame"), t("settings.launchGameHint"))}
       </section>
+      <section class="settings-section">
+        <h3>${esc(t("settings.updates"))}</h3>
+        ${toggle("autoUpdate", current.autoUpdate, t("settings.autoUpdate"), t("settings.autoUpdateHint"))}
+        <div class="update-row">
+          <span>${esc(t("settings.version", { version: appVersion }))}</span>
+          <span class="update-result"></span>
+          <button type="button" class="btn btn-ghost" data-check-update>${icon("refresh-cw", 14)}${esc(t("settings.checkNow"))}</button>
+        </div>
+      </section>
       </div>
+      <section class="settings-section settings-footer-section">
+        <h3>${esc(t("settings.data"))}</h3>
+        <div class="settings-tools">
+          ${state.loadFailed ? "" : `
+          <button type="button" class="btn btn-ghost" data-tool="import">${icon("download", 14)}${esc(t("side.import"))}</button>
+          <button type="button" class="btn btn-ghost" data-tool="export">${icon("upload", 14)}${esc(t("side.export"))}</button>`}
+          <button type="button" class="btn btn-ghost" data-tool="logs">${icon("folder-open", 14)}${esc(t("side.logs"))}</button>
+          <button type="button" class="btn btn-ghost" data-tool="shortcuts">${icon("keyboard", 14)}${esc(t("side.shortcuts"))}</button>
+        </div>
+        <p class="settings-tool-result" role="status" hidden></p>
+      </section>
       </div>`,
     actions: [
       { label: t("common.cancel"), value: "cancel" },
@@ -987,9 +1004,26 @@ async function openSettings(): Promise<void> {
         launchGame.disabled = !riot;
         launchGame.closest(".toggle-row")?.classList.toggle("disabled", !riot);
       };
+      const toolResult = $<HTMLElement>(".settings-tool-result", root);
+      const showToolResult = (kind: "success" | "error", text: string) => {
+        toolResult.dataset.kind = kind;
+        toolResult.textContent = text;
+        toolResult.hidden = !text;
+        if (text) toolResult.scrollIntoView({ block: "nearest" });
+      };
       root.addEventListener("click", (event) => {
         const check = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-check-update]");
         if (check) void checkUpdateNow(check, $(".update-result", root));
+        // Tools open over Settings, so unsaved changes survive them.
+        const tool = (event.target as HTMLElement).closest<HTMLElement>("[data-tool]")?.dataset.tool;
+        if (tool === "import") void importData(showToolResult);
+        if (tool === "export") void exportData(showToolResult);
+        if (tool === "logs") {
+          void guard(() => api.openLogsFolder(), "toast.logsFailed").then((res) => {
+            if (!res.ok) showToolResult("error", t("toast.logsFailed"));
+          });
+        }
+        if (tool === "shortcuts") showShortcuts();
         const preset = (event.target as HTMLElement).closest<HTMLElement>("[data-interval]");
         if (preset) {
           interval.value = preset.dataset.interval ?? "30";
@@ -1082,7 +1116,7 @@ function openAddDrawer(tab: "single" | "multi" = "single"): void {
             <label class="field"><span>${t("add.multiRegion")}</span><div class="select-wrap full"><select name="region">${regionOptions}</select></div></label>
             <label class="field"><span>${t("edit.locale")}</span>
               <div class="select-wrap full"><select name="locale">${localeOptionsHtml(lastLocale())}</select></div></label>
-            <button class="btn btn-primary btn-block" type="submit">${icon("users")} ${t("add.multiSubmit")}</button>
+            <button class="btn btn-primary btn-block" type="submit">${icon("plus")} ${t("add.multiSubmit")}</button>
           </form>
         </div>
       </aside>
@@ -1258,7 +1292,7 @@ function rememberLocale(locale: string): void {
 
 // ---------------------------------------------------------------- side actions
 
-async function exportData(): Promise<void> {
+async function exportData(onResult?: (kind: "success" | "error", text: string) => void): Promise<void> {
   const answer = await modal({
     title: t("export.title"),
     body: `<div class="warning">${icon("alert", 18)}<p>${t("export.warning")}</p></div>`,
@@ -1271,26 +1305,37 @@ async function exportData(): Promise<void> {
   });
   if (answer !== "export") return;
   const path = await guard(() => api.exportData(t("export.dialog")), "toast.exportFailed");
-  if (path.ok && path.value) toast("success", t("toast.exported"));
+  if (!path.ok) {
+    onResult?.("error", t("toast.exportFailed"));
+    return;
+  }
+  if (path.value) {
+    toast("success", t("toast.exported"));
+    onResult?.("success", t("toast.exported"));
+  }
 }
 
-async function importData(): Promise<void> {
+async function importData(onResult?: (kind: "success" | "error", text: string) => void): Promise<void> {
   const response = await guard(() => api.importData(t("import.dialog")), "toast.importFailed");
-  if (!response.ok || !response.value) return;
+  if (!response.ok) {
+    onResult?.("error", t("toast.importFailed"));
+    return;
+  }
+  if (!response.value) return;
   const result = response.value;
   state.accounts = await api.listAccounts();
   render();
-  toast(
-    "success",
-    t("toast.imported", { count: result.added }),
-    result.skipped ? t("toast.importSkipped", { count: result.skipped }) : "",
-  );
+  const title = t("toast.imported", { count: result.added });
+  const detail = result.skipped ? t("toast.importSkipped", { count: result.skipped }) : "";
+  toast("success", title, detail);
+  onResult?.("success", detail ? `${title} ${detail}` : title);
 }
 
 function showShortcuts(): void {
   const rows: [string, string][] = [
     ["Ctrl + Shift + V", t("sc.login")],
-    ["Ctrl + C", t("sc.copy")],
+    ["Ctrl + C", t("card.copyId")],
+    ["Ctrl + Shift + C", t("card.copyPassword")],
     ["Delete", t("sc.delete")],
     ["↑ ↓ / ← →", t("sc.nav")],
     ["Ctrl + F", t("sc.search")],
@@ -1382,7 +1427,6 @@ async function changeLanguage(next: Lang): Promise<boolean> {
 // ---------------------------------------------------------------- wiring
 
 function wire(): void {
-  $("#clear-filters").addEventListener("click", clearFilters);
   document.querySelectorAll<HTMLButtonElement>(".mode-btn").forEach((button) => {
     button.addEventListener("click", () => setMode(button.dataset.mode as Mode));
   });
@@ -1434,10 +1478,6 @@ function wire(): void {
   document.querySelectorAll<HTMLButtonElement>("[data-action]").forEach((button) => {
     button.addEventListener("click", () => {
       const action = button.dataset.action;
-      if (action === "import") void importData();
-      if (action === "export") void exportData();
-      if (action === "logs") void guard(() => api.openLogsFolder(), "toast.logsFailed");
-      if (action === "shortcuts") showShortcuts();
       if (action === "settings") void openSettings();
     });
   });
@@ -1495,8 +1535,8 @@ function wire(): void {
 function clearFilters(): void {
   state.search = "";
   state.regionFilter = "all";
-  state.friendTier = "all";
   state.tierFilter = null;
+  state.friendTier = "all";
   $<HTMLInputElement>("#search").value = "";
   $<HTMLSelectElement>("#region-filter").value = "all";
   $<HTMLSelectElement>("#friend-tier").value = "all";
@@ -1530,7 +1570,7 @@ function moveSelection(step: number, columns: boolean): void {
   if (!cards.length) return;
   let index = cards.findIndex((card) => card.dataset.key === state.selected);
   let delta = step;
-  if (columns && state.view === "grid" && cards.length > 1) {
+  if (columns && cards.length > 1) {
     const top = cards[0].getBoundingClientRect().top;
     const perRow = cards.filter((card) => Math.abs(card.getBoundingClientRect().top - top) < 4).length;
     delta = step * perRow;
@@ -1584,12 +1624,10 @@ function onKeyDown(event: KeyboardEvent): void {
     }
     return;
   }
+  // The password has its own chord: a repeated Ctrl+C must never turn into it.
   if (ctrl && key === "c" && selected && !window.getSelection()?.toString()) {
     event.preventDefault();
-    const id = state.selected ?? "";
-    if (state.copyStage.id !== id) state.copyStage = { id, count: 0 };
-    void (state.copyStage.count % 2 === 0 ? copyId(selected) : copyPassword(selected));
-    state.copyStage.count++;
+    void (event.shiftKey ? copyPassword(selected) : copyId(selected));
     return;
   }
   if (event.key === "Delete" && selected) {
@@ -1610,7 +1648,8 @@ function onKeyDown(event: KeyboardEvent): void {
   if (event.key in arrows) {
     event.preventDefault();
     const [step, columns] = arrows[event.key];
-    moveSelection(step, columns && state.view === "grid");
+    // Up and down move a whole row in both views: the list also pairs accounts.
+    moveSelection(step, columns);
   }
 }
 
@@ -1744,7 +1783,7 @@ async function start(): Promise<void> {
     // settings file so the record survives the next cache rebuild.
     void guard(() => api.setUiLanguage(lang()), "toast.settingsFailed");
   }
-  $("#version").textContent = `v${boot.version}`;
+  appVersion = boot.version;
   render();
   if (!boot.loggingAvailable) toast("info", t("toast.noLogging"), t("toast.noLoggingText"));
   await Promise.all([wireEvents(), wireUpdates(), IN_TAURI ? wireWindow() : Promise.resolve()]);

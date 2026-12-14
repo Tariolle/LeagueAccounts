@@ -11,7 +11,7 @@ The artwork, fonts and animations under `ui/public/league/` are Riot Games asset
 The bundle contains:
 
 - League ranked emblems and LoL/TFT miniature crests from `rcp-fe-lol-static-assets`.
-- Full-size unranked art from `rcp-fe-lol-shared-components/unranked.png`, referenced by the client's `lol-regalia-emblem-element` (`--regalia-emblem-unranked`). Cards and the login view use this emblem; sidebar filters retain the native miniature crests. Its transparent canvas padding is accounted for in CSS.
+- Full-size unranked art from `rcp-fe-lol-shared-components/unranked.png`, referenced by the client's `lol-regalia-emblem-element` (`--regalia-emblem-unranked`). Cards and the login view use this emblem; the header tier filter retains the native miniature crests. Its transparent canvas padding is accounted for in CSS.
 - Beaufort for LoL and Spiegel fonts from `rcp-fe-lol-typekit`.
 - Client backgrounds, navigation art and the empty-search Poro from `rcp-fe-lol-static-assets`, plus the TFT game selector from `rcp-fe-lol-parties`. Rank crests are static, including on hover.
 - Dialog trim, the close-button mount and icon, and the title divider from `rcp-fe-lol-uikit`. The modal frame follows the live client's `lol-uikit-dialog-frame` construction, inspected in Customize My Identity.
