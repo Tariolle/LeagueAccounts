@@ -10,6 +10,8 @@ const en = {
   "win.restore": "Restore",
   "win.close": "Close",
 
+  "side.hide": "Hide sidebar",
+  "side.show": "Show sidebar",
   "side.add": "Add account",
   "side.distribution": "Rank distribution",
   "side.import": "Import",
@@ -357,6 +359,8 @@ const tr: Dict = {
   "win.restore": "Geri yükle",
   "win.close": "Kapat",
 
+  "side.hide": "Kenar çubuğunu gizle",
+  "side.show": "Kenar çubuğunu göster",
   "side.add": "Hesap ekle",
   "side.distribution": "Rank dağılımı",
   "side.import": "İçe aktar",
@@ -701,6 +705,8 @@ const de: Dict = {
   "win.restore": "Wiederherstellen",
   "win.close": "Schließen",
 
+  "side.hide": "Seitenleiste ausblenden",
+  "side.show": "Seitenleiste einblenden",
   "side.add": "Konto hinzufügen",
   "side.distribution": "Rangverteilung",
   "side.import": "Importieren",
@@ -1045,6 +1051,8 @@ const es: Dict = {
   "win.restore": "Restaurar",
   "win.close": "Cerrar",
 
+  "side.hide": "Ocultar barra lateral",
+  "side.show": "Mostrar barra lateral",
   "side.add": "Añadir cuenta",
   "side.distribution": "Distribución de rangos",
   "side.import": "Importar",
@@ -1389,6 +1397,8 @@ const fr: Dict = {
   "win.restore": "Restaurer",
   "win.close": "Fermer",
 
+  "side.hide": "Masquer la barre latérale",
+  "side.show": "Afficher la barre latérale",
   "side.add": "Ajouter un compte",
   "side.distribution": "Répartition des rangs",
   "side.import": "Importer",
@@ -1733,6 +1743,8 @@ const pt: Dict = {
   "win.restore": "Restaurar",
   "win.close": "Fechar",
 
+  "side.hide": "Ocultar barra lateral",
+  "side.show": "Mostrar barra lateral",
   "side.add": "Adicionar conta",
   "side.distribution": "Distribuição de classificações",
   "side.import": "Importar",
@@ -2076,6 +2088,8 @@ const zh: Dict = {
   "win.maximize": "最大化",
   "win.restore": "还原",
   "win.close": "关闭",
+  "side.hide": "隐藏侧边栏",
+  "side.show": "显示侧边栏",
   "side.add": "添加账号",
   "side.distribution": "段位分布",
   "side.import": "导入",
@@ -2403,6 +2417,8 @@ const zhTw: Dict = {
   "win.maximize": "最大化",
   "win.restore": "還原",
   "win.close": "關閉",
+  "side.hide": "隱藏側邊欄",
+  "side.show": "顯示側邊欄",
   "side.add": "新增帳號",
   "side.distribution": "階級分布",
   "side.import": "匯入",

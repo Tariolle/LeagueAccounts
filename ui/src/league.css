@@ -53,6 +53,9 @@ button:focus-visible, a:focus-visible { color: #f0e6d2; }
 .mode-btn[aria-selected='true'] { color: #f0e6d2; background: linear-gradient(0deg, #c8aa6e12, transparent 75%); }
 .mode-btn[aria-selected='true'] img { opacity: 1; }
 .shell { grid-template-columns: 228px minmax(0,1fr); }
+#sidebar-toggle { color: #c8aa6e; width: 32px; height: 32px; flex: none; }
+#sidebar-toggle:is(:focus-visible, :hover) { background: #c8aa6e20; color: #fff2cc; outline: 1px solid #977b48; }
+.shell.sidebar-hidden { grid-template-columns: minmax(0, 1fr); }
 .sidebar { background: #071119db; backdrop-filter: none; padding: 25px 17px 16px; gap: 25px; border-right: 1px solid #29302e; scrollbar-gutter: stable; }
 .sidebar > * { flex-shrink: 0; }
 .side-title { font-family: Beaufort, WenKai, NotoCJK, serif; color: #b8a882; font-weight: 700; font-size: 11px; margin-bottom: 12px; letter-spacing: .12em; }
@@ -334,7 +337,7 @@ button:focus-visible, a:focus-visible { color: #f0e6d2; }
   .side-link { justify-content: center; padding: 10px; }
   .version { font-size: 9px; margin: 9px 0 0; text-align: center; }
   .brand-name { display: none; }
-  .titlebar { grid-template-columns: 58px 1fr auto; padding-left: 17px; }
+  .titlebar { grid-template-columns: 74px 1fr auto; padding-left: 17px; }
   .mode-btn { font-size: 11px; padding: 0 11px; }
   .mode-btn img { width: 20px; height: 20px; }
   .main { padding-left: 18px; padding-right: 18px; }

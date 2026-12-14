@@ -41,6 +41,7 @@ const state = {
   regions: [] as string[],
   locales: [] as LocaleOption[],
   mode: "lol" as Mode,
+  sidebarHidden: false,
   view: "grid" as View,
   sort: "rank" as Sort,
   search: "",
@@ -66,6 +67,7 @@ function loadPrefs(): void {
   try {
     const prefs = JSON.parse(localStorage.getItem(PREFS_KEY) ?? "{}");
     if (prefs.mode === "lol" || prefs.mode === "tft") state.mode = prefs.mode;
+    state.sidebarHidden = prefs.sidebarHidden === true;
     if (prefs.view === "grid" || prefs.view === "list") state.view = prefs.view;
     if (["rank", "name", "level", "region"].includes(prefs.sort)) state.sort = prefs.sort;
   } catch {
@@ -75,7 +77,7 @@ function loadPrefs(): void {
 
 function savePrefs(): void {
   try {
-    localStorage.setItem(PREFS_KEY, JSON.stringify({ mode: state.mode, view: state.view, sort: state.sort }));
+    localStorage.setItem(PREFS_KEY, JSON.stringify({ mode: state.mode, view: state.view, sort: state.sort, sidebarHidden: state.sidebarHidden }));
   } catch {
     // Non-essential.
   }
@@ -1293,6 +1295,7 @@ function showShortcuts(): void {
     ["Ctrl + C", t("sc.copy")],
     ["Delete", t("sc.delete")],
     ["↑ ↓ / ← →", t("sc.nav")],
+    ["Ctrl + B", t(state.sidebarHidden ? "side.show" : "side.hide")],
     ["Ctrl + F", t("sc.search")],
     ["Ctrl + N", t("sc.add")],
     ["Ctrl + R / F5", t("sc.refresh")],
@@ -1359,6 +1362,7 @@ async function welcomeLanguage(): Promise<void> {
 /** Translate static markup and the option lists built in code. */
 function applyLanguage(): void {
   applyStatic();
+  renderSidebar();
   const friendTier = $<HTMLSelectElement>("#friend-tier");
   const selectedTier = friendTier.value || state.friendTier;
   friendTier.innerHTML =
@@ -1381,7 +1385,26 @@ async function changeLanguage(next: Lang): Promise<boolean> {
 
 // ---------------------------------------------------------------- wiring
 
+function renderSidebar(): void {
+  const hidden = state.sidebarHidden;
+  $("#sidebar").hidden = hidden;
+  $(".shell").classList.toggle("sidebar-hidden", hidden);
+  const button = $("#sidebar-toggle");
+  const label = t(hidden ? "side.show" : "side.hide");
+  button.innerHTML = icon(hidden ? "panel-show" : "panel-hide", 21);
+  button.setAttribute("aria-expanded", String(!hidden));
+  button.setAttribute("aria-label", label);
+  button.dataset.tooltip = label + " · Ctrl+B";
+}
+
+function toggleSidebar(): void {
+  state.sidebarHidden = !state.sidebarHidden;
+  renderSidebar();
+  savePrefs();
+}
+
 function wire(): void {
+  $("#sidebar-toggle").addEventListener("click", toggleSidebar);
   $("#clear-filters").addEventListener("click", clearFilters);
   document.querySelectorAll<HTMLButtonElement>(".mode-btn").forEach((button) => {
     button.addEventListener("click", () => setMode(button.dataset.mode as Mode));
@@ -1552,6 +1575,11 @@ function onKeyDown(event: KeyboardEvent): void {
     return;
   }
   if (overlayOpen) return;
+  if (ctrl && key === "b" && !typing) {
+    event.preventDefault();
+    if (!event.repeat) toggleSidebar();
+    return;
+  }
   if (ctrl && key === "f") {
     event.preventDefault();
     $<HTMLInputElement>("#search").select();

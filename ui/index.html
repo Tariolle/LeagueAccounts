@@ -19,6 +19,7 @@
 
     <header class="titlebar" data-tauri-drag-region>
       <div class="brand" data-tauri-drag-region>
+        <button type="button" class="icon-btn" id="sidebar-toggle" aria-controls="sidebar" aria-expanded="true" aria-keyshortcuts="Control+b"></button>
         <img src="/icon.png" alt="" class="brand-icon" width="28" height="28" />
         <span class="brand-name" data-tauri-drag-region>League Accounts</span>
       </div>
@@ -36,7 +37,7 @@
     </header>
 
     <div class="shell">
-      <aside class="sidebar">
+      <aside class="sidebar" id="sidebar">
         <button class="btn btn-primary btn-block" id="open-add">
           <span data-icon="plus"></span> <span data-i18n="side.add"></span>
           <kbd>Ctrl N</kbd>

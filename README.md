@@ -63,6 +63,7 @@ New versions are offered at launch: **Install**, then **Restart to update**. Tur
 | `Ctrl+C` | Copy the account ID (press again for the password) |
 | `↑ ↓ ← →` | Move between accounts |
 | `Delete` | Delete the selected account (asks first) |
+| `Ctrl+B` | Hide or show the sidebar (remembered across launches) |
 | `Ctrl+F` / `Ctrl+N` / `Ctrl+,` | Search / Add account / Settings |
 | `Ctrl+R` / `F5` | Refresh ranks |
 | `Ctrl+1` / `Ctrl+2` | League of Legends / TFT mode |

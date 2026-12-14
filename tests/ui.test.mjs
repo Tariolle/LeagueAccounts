@@ -28,6 +28,34 @@ test("account collection, client frames and silent motion", { timeout: 180000 },
     assert.equal(await page.$eval(selector, el => el.scrollWidth <= el.clientWidth + 1), true, `${selector} overflows horizontally`);
   }
   try {
+    await t.test("sidebar toggles by button and shortcut and stays hidden on reload", async () => {
+      // demoPage clears preferences on every navigation. Keep them for this reload.
+      page = await demo.browser.newPage();
+      await page.evaluateOnNewDocument(() => localStorage.setItem("leagueaccounts.dev.lang", "en"));
+      await page.goto(demo.base);
+      await page.waitForSelector("body.ready #accounts > .card");
+      const width = () => page.$eval(".main", el => el.offsetWidth);
+      const expanded = () => page.$eval("#sidebar-toggle", el => el.getAttribute("aria-expanded"));
+      const initial = await width();
+      assert.equal(await expanded(), "true");
+      await page.click("#sidebar-toggle");
+      assert.equal(await expanded(), "false");
+      assert.ok(await width() > initial);
+      await page.reload();
+      await page.waitForSelector("body.ready #accounts > .card");
+      assert.equal(await page.$eval("#sidebar", el => el.hidden), true);
+      assert.equal(await page.$eval("#sidebar-toggle", el => el.getAttribute("aria-label")), "Show sidebar");
+      await page.focus("#search");
+      await page.keyboard.down("Control");
+      await page.keyboard.press("b");
+      assert.equal(await expanded(), "false");
+      await page.focus("#sidebar-toggle");
+      await page.keyboard.press("b");
+      await page.keyboard.up("Control");
+      assert.equal(await expanded(), "true");
+      assert.equal(await width(), initial);
+    });
+
     await t.test("browser dev data covers every rank in both games and resets edits", async () => {
       await open();
       assert.equal(await page.$eval("#dev-tools", el => el.hidden), false);

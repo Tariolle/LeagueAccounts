@@ -7,6 +7,8 @@ import {
   Keyboard,
   LayoutGrid,
   List,
+  PanelLeftClose,
+  PanelLeftOpen,
   Upload,
   type IconNode,
 } from "lucide";
@@ -20,6 +22,8 @@ const ICONS: Record<string, IconNode> = {
   keyboard: Keyboard,
   "layout-grid": LayoutGrid,
   list: List,
+  "panel-hide": PanelLeftClose,
+  "panel-show": PanelLeftOpen,
   upload: Upload,
 };
 
