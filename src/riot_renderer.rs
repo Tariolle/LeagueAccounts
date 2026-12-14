@@ -21,6 +21,7 @@ use tungstenite::{Message, WebSocket};
 fn command(path: &Path) -> Command {
     let mut command = Command::new(path);
     command
+        .env_remove("ELECTRON_RUN_AS_NODE")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());

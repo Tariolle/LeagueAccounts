@@ -18,8 +18,8 @@ mod platform {
     use windows_sys::Win32::System::Threading::{
         CreateProcessW, DeleteProcThreadAttributeList, InitializeProcThreadAttributeList,
         UpdateProcThreadAttribute, WaitForSingleObject, CREATE_NO_WINDOW,
-        EXTENDED_STARTUPINFO_PRESENT, LPPROC_THREAD_ATTRIBUTE_LIST, PROCESS_INFORMATION,
-        PROC_THREAD_ATTRIBUTE_JOB_LIST, STARTF_USESTDHANDLES, STARTUPINFOEXW,
+        CREATE_UNICODE_ENVIRONMENT, EXTENDED_STARTUPINFO_PRESENT, LPPROC_THREAD_ATTRIBUTE_LIST,
+        PROCESS_INFORMATION, PROC_THREAD_ATTRIBUTE_JOB_LIST, STARTF_USESTDHANDLES, STARTUPINFOEXW,
     };
 
     struct Attributes(Vec<usize>);
@@ -62,6 +62,32 @@ mod platform {
         }
         result.push(0);
         Ok(result)
+    }
+
+    /// Riot Client's UX is an Electron binary: if the parent environment sets
+    /// `ELECTRON_RUN_AS_NODE=1` (for example from an Electron-hosted editor or
+    /// launcher), Riot Client boots in Node.js CLI mode and exits immediately
+    /// on its own flags. Strip it when present.
+    fn renderer_environment() -> Option<Vec<u16>> {
+        let vars: Vec<(OsString, OsString)> = std::env::vars_os().collect();
+        let has_node_mode = vars
+            .iter()
+            .any(|(k, _)| k.to_string_lossy().eq_ignore_ascii_case("ELECTRON_RUN_AS_NODE"));
+        if !has_node_mode {
+            return None;
+        }
+        let mut block = Vec::new();
+        for (key, value) in vars {
+            if key.to_string_lossy().eq_ignore_ascii_case("ELECTRON_RUN_AS_NODE") {
+                continue;
+            }
+            block.extend(key.encode_wide());
+            block.push('=' as u16);
+            block.extend(value.encode_wide());
+            block.push(0);
+        }
+        block.push(0);
+        Some(block)
     }
 
     // Windows CRT quoting, including trailing backslashes and embedded quotes.
@@ -153,6 +179,14 @@ mod platform {
             // Deliberately give the renderer no terminal or inherited handles.
             startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
             startup.lpAttributeList = attributes.pointer();
+            let env_block = renderer_environment();
+            let (flags, env_ptr) = match env_block.as_ref() {
+                Some(block) => (
+                    CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT,
+                    block.as_ptr().cast(),
+                ),
+                None => (CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT, null()),
+            };
             // SAFETY: UTF-16 buffers are terminated and the command line is
             // writable. Windows assigns the job as part of process creation,
             // before any renderer code can execute. No handles are inherited.
@@ -163,8 +197,8 @@ mod platform {
                     null(),
                     null(),
                     0,
-                    CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT,
-                    null(),
+                    flags,
+                    env_ptr,
                     null(),
                     &startup.StartupInfo,
                     &mut process,

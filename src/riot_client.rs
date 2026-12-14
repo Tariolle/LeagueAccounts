@@ -1240,11 +1240,12 @@ fn check_ban(
 }
 
 /// League/TFT client processes (closing them only ends the lobby).
-const CLIENT_PROCESSES: [&str; 4] = [
+const CLIENT_PROCESSES: [&str; 5] = [
     "leagueclient.exe",
     "leagueclientux.exe",
     "leagueclientuxrender.exe",
     "tftclient.exe",
+    "tftclient-win64-shipping.exe",
 ];
 /// The in-match game process (closing it abandons the match).
 const GAME_PROCESS: &str = "league of legends.exe";
@@ -1283,15 +1284,16 @@ pub fn in_game() -> bool {
     running_processes().iter().any(|process| process.name == GAME_PROCESS)
 }
 
-/// The local API of every running League/TFT client, or `None` as soon as one
+/// The local API of every running League client, or `None` as soon as one
 /// of them cannot be trusted.
 ///
-/// Each game client listens on its own port, described by the lockfile in its
-/// install directory; the Riot Client's API does not answer for it.
+/// Each League client listens on its own port, described by the lockfile in its
+/// install directory; the Riot Client's API does not answer for it. Standalone
+/// TFT (`TFTClient.exe`, Unreal Engine) has no LCU lockfile.
 fn game_client_apis(processes: &[Process]) -> Option<Vec<LocalApi>> {
     processes
         .iter()
-        .filter(|process| matches!(process.name.as_str(), "leagueclient.exe" | "tftclient.exe"))
+        .filter(|process| process.name == "leagueclient.exe")
         .map(|process| {
             let executable = windows::process_path(process.pid)?;
             let contents = std::fs::read_to_string(executable.parent()?.join("lockfile")).ok()?;
@@ -1346,7 +1348,10 @@ impl GameStatus {
 /// Whether a game client exists; does not perform local API requests.
 pub fn game_client_running() -> bool {
     running_processes().iter().any(|process| {
-        matches!(process.name.as_str(), "leagueclient.exe" | "tftclient.exe")
+        matches!(
+            process.name.as_str(),
+            "leagueclient.exe" | "tftclient.exe" | "tftclient-win64-shipping.exe"
+        )
     })
 }
 
@@ -1414,13 +1419,29 @@ pub fn status() -> GameStatus {
     let signed_in_user = LocalApi::read()
         .filter(|api| api.session() == Session::SignedIn)
         .and_then(|api| api.username());
+    let has_league = processes.iter().any(|process| process.name == "leagueclient.exe");
+    let has_tft_standalone = processes.iter().any(|process| {
+        matches!(
+            process.name.as_str(),
+            "tftclient.exe" | "tftclient-win64-shipping.exe"
+        )
+    });
+    let game_user = if has_league {
+        game_username(&processes)
+    } else if has_tft_standalone {
+        // Standalone TFT (Unreal Engine) has no LCU lockfile; its session is
+        // owned by the signed-in Riot Client that launched it.
+        signed_in_user.clone()
+    } else {
+        None
+    };
     GameStatus {
         client_open: processes
             .iter()
             .any(|process| CLIENT_PROCESSES.contains(&process.name.as_str())),
         in_game: processes.iter().any(|process| process.name == GAME_PROCESS),
         signed_in_user,
-        game_user: game_username(&processes),
+        game_user,
     }
 }
 
