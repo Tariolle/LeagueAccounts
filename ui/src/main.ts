@@ -266,6 +266,7 @@ function cardInner(account: AccountView, pending: boolean): string {
           ${account.level ? `<span class="chip chip-level">${esc(t("card.level"))} <b>${esc(account.level)}</b></span>` : ""}
           ${banChip(account)}
           ${decayChip(account)}
+          ${account.description ? `<span class="chip chip-note" tabindex="0" data-tooltip="${esc(account.description)}" aria-label="${esc(account.description)}">${icon("info", 12)}</span>` : ""}
           <span class="acc-id" data-tooltip="${esc(t("card.accountId"))}">${icon("users", 12)}${esc(account.accountId)}</span>
         </div>
       </div>
@@ -284,7 +285,6 @@ function cardInner(account: AccountView, pending: boolean): string {
       </div>
     </div>
     ${account.name && !account.riotIdNotFound ? `<div class="history">${historyLine(account)}</div>` : ""}
-    ${account.description ? `<p class="desc" data-tooltip="${esc(account.description)}">${esc(account.description)}</p>` : `<p class="desc desc-empty"></p>`}
     <div class="card-actions">
       <button class="btn btn-play" data-act="login" data-tooltip="${esc(t("card.loginTitle"))}">${icon("login", 15)}${esc(t("card.login"))}</button>
     </div>`;

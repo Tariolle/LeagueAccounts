@@ -73,7 +73,7 @@ test("account collection, client frames and silent motion", { timeout: 180000 },
       }
       await page.click('.modal [data-value="save"]');
       await page.waitForSelector(".modal", { hidden: true });
-      assert.match(await text("#accounts > .card:first-child"), /unsaved description/);
+      assert.equal(await page.$eval("#accounts > .card:first-child .chip-note", el => el.dataset.tooltip), "unsaved description");
     });
     await t.test("rank, region and search filters keep counts and reset in sync", async () => {
       await open();

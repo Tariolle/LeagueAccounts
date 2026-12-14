@@ -148,6 +148,9 @@ button:focus-visible, a:focus-visible { color: #f0e6d2; }
 .chip-decay.is-soon .icon { color: #c8aa6e; }
 .chip-decay.is-decaying { color: #e8a49b; border-color: #8f3a33; background: #c2433a1a; }
 .chip-decay.is-decaying .icon { color: #e06d62; }
+.chip-note { display: inline-flex; align-items: center; color: #8c8778; cursor: default; transition: color .15s, filter .15s; }
+.chip-note .icon { --icon-size: 12px; }
+.chip-note:is(:hover, :focus-visible) { color: #f0e6d2; filter: drop-shadow(0 0 5px #c8aa6e80); outline: none; }
 .card.banned .emblem-wrap { filter: grayscale(.85) brightness(.75); }
 .acc-id { color: #738891; font-size: 10px; margin-left: auto; }
 .acc-id .icon { display: none; }
@@ -194,8 +197,6 @@ html[data-mode="tft"] .dist-row:not([data-tier="Unranked"]) .emblem-mini img { w
 .lp-bar span::after { display: none; }
 .history { font-size: 11px; letter-spacing: .025em; color: #a09b8c; padding-top: 8px; border-top: 1px solid #c8aa6e19; gap: 5px; min-height: 22px; flex-wrap: wrap; }
 .history b { font-weight: 400; color: #f0e6d2; }
-/* An empty description keeps its line, so every card has one height and filtering never moves the grid. */
-.desc { margin: 4px 0 0; min-height: 14px; height: 14px; font-size: 11px; font-style: normal; color: #a09b8c; }
 .card-actions { gap: 7px; padding-top: 10px; }
 .btn-play { height: 30px; border: 1px solid #517274; border-radius: 0; background: linear-gradient(180deg, #17333a, #10232c); color: #bfe1db; font-size: 11px; letter-spacing: .12em; }
 /* A single Chinese character at 11px with .12em tracking reads as a stray mark
@@ -232,7 +233,6 @@ html[data-mode="tft"] .dist-row:not([data-tier="Unranked"]) .emblem-mini img { w
 /* The account ID is what the copy button copies, so the row must show it. */
 .accounts.list .acc-id { display: inline-flex; font-size: 10.5px; margin-left: 0; max-width: 190px; }
 .accounts.list .history { border: 0; padding: 0; min-height: 0; display: flex; flex-direction: column; gap: 2px; }
-.accounts.list .desc { display: none; }
 .accounts.list .btn-play { height: 28px; padding: 0 12px; }
 /* Last season needs ~720px of row so long localized tier names ("HERAUSFORDERER") keep room. */
 @container accounts (1190px <= width < 1460px) or (width < 700px) {
