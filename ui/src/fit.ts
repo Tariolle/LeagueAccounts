@@ -18,7 +18,14 @@ function fitTierNames(): void {
       name.classList.add("is-wrapped");
       size = name.scrollWidth > name.clientWidth ? fitted() : base;
     }
-    if (size < base) name.style.setProperty("font-size", `${size}px`);
+    if (size < base) {
+      name.style.setProperty("font-size", `${size}px`);
+      // Subpixel font metrics can still overflow by 1px after a linear ratio; nudge until it fits.
+      while (size > MIN_TIER_PX && name.scrollWidth > name.clientWidth) {
+        size = Math.max(MIN_TIER_PX, Math.round((size - 0.5) * 10) / 10);
+        name.style.setProperty("font-size", `${size}px`);
+      }
+    }
   });
 }
 

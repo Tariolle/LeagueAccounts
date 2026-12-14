@@ -900,7 +900,19 @@ function renderSchedule(): void {
 /** Interface size presets in percent; the backend zooms the window and resizes it with them. */
 const UI_SCALES = [80, 90, 100, 110, 125, 150, 175, 200];
 
+let settingsOpen = false;
+
 async function openSettings(): Promise<void> {
+  if (settingsOpen) return;
+  settingsOpen = true;
+  try {
+    await openSettingsModal();
+  } finally {
+    settingsOpen = false;
+  }
+}
+
+async function openSettingsModal(): Promise<void> {
   const loaded = await guard(() => api.getSettings(), "toast.settingsFailed");
   if (!loaded.ok) return;
   const current = loaded.value;
@@ -972,6 +984,7 @@ async function openSettings(): Promise<void> {
           <button type="button" class="btn btn-ghost" data-tool="logs">${icon("folder-open", 14)}${esc(t("side.logs"))}</button>
           <button type="button" class="btn btn-ghost" data-tool="shortcuts">${icon("keyboard", 14)}${esc(t("side.shortcuts"))}</button>
         </div>
+        <p class="settings-tool-result" role="status" hidden></p>
       </section>
       </div>`,
     actions: [
@@ -989,14 +1002,24 @@ async function openSettings(): Promise<void> {
         launchGame.disabled = !riot;
         launchGame.closest(".toggle-row")?.classList.toggle("disabled", !riot);
       };
+      const toolResult = $<HTMLElement>(".settings-tool-result", root);
+      const showToolResult = (kind: "success" | "error", text: string) => {
+        toolResult.dataset.kind = kind;
+        toolResult.textContent = text;
+        toolResult.hidden = !text;
+      };
       root.addEventListener("click", (event) => {
         const check = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-check-update]");
         if (check) void checkUpdateNow(check, $(".update-result", root));
         // Tools open over Settings, so unsaved changes survive them.
         const tool = (event.target as HTMLElement).closest<HTMLElement>("[data-tool]")?.dataset.tool;
-        if (tool === "import") void importData();
-        if (tool === "export") void exportData();
-        if (tool === "logs") void guard(() => api.openLogsFolder(), "toast.logsFailed");
+        if (tool === "import") void importData(showToolResult);
+        if (tool === "export") void exportData(showToolResult);
+        if (tool === "logs") {
+          void guard(() => api.openLogsFolder(), "toast.logsFailed").then((res) => {
+            if (!res.ok) showToolResult("error", t("toast.logsFailed"));
+          });
+        }
         if (tool === "shortcuts") showShortcuts();
         const preset = (event.target as HTMLElement).closest<HTMLElement>("[data-interval]");
         if (preset) {
@@ -1266,7 +1289,7 @@ function rememberLocale(locale: string): void {
 
 // ---------------------------------------------------------------- side actions
 
-async function exportData(): Promise<void> {
+async function exportData(onResult?: (kind: "success" | "error", text: string) => void): Promise<void> {
   const answer = await modal({
     title: t("export.title"),
     body: `<div class="warning">${icon("alert", 18)}<p>${t("export.warning")}</p></div>`,
@@ -1279,20 +1302,30 @@ async function exportData(): Promise<void> {
   });
   if (answer !== "export") return;
   const path = await guard(() => api.exportData(t("export.dialog")), "toast.exportFailed");
-  if (path.ok && path.value) toast("success", t("toast.exported"));
+  if (!path.ok) {
+    onResult?.("error", t("toast.exportFailed"));
+    return;
+  }
+  if (path.value) {
+    toast("success", t("toast.exported"));
+    onResult?.("success", t("toast.exported"));
+  }
 }
 
-async function importData(): Promise<void> {
+async function importData(onResult?: (kind: "success" | "error", text: string) => void): Promise<void> {
   const response = await guard(() => api.importData(t("import.dialog")), "toast.importFailed");
-  if (!response.ok || !response.value) return;
+  if (!response.ok) {
+    onResult?.("error", t("toast.importFailed"));
+    return;
+  }
+  if (!response.value) return;
   const result = response.value;
   state.accounts = await api.listAccounts();
   render();
-  toast(
-    "success",
-    t("toast.imported", { count: result.added }),
-    result.skipped ? t("toast.importSkipped", { count: result.skipped }) : "",
-  );
+  const title = t("toast.imported", { count: result.added });
+  const detail = result.skipped ? t("toast.importSkipped", { count: result.skipped }) : "";
+  toast("success", title, detail);
+  onResult?.("success", detail ? `${title} ${detail}` : title);
 }
 
 function showShortcuts(): void {
