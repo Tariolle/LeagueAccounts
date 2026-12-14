@@ -17,31 +17,19 @@ One-click login, live ranks and ban countdowns, with passwords kept in Windows C
 
 ## Features
 
-- **One-click login** to LoL or TFT through the Riot Client.
-- **Live ranks** for both games, from OP.GG. Hover a rank to see when OP.GG last updated it.
-- **Duo finder:** filter by [visible Solo/Duo ranks](https://support.riotgames.com/en-us/league-of-legends/gameplay/ranked-tiers-divisions-and-queues) on the same server. Hidden MMR restrictions aren't visible, so the client has the final say. KR doesn't allow Master duos.
-- **Ban check:** a banned account shows the time left instead of launching.
-- **Decay countdown** for Diamond and above ([how it works](docs/rank-decay.md)).
-- **Passwords stay in Windows Credential Manager.**
-- Launch with Windows, shortcuts, import/export, automatic updates, 6 languages.
+- **One-click login** to LoL or TFT through the Riot Client, with a prompt before closing an open client or match.
+- **Live ranks** for both games via OP.GG (hover a rank for its last update time).
+- **Duo finder:** filter by [visible Solo/Duo ranks](https://support.riotgames.com/en-us/league-of-legends/gameplay/ranked-tiers-divisions-and-queues) on the same server (hidden MMR still applies; KR disallows Master duos).
+- **Ban check & decay countdown:** see remaining ban time before launching, and track [Diamond+ decay](docs/rank-decay.md).
+- **Extras:** bulk add (`username--Name#TAG--password` or `username--password`), launch with Windows, keyboard shortcuts, import/export, automatic updates, 8 languages.
 
 ## Installation
 
 1. Download **`LeagueAccounts.exe`** from the [latest release](https://github.com/Tariolle/LeagueAccounts/releases/latest).
-2. Put it in a folder of your own, such as `Documents\LeagueAccounts` (not `Program Files`, so it can update itself), and run it.
-3. If SmartScreen says *"Windows protected your PC"*, click **More info → Run anyway**. The app isn't code-signed.
+2. Place it in a user-writable folder (e.g. `Documents\LeagueAccounts`, not `Program Files`, so self-updates work) and run it.
+3. If SmartScreen warns *"Windows protected your PC"*, click **More info → Run anyway** (the binary is unsigned).
 
-Needs Windows 10 or 11 with [WebView2](https://developer.microsoft.com/microsoft-edge/webview2/), which current Windows already has.
-
-### Updates
-
-New versions are offered at launch: **Install**, then **Restart to update**. Turn this off in **Settings → Updates**.
-
-## Usage
-
-- **Add an account** with **Add account** (`Ctrl+N`). The Riot ID (`Name#TAG`) is optional and only used for ranks. To add several, paste one per line in **Bulk add**: `username--Name#TAG--password` or `username--password`.
-- **Log in** with the card's **Log in** button. You're warned before an open League client or match is closed. For 2FA or a captcha, finish in the Riot window.
-- **Banned accounts** aren't launched into a game; logging in before the ban ends asks first.
+Requires Windows 10 or 11 with [WebView2](https://developer.microsoft.com/microsoft-edge/webview2/) (preinstalled on current Windows). Updates are offered at launch and can be toggled in **Settings → Updates**.
 
 <table>
   <tr>
@@ -70,14 +58,8 @@ New versions are offered at launch: **Install**, then **Restart to update**. Tur
 
 </details>
 
-## Privacy and security
-
-- Passwords live in **Windows Credential Manager**, never in the app's files. Copied passwords leave the clipboard after 30 seconds.
-- **Exports contain passwords in plain text.** Keep them private.
-- The app only talks to OP.GG, the local Riot Client and GitHub. No telemetry.
-- Data and logs are in `%APPDATA%\LeagueAccounts\`.
-
-## Troubleshooting
+<details>
+<summary><b>Troubleshooting</b></summary>
 
 | Problem | What to do |
 |---|---|
@@ -86,7 +68,15 @@ New versions are offered at launch: **Install**, then **Restart to update**. Tur
 | Shown online with [Deceive](https://github.com/molenzwiebel/Deceive) | Start Deceive first, then log in with League Accounts. |
 | Ranks show **Unavailable** | Check the Riot ID and region. OP.GG may also be rate-limiting. |
 | Blank client home page with game language `zh_CN` | A Riot content gap. Switch to `zh_MY` or `zh_TW`, or use the [zh-cn-home-locale](https://github.com/pengu-lol/pengu-loader) Pengu Loader plugin. |
-| Anything else | Open an [issue](https://github.com/Tariolle/LeagueAccounts/issues) with the newest file from **Log folder** (Settings). |
+| Anything else | Open an [issue](https://github.com/Tariolle/LeagueAccounts/issues) with the newest file from **Settings → Log folder**. |
+
+</details>
+
+## Privacy & security
+
+- Passwords stay in **Windows Credential Manager** (never written to app files); copied passwords clear from the clipboard after 30 seconds.
+- **Exports contain plain-text passwords** — keep them private.
+- Network requests go only to OP.GG, the local Riot Client, and GitHub. No telemetry. Data and logs live in `%APPDATA%\LeagueAccounts\`.
 
 Want to build or contribute? See [CONTRIBUTING.md](CONTRIBUTING.md).
 
