@@ -38,23 +38,24 @@
 @keyframes client-text-glow { from { text-shadow: 0 0 4px #f0e6d8; } 50% { text-shadow: 0 0 4px #f0e6d880; } to { text-shadow: 0 0 4px #f0e6d800; } }
 
 /* Collection search and framed dropdowns. The select keeps native keyboard behavior. */
-.search { border: 1px solid #785a28; border-radius: 0; background: #000b; box-shadow: 0 0 0 1px #0004, inset 0 0 0 1px #0004; color: #a09b8c; }
-.search:focus-within { border-color: #c8aa6e; box-shadow: 0 0 0 1px #0004; }
-.search input { color: #f0e6d2; font-size: 12px; }
-.search input::placeholder { color: #a09b8c; letter-spacing: .1em; }
+.search { border: 1px solid #594722; border-radius: 0; background: #010a13b8; box-shadow: 0 0 0 1px #0004, inset 0 0 0 1px #0004; color: #a09b8c; }
+.search:focus-within { border-color: #c8aa6e; background: #071019e6; box-shadow: 0 0 0 1px #0004, inset 0 0 0 1px #c8aa6e1f; }
+.search input { color: #f0e6d2; font-size: 12.5px; }
+.search input::placeholder { color: #7c8d98; letter-spacing: .02em; }
 .search > .icon, .search > span .icon { color: #c8aa6e; }
 /* Framed dropdown: rcp-fe-lol-uikit framed-dropdown, harvested from the live client.
    dropdown.ts renders it over the visually hidden native select, which stays the source of truth. */
 .framed-native { position: absolute; width: 1px; height: 1px; margin: 0; padding: 0; border: 0; opacity: 0; pointer-events: none; clip-path: inset(50%); }
-.select-wrap { height: 32px; padding: 0 0 0 12px; gap: 0; border: 1px solid transparent; border-image: linear-gradient(to top, #695625 0%, #a9852d 23%, #b88d35 93%, #c8aa6e 100%) 1; border-radius: 0; background: rgba(30, 35, 40, .5); color: #a09b8c; cursor: pointer; transition: none; }
-.select-wrap:not(.is-open, .is-disabled):is(:hover, :has(.framed-dropdown-current:focus-visible)) { border-image: linear-gradient(to top, #c89b3c, #f0e6d2) 1; background: linear-gradient(to top, rgba(88, 83, 66, .5), rgba(30, 35, 40, .5)); }
-.select-wrap.is-open { border-image: none; border-color: #463714; background: rgba(30, 35, 40, .5); }
+.select-wrap { height: 34px; padding: 0 0 0 11px; gap: 0; border: 1px solid transparent; border-image: linear-gradient(to top, #695625 0%, #a9852d 23%, #b88d35 93%, #c8aa6e 100%) 1; border-radius: 0; background: rgba(12, 22, 32, .72); color: #cdbe91; cursor: pointer; transition: none; }
+.select-wrap:not(.is-open, .is-disabled):is(:hover, :has(.framed-dropdown-current:focus-visible)) { border-image: linear-gradient(to top, #c89b3c, #f0e6d2) 1; background: linear-gradient(to top, rgba(88, 83, 66, .42), rgba(20, 28, 36, .75)); }
+.select-wrap:not(.is-open, .is-disabled):is(:hover, :has(.framed-dropdown-current:focus-visible)) .framed-dropdown-current { color: #f0e6d2; }
+.select-wrap.is-open { border-image: none; border-color: #463714; background: rgba(12, 22, 32, .72); }
 .select-wrap.is-disabled { border-image: none; border-color: #3c3c41; cursor: default; }
-.select-label { padding-right: 8px; font: 12px/16px Spiegel, NotoCJK, sans-serif; letter-spacing: .025em; color: #5b5a56; }
-.select-wrap.is-open .select-label { color: #463714; }
+.select-label { padding-right: 7px; font: 12px/16px Spiegel, NotoCJK, sans-serif; letter-spacing: .02em; color: #8c8778; }
+.select-wrap.is-open .select-label { color: #5c4b24; }
 .field .select-wrap { min-width: 140px; }
 .framed-dropdown { position: relative; display: flex; align-items: center; align-self: stretch; flex: 1 1 auto; min-width: 0; }
-.framed-dropdown-current { flex: 1; min-width: 0; padding: 0 29px 0 0; font: 400 12px/30px Spiegel, NotoCJK, sans-serif; letter-spacing: .025em; color: #a09b8c; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; outline: 0; cursor: pointer; user-select: none; }
+.framed-dropdown-current { flex: 1; min-width: 0; padding: 0 28px 0 0; font: 400 12px/32px Spiegel, NotoCJK, sans-serif; letter-spacing: .025em; color: #d8ccb0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; outline: 0; cursor: pointer; user-select: none; }
 .framed-dropdown-current::after { content: ''; position: absolute; right: 8px; top: 50%; width: 13px; height: 18px; transform: translateY(-50%); background: url('/league/controls/up-down-arrow.png') center no-repeat; }
 .framed-dropdown.is-open .framed-dropdown-current { color: #463714; }
 .framed-dropdown.is-open .framed-dropdown-current::after { background-image: url('/league/controls/up-down-arrow-locked.png'); }
@@ -63,18 +64,18 @@
 /* Friend elo: the division only exists once a tier with divisions is picked. */
 #friend-wrap .framed-dropdown.is-disabled { display: none; }
 #friend-wrap .framed-dropdown + .framed-native + .framed-dropdown { flex: 0 0 auto; margin-left: 2px; }
-/* The flyout opens flush under the frame at its width and reveals over 400ms; closing is
-   instant. The frame clips the reveal and only the inner list scrolls, so no scrollbar
-   flashes while it grows. */
+/* The flyout opens flush under the frame at its width and reveals smoothly; closing is
+   instant. The frame clips the reveal while the inner list stays at its final ceiling height,
+   so no scrollbar flashes while it grows. */
 /* Position and size come from `place()` in dropdown.ts, which measures the
    room above and below the frame: CSS anchor positioning can pick a side but
    cannot keep a near-bottom flyout inside the viewport. */
 .framed-dropdown-options { position: fixed; inset: auto; left: anchor(left); width: anchor-size(width); box-sizing: border-box; margin: 0; padding: 0; max-height: 0; overflow: hidden; border: 1px solid transparent; border-image: linear-gradient(to top, #695625, #463714) 1; background: #010a13; color: #cdbe91; }
-.framed-dropdown-options:popover-open { transition: max-height 400ms; }
+.framed-dropdown-options:popover-open { transition: max-height 180ms cubic-bezier(0, 0, .2, 1); }
 
 @starting-style { .framed-dropdown-options:popover-open { max-height: 0; } }
-/* The flyout sets the ceiling (see `place()`); the inner list fills it. */
-.framed-dropdown-scroll { position: relative; max-height: inherit; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; }
+/* The inner list gets the final ceiling height directly from `place()` so it never scrolls mid-reveal. */
+.framed-dropdown-scroll { position: relative; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; }
 .framed-dropdown-option { position: relative; min-height: 30px; padding: 2px 9px 2px 7px; border-top: 1px solid #1f2123; font: 400 12px/30px Spiegel, NotoCJK, sans-serif; letter-spacing: .025em; color: #cdbe91; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; user-select: none; }
 .framed-dropdown-option[aria-selected="true"] { padding-right: 31px; }
 .framed-dropdown-option[aria-selected="true"]::after { content: ''; position: absolute; right: 13px; top: 50%; width: 14px; height: 11px; transform: translateY(-50%); background: url('/league/controls/dropdown-check.png') center no-repeat; }
@@ -121,19 +122,21 @@
 .mode-btn[aria-selected='true']::after { opacity: .65; }
 .mode-btn:is(:hover, :focus-visible) { color: #f0e6d2; background: linear-gradient(0deg, #cdbe914d, transparent 65%); }
 .mode-btn:is(:hover, :focus-visible)::after { opacity: 1; }
-/* riotclient-app-controls (rcp-fe-lol-navigation): 18px masks 15px apart, pinned to the
-   top-right corner. The buttons pad the hit area around the client's glyph. */
-.window-controls { align-self: start; height: auto; padding: 4px 6px 0 0; }
-.win-btn { width: 33px; height: 30px; background: none; color: #a09b8c; }
-.win-btn::before { content: ''; display: block; width: 18px; height: 18px; margin: auto; background: currentColor; mask: var(--icon) center / contain no-repeat; }
+/* riotclient-app-controls (rcp-fe-lol-navigation): centered in the 64px bar with even 34x34 hit targets. */
+.window-controls { align-self: center; height: auto; gap: 2px; padding: 0; }
+.win-btn { width: 34px; height: 34px; background: none; color: #a09b8c; transition: color 140ms, background 140ms; }
+.win-btn::before { content: ''; display: block; width: 16px; height: 16px; margin: auto; background: currentColor; mask: var(--icon) center / contain no-repeat; }
+.win-settings { --icon: url('/league/icons/control-settings.png'); }
+.win-settings::before { width: 17px; height: 17px; }
 .win-hide { --icon: url('/league/icons/control-hide.png'); }
 .win-close { --icon: url('/league/icons/control-close.png'); }
 /* No client artwork exists for maximize: drawn on the same 72px grid as hide and close
    (40px wide, 8px strokes). */
 .win-max { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 72 72' fill='none' stroke='%23000' stroke-width='8'%3E%3Crect x='20' y='20' width='32' height='32'/%3E%3C/svg%3E"); }
 .win-max.is-maximized { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 72 72' fill='none' stroke='%23000' stroke-width='8'%3E%3Crect x='20' y='30' width='22' height='22'/%3E%3Cpath d='M30 26V20H52V42H46'/%3E%3C/svg%3E"); }
-.win-btn:is(:hover, :focus-visible), .win-close:hover { background: none; color: #f0e6d2; }
-.win-btn:active { color: #5b5a56; }
+.win-btn:is(:hover, :focus-visible) { background: #c8aa6e18; color: #f0e6d2; }
+.win-close:is(:hover, :focus-visible) { background: #d6293e47; color: #ffd7d7; }
+.win-btn:active { color: #5b5a56; background: #c8aa6e0d; }
 .tabs { padding: 0; border: 0; border-bottom: 1px solid #463714; border-radius: 0; background: none; }
 .tabs button { font-family: Beaufort, WenKai, NotoCJK, serif; text-transform: uppercase; letter-spacing: .075em; border-radius: 0; position: relative; }
 .tabs button[aria-selected='true'] { color: #f0e6d2; background: linear-gradient(0deg, #cdbe9126, transparent); }

@@ -174,6 +174,8 @@ export function emblem(tierName: string, size = 56, mode: Mode = "lol"): string 
   const tier = normalizeTier(tierName);
   const asset = (tier === "Error" ? "Unranked" : tier).toLowerCase();
   const mini = size <= 32;
-  const src = mini ? `/league/crests/${asset}${mode === "tft" ? "-tft" : ""}.svg` : `/league/ranks/${asset}.png`;
+  const src = asset === "unranked"
+    ? (mini ? "/crests/unranked.svg" : "/ranks/unranked.png")
+    : (mini ? `/league/crests/${asset}${mode === "tft" ? "-tft" : ""}.svg` : `/league/ranks/${asset}.png`);
   return `<span class="emblem ${mini ? "emblem-mini" : "emblem-full"}${!mini && asset === "unranked" ? " emblem-unranked" : ""}" style="--emblem-size:${size}px" aria-hidden="true"><img src="${src}" alt="" draggable="false" /></span>`;
 }

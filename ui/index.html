@@ -27,84 +27,80 @@
         <button role="tab" data-mode="lol" class="mode-btn"><img src="/league/icons/lol.png" alt="" width="23" height="23" /><span data-i18n="mode.lol"></span></button>
         <button role="tab" data-mode="tft" class="mode-btn"><img src="/league/icons/tft.svg" alt="" width="23" height="23" /><span data-i18n="mode.tft"></span></button>
       </div>
-      <!-- The client's riotclient-app-controls, plus maximize (the client has none). -->
-      <div class="window-controls">
-        <button class="win-btn win-hide" data-win="minimize" data-i18n-aria="win.minimize"></button>
-        <button class="win-btn win-max" data-win="maximize" data-i18n-aria="win.maximize"></button>
-        <button class="win-btn win-close" data-win="close" data-i18n-aria="win.close"></button>
+      <div class="titlebar-end" data-tauri-drag-region>
+        <!-- App settings separated from OS window controls on one centered axis. -->
+        <button class="win-btn win-settings" data-action="settings" data-i18n-title="side.settings"></button>
+        <span class="titlebar-sep" aria-hidden="true"></span>
+        <!-- The client's riotclient-app-controls (minimize, close), plus maximize (the client has none). -->
+        <div class="window-controls">
+          <button class="win-btn win-hide" data-win="minimize" data-i18n-aria="win.minimize"></button>
+          <button class="win-btn win-max" data-win="maximize" data-i18n-aria="win.maximize"></button>
+          <button class="win-btn win-close" data-win="close" data-i18n-aria="win.close"></button>
+        </div>
       </div>
     </header>
 
     <div class="shell">
-      <aside class="sidebar">
-        <button class="btn btn-primary btn-block" id="open-add">
-          <span data-icon="plus"></span> <span data-i18n="side.add"></span>
-          <kbd>Ctrl N</kbd>
-        </button>
-
-        <section class="side-section">
-          <h3 class="side-title" data-i18n="side.distribution"></h3>
-          <div id="distribution" class="distribution"></div>
-        </section>
-
-        <section class="side-section side-bottom">
-          <button class="side-link" data-action="import"><span data-icon="download"></span> <span data-i18n="side.import"></span></button>
-          <button class="side-link" data-action="export"><span data-icon="upload"></span> <span data-i18n="side.export"></span></button>
-          <button class="side-link" data-action="logs"><span data-icon="folder-open"></span> <span data-i18n="side.logs"></span></button>
-          <button class="side-link" data-action="settings"><span data-icon="settings"></span> <span data-i18n="side.settings"></span></button>
-          <button class="side-link" data-action="shortcuts"><span data-icon="keyboard"></span> <span data-i18n="side.shortcuts"></span></button>
-          <div class="version" id="version"></div>
-        </section>
-      </aside>
 
       <main class="main" data-i18n-aria="page.title">
-        <header class="collection-header">
-          <div>
-            <p class="collection-eyebrow" id="queue-label"></p>
-            <h1 data-i18n="page.title"></h1>
-          </div>
-          <div class="collection-summary">
-            <div id="dev-tools" class="dev-tools" hidden>
-              <span class="dev-badge" data-tooltip="Synthetic accounts. Actions are simulated; changes reset on reload.">DEV DATA</span>
-              <button id="reset-demo" class="text-button">Reset demo</button>
-            </div>
-            <!-- The client's ranked "Next ladder update" countdown; clicking refreshes now. -->
-            <button class="ladder-update" id="schedule" data-i18n-title="refresh.idle" data-i18n-aria="refresh.idle">
-              <span class="ladder-update-label"></span><span class="ladder-update-time"></span>
-              <span class="ladder-update-icon" data-icon="refresh-cw"></span>
-            </button>
-            <!-- One line, with the button's space always reserved, so filtering never moves the layout. -->
-            <div class="summary-count">
-              <button id="clear-filters" class="text-button" data-i18n="empty.clear" hidden></button>
-              <span id="account-count" role="status"></span>
-            </div>
-          </div>
-        </header>
+        <!-- The mode tabs already name the game and queue, so the page title is for screen readers only. -->
+        <div class="visually-hidden">
+          <h1 data-i18n="page.title"></h1>
+          <p id="queue-label"></p>
+        </div>
         <div class="toolbar">
-          <label class="search">
-            <span data-icon="search"></span>
-            <input id="search" type="text" data-i18n-ph="toolbar.search" autocomplete="off" spellcheck="false" />
-          </label>
-          <div class="select-wrap">
-            <select id="region-filter" data-i18n-aria="sort.region"></select>
+          <div class="toolbar-primary">
+            <label class="search">
+              <span data-icon="search"></span>
+              <input id="search" type="text" data-i18n-ph="toolbar.search" autocomplete="off" spellcheck="false" />
+            </label>
+            <div class="toolbar-filters">
+              <div class="select-wrap">
+                <select id="region-filter" data-i18n-aria="add.region"></select>
+              </div>
+              <div class="select-wrap" id="friend-wrap">
+                <span class="select-label" data-i18n="toolbar.friend"></span>
+                <select id="friend-tier" data-i18n-aria="toolbar.friend"></select>
+                <select id="friend-division" data-i18n-aria="toolbar.friend"></select>
+              </div>
+              <div class="select-wrap">
+                <select id="sort" data-i18n-aria="toolbar.sort">
+                  <option value="rank" data-i18n="sort.rank"></option>
+                  <option value="name" data-i18n="sort.name"></option>
+                  <option value="level" data-i18n="sort.level"></option>
+                  <option value="region" data-i18n="sort.region"></option>
+                </select>
+              </div>
+            </div>
+            <div class="toolbar-actions">
+              <div id="dev-tools" class="dev-tools" hidden>
+                <span class="dev-badge" data-tooltip="Synthetic accounts. Actions are simulated; changes reset on reload.">DEV DATA</span>
+                <button id="reset-demo" class="text-button">Reset demo</button>
+              </div>
+              <div class="view-toggle" role="tablist">
+                <button data-view="grid" data-i18n-title="view.grid"><span data-icon="layout-grid"></span></button>
+                <button data-view="list" data-i18n-title="view.list"><span data-icon="list"></span></button>
+              </div>
+              <button class="btn btn-primary" id="open-add">
+                <span data-icon="plus"></span> <span data-i18n="side.add"></span>
+                <kbd>Ctrl N</kbd>
+              </button>
+            </div>
           </div>
-          <div class="select-wrap" id="friend-wrap" data-i18n-title="toolbar.friendTitle">
-            <span class="select-label" data-i18n="toolbar.friend"></span>
-            <select id="friend-tier" data-i18n-aria="toolbar.friend"></select>
-            <select id="friend-division" data-i18n-aria="toolbar.friend"></select>
-          </div>
-          <div class="select-wrap">
-            <span class="select-label" data-i18n="toolbar.sort"></span>
-            <select id="sort" data-i18n-aria="toolbar.sort">
-              <option value="rank" data-i18n="sort.rank"></option>
-              <option value="name" data-i18n="sort.name"></option>
-              <option value="level" data-i18n="sort.level"></option>
-              <option value="region" data-i18n="sort.region"></option>
-            </select>
-          </div>
-          <div class="view-toggle" role="tablist">
-            <button data-view="grid" data-i18n-title="view.grid"><span data-icon="layout-grid"></span></button>
-            <button data-view="list" data-i18n-title="view.list"><span data-icon="list"></span></button>
+          <div class="toolbar-secondary">
+            <div class="toolbar-tiers">
+              <!-- The tiers that have accounts, as the client's crests; a click filters to that tier. -->
+              <div id="distribution" class="distribution" role="group" data-i18n-aria="side.distribution"></div>
+            </div>
+            <div class="toolbar-status">
+              <span id="account-count" class="account-count" role="status"></span>
+              <span class="status-sep" aria-hidden="true"></span>
+              <!-- The client's ranked "Next ladder update" countdown; clicking refreshes now. -->
+              <button class="ladder-update" id="schedule" data-i18n-title="refresh.idle" data-i18n-aria="refresh.idle">
+                <span class="ladder-update-label"></span><span class="ladder-update-time"></span>
+                <span class="ladder-update-icon" data-icon="refresh-cw"></span>
+              </button>
+            </div>
           </div>
         </div>
 

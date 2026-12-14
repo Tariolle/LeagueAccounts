@@ -43,17 +43,16 @@ const state = {
   mode: "lol" as Mode,
   view: "grid" as View,
   sort: "rank" as Sort,
+  tierFilter: null as string | null,
   search: "",
   regionFilter: "all",
   friendTier: "all",
   friendDivision: "I",
-  tierFilter: null as string | null,
   selected: null as string | null,
   pending: new Set<string>(),
   refreshing: false,
   refreshTotal: 0,
   refreshDone: 0,
-  copyStage: { id: "", count: 0 },
   settings: null as Settings | null,
   schedule: null as Schedule | null,
 };
@@ -314,18 +313,17 @@ function updateCard(element: HTMLElement, account: AccountView): void {
   }
 }
 
+/** The running version, from the backend at boot; Settings shows it. */
+let appVersion = "";
 let firstRender = true;
 
 function renderAccounts(): void {
   const container = $("#accounts");
   const list = state.loadFailed ? [] : visibleAccounts();
   $("#load-error").hidden = !state.loadFailed;
-  for (const selector of ["#open-add", '[data-action="import"]', '[data-action="export"]']) {
-    $<HTMLButtonElement>(selector).disabled = state.loadFailed;
-  }
+  $<HTMLButtonElement>("#open-add").disabled = state.loadFailed;
   $("#account-count").hidden = state.loadFailed;
   $("#account-count").textContent = t("page.count", { shown: list.length, total: state.accounts.length });
-  $("#clear-filters").hidden = !state.search && state.regionFilter === "all" && !state.tierFilter && (state.mode === "tft" || state.friendTier === "all");
   const existing = new Map<string, HTMLElement>();
   container.querySelectorAll<HTMLElement>(":scope > .card").forEach((element) => {
     existing.set(element.dataset.key ?? "", element);
@@ -382,27 +380,21 @@ function renderAccounts(): void {
   }
 }
 
-// ---------------------------------------------------------------- sidebar
+// ---------------------------------------------------------------- tier filter
 
+/** The tiers that have accounts, as crests: a click filters to that tier, a second click clears it. */
 function renderDistribution(): void {
   const counts = new Map<string, number>();
-  state.accounts.forEach((account) => {
+  for (const account of state.accounts) {
     const tier = normalizeTier(rankOf(account, state.mode).tier);
     counts.set(tier, (counts.get(tier) ?? 0) + 1);
-  });
-  const tiers = TIER_ORDER.filter((tier) => counts.get(tier) || (tier !== "Error" && tier !== "Unranked"));
-  const max = Math.max(1, ...counts.values());
-  const root = $("#distribution");
-  root.innerHTML = tiers
+  }
+  $("#distribution").innerHTML = TIER_ORDER.filter((tier) => counts.has(tier))
     .map((tier) => {
-      const count = counts.get(tier) ?? 0;
-      const colors = palette(tier);
       const active = state.tierFilter === tier;
-      return `<button class="dist-row${active ? " active" : ""}${count ? "" : " zero"}" data-tier="${tier}" aria-pressed="${active}" style="--tier:${colors.base};--w:${count / max}" ${count ? "" : "disabled"}>
-        <span class="dist-emblem">${emblem(tier, 20, state.mode)}</span>
-        <span class="dist-name">${tierName(tier)}</span>
-        <span class="dist-bar"><span></span></span>
-        <span class="dist-count">${count}</span>
+      const label = `${tierName(tier)} (${counts.get(tier) ?? 0})`;
+      return `<button class="dist-row${active ? " active" : ""}" data-tier="${tier}" aria-pressed="${active}" aria-label="${esc(label)}" data-tooltip="${esc(label)}">
+        <span class="dist-emblem">${emblem(tier, 24, state.mode)}</span>
       </button>`;
     })
     .join("");
@@ -946,7 +938,7 @@ async function openSettings(): Promise<void> {
         <h3>${esc(t("settings.updates"))}</h3>
         ${toggle("autoUpdate", current.autoUpdate, t("settings.autoUpdate"), t("settings.autoUpdateHint"))}
         <div class="update-row">
-          <span>${esc(t("settings.version", { version: $("#version").textContent?.replace(/^v/, "") ?? "" }))}</span>
+          <span>${esc(t("settings.version", { version: appVersion }))}</span>
           <span class="update-result"></span>
           <button type="button" class="btn btn-ghost" data-check-update>${icon("refresh-cw", 14)}${esc(t("settings.checkNow"))}</button>
         </div>
@@ -970,6 +962,16 @@ async function openSettings(): Promise<void> {
           <span class="toggle-text"><strong>${esc(t("settings.methodPrevious"))}</strong><span>${esc(t("settings.methodPreviousHint"))}</span></span></label>
         ${toggle("launchGame", current.launchGame, t("settings.launchGame"), t("settings.launchGameHint"))}
       </section>
+      <section class="settings-section">
+        <h3>${esc(t("settings.data"))}</h3>
+        <div class="settings-tools">
+          ${state.loadFailed ? "" : `
+          <button type="button" class="btn btn-ghost" data-tool="import">${icon("download", 14)}${esc(t("side.import"))}</button>
+          <button type="button" class="btn btn-ghost" data-tool="export">${icon("upload", 14)}${esc(t("side.export"))}</button>`}
+          <button type="button" class="btn btn-ghost" data-tool="logs">${icon("folder-open", 14)}${esc(t("side.logs"))}</button>
+          <button type="button" class="btn btn-ghost" data-tool="shortcuts">${icon("keyboard", 14)}${esc(t("side.shortcuts"))}</button>
+        </div>
+      </section>
       </div>
       </div>`,
     actions: [
@@ -990,6 +992,12 @@ async function openSettings(): Promise<void> {
       root.addEventListener("click", (event) => {
         const check = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-check-update]");
         if (check) void checkUpdateNow(check, $(".update-result", root));
+        // Tools open over Settings, so unsaved changes survive them.
+        const tool = (event.target as HTMLElement).closest<HTMLElement>("[data-tool]")?.dataset.tool;
+        if (tool === "import") void importData();
+        if (tool === "export") void exportData();
+        if (tool === "logs") void guard(() => api.openLogsFolder(), "toast.logsFailed");
+        if (tool === "shortcuts") showShortcuts();
         const preset = (event.target as HTMLElement).closest<HTMLElement>("[data-interval]");
         if (preset) {
           interval.value = preset.dataset.interval ?? "30";
@@ -1082,7 +1090,7 @@ function openAddDrawer(tab: "single" | "multi" = "single"): void {
             <label class="field"><span>${t("add.multiRegion")}</span><div class="select-wrap full"><select name="region">${regionOptions}</select></div></label>
             <label class="field"><span>${t("edit.locale")}</span>
               <div class="select-wrap full"><select name="locale">${localeOptionsHtml(lastLocale())}</select></div></label>
-            <button class="btn btn-primary btn-block" type="submit">${icon("users")} ${t("add.multiSubmit")}</button>
+            <button class="btn btn-primary btn-block" type="submit">${icon("plus")} ${t("add.multiSubmit")}</button>
           </form>
         </div>
       </aside>
@@ -1290,7 +1298,8 @@ async function importData(): Promise<void> {
 function showShortcuts(): void {
   const rows: [string, string][] = [
     ["Ctrl + Shift + V", t("sc.login")],
-    ["Ctrl + C", t("sc.copy")],
+    ["Ctrl + C", t("card.copyId")],
+    ["Ctrl + Shift + C", t("card.copyPassword")],
     ["Delete", t("sc.delete")],
     ["↑ ↓ / ← →", t("sc.nav")],
     ["Ctrl + F", t("sc.search")],
@@ -1382,7 +1391,6 @@ async function changeLanguage(next: Lang): Promise<boolean> {
 // ---------------------------------------------------------------- wiring
 
 function wire(): void {
-  $("#clear-filters").addEventListener("click", clearFilters);
   document.querySelectorAll<HTMLButtonElement>(".mode-btn").forEach((button) => {
     button.addEventListener("click", () => setMode(button.dataset.mode as Mode));
   });
@@ -1434,10 +1442,6 @@ function wire(): void {
   document.querySelectorAll<HTMLButtonElement>("[data-action]").forEach((button) => {
     button.addEventListener("click", () => {
       const action = button.dataset.action;
-      if (action === "import") void importData();
-      if (action === "export") void exportData();
-      if (action === "logs") void guard(() => api.openLogsFolder(), "toast.logsFailed");
-      if (action === "shortcuts") showShortcuts();
       if (action === "settings") void openSettings();
     });
   });
@@ -1495,8 +1499,8 @@ function wire(): void {
 function clearFilters(): void {
   state.search = "";
   state.regionFilter = "all";
-  state.friendTier = "all";
   state.tierFilter = null;
+  state.friendTier = "all";
   $<HTMLInputElement>("#search").value = "";
   $<HTMLSelectElement>("#region-filter").value = "all";
   $<HTMLSelectElement>("#friend-tier").value = "all";
@@ -1530,7 +1534,7 @@ function moveSelection(step: number, columns: boolean): void {
   if (!cards.length) return;
   let index = cards.findIndex((card) => card.dataset.key === state.selected);
   let delta = step;
-  if (columns && state.view === "grid" && cards.length > 1) {
+  if (columns && cards.length > 1) {
     const top = cards[0].getBoundingClientRect().top;
     const perRow = cards.filter((card) => Math.abs(card.getBoundingClientRect().top - top) < 4).length;
     delta = step * perRow;
@@ -1584,12 +1588,10 @@ function onKeyDown(event: KeyboardEvent): void {
     }
     return;
   }
+  // The password has its own chord: a repeated Ctrl+C must never turn into it.
   if (ctrl && key === "c" && selected && !window.getSelection()?.toString()) {
     event.preventDefault();
-    const id = state.selected ?? "";
-    if (state.copyStage.id !== id) state.copyStage = { id, count: 0 };
-    void (state.copyStage.count % 2 === 0 ? copyId(selected) : copyPassword(selected));
-    state.copyStage.count++;
+    void (event.shiftKey ? copyPassword(selected) : copyId(selected));
     return;
   }
   if (event.key === "Delete" && selected) {
@@ -1610,7 +1612,8 @@ function onKeyDown(event: KeyboardEvent): void {
   if (event.key in arrows) {
     event.preventDefault();
     const [step, columns] = arrows[event.key];
-    moveSelection(step, columns && state.view === "grid");
+    // Up and down move a whole row in both views: the list also pairs accounts.
+    moveSelection(step, columns);
   }
 }
 
@@ -1744,7 +1747,7 @@ async function start(): Promise<void> {
     // settings file so the record survives the next cache rebuild.
     void guard(() => api.setUiLanguage(lang()), "toast.settingsFailed");
   }
-  $("#version").textContent = `v${boot.version}`;
+  appVersion = boot.version;
   render();
   if (!boot.loggingAvailable) toast("info", t("toast.noLogging"), t("toast.noLoggingText"));
   await Promise.all([wireEvents(), wireUpdates(), IN_TAURI ? wireWindow() : Promise.resolve()]);

@@ -42,7 +42,7 @@ const assets = [
   ["controls/spinner.png", `${shared}spinner.png`],
   ["controls/radio.png", "rcp-fe-lol-parties/global/default/btn_icon.png"],
   ["icons/lock.svg", `${shared}challenges-shared/icon-lock.svg`],
-  ...["control-close", "control-hide"].map(name => [`icons/${name}.png`, `rcp-fe-lol-navigation/global/default/${name}.png`]),
+  ...["control-close", "control-hide", "control-settings"].map(name => [`icons/${name}.png`, `rcp-fe-lol-navigation/global/default/${name}.png`]),
   ...["tooltip-caret", "tooltip-sub-border-horizontal"].map(name => [`frame/${name}.png`, `${shared}uikit/tooltip/${name}.png`]),
   ["frame/tooltip-system-caret.png", `${uikit}tooltip-system-caret.png`],
 ];

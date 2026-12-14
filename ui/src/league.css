@@ -40,73 +40,76 @@ html, body { font-family: Spiegel, 'Segoe UI', NotoCJK, sans-serif; font-size: 1
 button, input, select, textarea { font-family: inherit; }
 button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: none; }
 button:focus-visible, a:focus-visible { color: #f0e6d2; }
-.backdrop { background: #060e17 url('/league/backgrounds/hextech.jpg') center / cover no-repeat; }
-.backdrop::after { content: ''; position: absolute; inset: 0; background: linear-gradient(180deg, #040b1288, #040b12c9); }
-.titlebar { background: #07121bee; backdrop-filter: none; border-bottom-color: #695b38; padding-left: 24px; }
+.backdrop { background: #010a13 url('/league/backgrounds/hextech.jpg') center / cover no-repeat; }
+.backdrop::after { display: none; }
+.titlebar { grid-template-columns: minmax(0,1fr) auto minmax(0,1fr); background: transparent; backdrop-filter: none; border-bottom-color: #c8aa6e38; box-shadow: none; padding: 0 12px 0 24px; }
+/* Centered utility + OS window controls: one horizontal axis, separated by a hairline divider. */
+.titlebar-end { display: flex; align-items: center; justify-content: flex-end; gap: 2px; height: 100%; min-width: 0; }
+.titlebar-end .window-controls { flex: none; }
+.titlebar-sep { width: 1px; height: 18px; margin: 0 4px 0 6px; flex: none; background: linear-gradient(180deg, transparent, #c8aa6e4d, transparent); }
 .brand { gap: 12px; }
 .brand-icon { width: 28px; height: 28px; filter: none; }
-.brand-name { font-family: Beaufort, WenKai, NotoCJK, serif; font-size: 15px; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; color: var(--text); }
+.brand-name { font-family: Beaufort, WenKai, NotoCJK, serif; font-size: 14.5px; font-weight: 700; letter-spacing: .085em; text-transform: uppercase; color: var(--text); }
 .mode-switch { align-self: stretch; padding: 0; gap: 0; border: 0; border-radius: 0; background: none; }
 .mode-pill { top: auto; bottom: -1px; left: 0; height: 2px; width: 50%; border-radius: 0; background: linear-gradient(90deg, transparent, #c8aa6e 25%, #c8aa6e 75%, transparent); box-shadow: none; }
-.mode-btn { display: flex; align-items: center; justify-content: center; gap: 9px; padding: 0 22px; font-family: Beaufort, WenKai, NotoCJK, serif; font-weight: 700; font-size: 13px; letter-spacing: .065em; text-transform: uppercase; }
-.mode-btn img { width: 23px; height: 23px; object-fit: contain; opacity: .5; transition: opacity .2s; }
+.mode-btn { display: flex; align-items: center; justify-content: center; gap: 9px; padding: 0 24px; font-family: Beaufort, WenKai, NotoCJK, serif; font-weight: 700; font-size: 13px; letter-spacing: .07em; text-transform: uppercase; color: #a09b8c; }
+.mode-btn img { width: 23px; height: 23px; object-fit: contain; opacity: .55; transition: opacity .2s; }
 .mode-btn[aria-selected='true'] { color: #f0e6d2; background: linear-gradient(0deg, #c8aa6e12, transparent 75%); }
 .mode-btn[aria-selected='true'] img { opacity: 1; }
-.shell { grid-template-columns: 228px minmax(0,1fr); }
-.sidebar { background: #071119db; backdrop-filter: none; padding: 25px 17px 16px; gap: 25px; border-right: 1px solid #29302e; scrollbar-gutter: stable; }
-.sidebar > * { flex-shrink: 0; }
-.side-title { font-family: Beaufort, WenKai, NotoCJK, serif; color: #b8a882; font-weight: 700; font-size: 11px; margin-bottom: 12px; letter-spacing: .12em; }
-.side-link { padding: 8px 10px; font-size: 13px; border-radius: 0; }
-.side-link:is(:hover, :focus-visible) { transform: none; background: #c8aa6e0b; color: #f0e6d2; }
-.side-link > [data-icon] { display: grid; place-items: center; width: 20px; height: 20px; flex: none; }
-.side-link .icon { --icon-size: 20px; width: 16px; height: 16px; color: #b7a374; }
-/* Native exports have different canvas padding: the gear occupies 48/72 px,
-   while both transfer glyphs fill their canvas. Match their visible silhouettes. */
-.side-link [data-icon='download'], .side-link [data-icon='upload'] { --icon-mask-size: 14px; }
-.side-link [data-icon='settings'] { --icon-mask-size: 21px; }
-.side-link:is(:hover, :focus-visible) .icon { color: #f0e6d2; }
-.dist-row { grid-template-columns: 23px minmax(0,1fr) 24px; gap: 7px; padding: 5px 8px; border-radius: 0; font-size: 13px; }
-.dist-row .dist-bar { display: none; }
-.dist-row.zero { opacity: .4; }
-.dist-row.active { box-shadow: inset 2px 0 var(--accent); background: #c8aa6e12; }
-.dist-count { font-size: 11px; color: #b4a47d; }
-.version { letter-spacing: .08em; font-size: 10px; }
+/* No sidebar: Settings is in the titlebar, collection filters and rank status in the toolbar. */
+.shell { grid-template-columns: minmax(0,1fr); }
+/* Tier filter: frameless mini crests in the collection sub-bar; a click filters to that tier. */
+.distribution { display: flex; align-items: center; gap: 2px; flex: none; }
+.distribution:empty { display: none; }
+.dist-row { position: relative; display: grid; place-items: center; width: 30px; height: 34px; padding: 0; border-radius: 0; opacity: .86; transition: opacity .15s, background .15s; }
+.distribution:has(.dist-row.active) .dist-row:not(.active) { opacity: .34; }
+.dist-row:is(:hover, :focus-visible) { opacity: 1; background: #c8aa6e16; }
+.dist-row:focus-visible { outline: 1px solid #c8aa6e80; outline-offset: -1px; }
+/* The client marks a selected filter with a gold underline docked on the sub-bar rail. */
+.dist-row.active { opacity: 1; background: radial-gradient(circle at 50% 65%, #c8aa6e2e, transparent 74%); box-shadow: inset 0 -2px 0 #c8aa6e; }
+.dist-emblem { display: grid; width: 24px; height: 24px; }
 /* The scrollbar keeps its gutter, so filtering down to a few accounts never widens the grid. */
 .main { position: relative; padding: 0 28px 32px; isolation: isolate; scrollbar-gutter: stable; }
-.main::before { content: ''; position: absolute; z-index: -1; left: 0; right: 0; top: 0; height: 330px; pointer-events: none; background: linear-gradient(90deg, #08121b 10%, #08121b40 80%), linear-gradient(0deg, #07111b, #07111b30 80%), url('/league/backgrounds/collection.jpg') right 40% / cover; opacity: .55; }
-.collection-header { display: flex; justify-content: space-between; align-items: flex-end; gap: 24px; padding: 29px 0 25px; }
-.collection-eyebrow { margin: 0 0 8px; color: #bca874; font-family: Beaufort, WenKai, NotoCJK, serif; font-size: 11px; font-weight: 700; letter-spacing: .16em; text-transform: uppercase; }
-/* Client headings (lol-uikit content-block h2): Beaufort 700 caps, .05em. */
-.collection-header h1 { font-family: Beaufort, WenKai, NotoCJK, serif; font-size: 30px; line-height: 32px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: #f0e6d2; margin: 0; }
-.collection-summary { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; color: #acb9bc; font-size: 12px; padding-bottom: 3px; }
-/* The client's ranked "Next ladder update" countdown (Beaufort 14/18 700 caps, gold time).
+/* Two-tier collection bar: search, filters and actions on top; tier crests and ladder status below. */
+.toolbar { display: flex; flex-direction: column; align-items: stretch; flex-wrap: nowrap; border-top: 0; margin: 0 0 14px; padding: 14px 0 0; gap: 6px; background: none; border-bottom: 1px solid #c8aa6e2e; backdrop-filter: none; position: relative; top: auto; }
+.toolbar-primary { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.toolbar-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.toolbar-actions { display: flex; align-items: center; gap: 10px; margin-left: auto; color: #acb9bc; font-size: 12px; }
+.toolbar-actions #open-add { height: 34px; min-height: 34px; padding: 0 16px; }
+.toolbar-secondary { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 34px; }
+.toolbar-tiers { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.toolbar-status { display: flex; align-items: center; gap: 10px; margin-left: auto; flex: none; }
+.account-count { font: 400 12px/16px Spiegel, NotoCJK, sans-serif; letter-spacing: .02em; color: #7c8d98; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.status-sep { width: 1px; height: 13px; flex: none; background: #c8aa6e2e; }
+#account-count[hidden] + .status-sep { display: none; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* The client's ranked "Next ladder update" countdown (Beaufort caps, gold time).
    Clicking it refreshes now; while running, the client's spinner replaces the glyph. */
-.ladder-update { display: inline-flex; align-items: center; padding: 0; border: 0; background: none; font: 700 14px/18px Beaufort, WenKai, NotoCJK, serif; letter-spacing: .075em; text-transform: uppercase; color: #f0e6d2; white-space: nowrap; cursor: pointer; }
-.ladder-update-time { margin-left: 5px; color: #c8aa6e; font-variant-numeric: tabular-nums; }
+.ladder-update { display: inline-flex; align-items: center; height: 28px; padding: 0 8px; margin-right: -8px; border: 0; background: none; font: 700 12px/16px Beaufort, WenKai, NotoCJK, serif; letter-spacing: .075em; text-transform: uppercase; color: #a09b8c; white-space: nowrap; cursor: pointer; transition: color .15s, background .15s; }
+.ladder-update-time { margin-left: 5px; color: #c8aa6e; font-variant-numeric: tabular-nums; transition: color .15s; }
 .ladder-update-time:empty { display: none; }
-.ladder-update-icon { order: -1; display: grid; place-items: center; width: 18px; height: 18px; margin-right: 8px; }
-.ladder-update-icon .icon { --icon-size: 16px; color: #c8aa6e; }
+.ladder-update-icon { order: -1; display: grid; place-items: center; width: 15px; height: 15px; margin-right: 7px; }
+.ladder-update-icon .icon { --icon-size: 14px; color: #c8aa6e; transition: color .15s; }
+.ladder-update:is(:hover, :focus-visible):not(:disabled) { color: #f0e6d2; background: #c8aa6e14; }
 .ladder-update:is(:hover, :focus-visible):not(:disabled) .ladder-update-icon .icon,
 .ladder-update:is(:hover, :focus-visible):not(:disabled) .ladder-update-time { color: #f0e6d2; }
 .ladder-update:focus-visible { outline: none; text-shadow: 0 0 4px #f0e6d280; }
-.ladder-update.off .ladder-update-label { color: #a09b8c; }
+.ladder-update.off .ladder-update-label { color: #7c8d98; }
 .ladder-update:disabled { opacity: 1; cursor: default; }
 .ladder-update.running .ladder-update-icon .icon { mask: none; background: url('/league/controls/spinner.png') center / contain no-repeat; animation: client-spin 4s linear infinite; }
 @media (prefers-reduced-motion: reduce) { .ladder-update.running .ladder-update-icon .icon { animation: none; } }
-/* "Clear filters" keeps its place on the count line while hidden, so it never moves the layout. */
-.summary-count { display: flex; align-items: baseline; gap: 12px; }
 .text-button { color: #d5bc88; padding: 0; font-size: 12px; }
 .text-button:is(:hover, :focus-visible) { color: #f0e6d2; text-decoration: underline; }
 .text-button[hidden] { display: none; }
-#clear-filters[hidden] { display: inline-block; visibility: hidden; }
-.toolbar { border-top: 0; margin: 0 0 22px; padding: 0 0 18px; gap: 8px; background: none; border-bottom: 1px solid #c8aa6e24; backdrop-filter: none; position: relative; top: auto; }
-.search, .select-wrap, .view-toggle { height: 32px; border-radius: 0; background: #070f18c9; border-color: #344046; }
-.search { min-width: 160px; }
+.search, .select-wrap, .view-toggle { height: 34px; border-radius: 0; background: #010a13b8; border-color: #594722; }
+/* Comfortable width for localized placeholders; free space sits before the right-hand actions. */
+.search { flex: 1 1 200px; min-width: 180px; max-width: 340px; }
 .search input { font-size: 13px; }
-.view-toggle { padding: 2px; }
-/* Stretch to the 32px box's inner height; a fixed 30px overflowed it by 4px. */
-.view-toggle button { height: auto; width: 28px; border-radius: 0; }
-.view-toggle button.active { color: #dfc690; background: #c8aa6e19; }
+.view-toggle { padding: 2px; gap: 2px; }
+/* Stretch to the 34px box's inner height. */
+.view-toggle button { height: auto; width: 30px; border-radius: 0; color: #7c8d98; }
+.view-toggle button:is(:hover, :focus-visible) { color: #cdbe91; background: #c8aa6e12; }
+.view-toggle button.active { color: #f0e6d2; background: linear-gradient(180deg, #c8aa6e36, #c8aa6e14); box-shadow: inset 0 0 0 1px #c8aa6e59; }
 .btn { border-radius: 0; font-family: Beaufort, WenKai, NotoCJK, serif; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; font-size: 12px; }
 .btn-primary { color: #e6d4a9; border: 1px solid #a68b53; background: linear-gradient(180deg, #31332a, #171e20); box-shadow: inset 0 0 0 1px #050c14; }
 .btn-primary:hover:not(:disabled) { color: #fff0c6; background: linear-gradient(180deg, #484430, #212d2c); box-shadow: inset 0 0 0 1px #08111a, 0 0 14px #c8aa6e14; filter: none; }
@@ -114,11 +117,11 @@ button:focus-visible, a:focus-visible { color: #f0e6d2; }
 .btn-block { height: 42px; }
 .btn-ghost { border-color: #3d4b50; background: #15232a; }
 .icon-btn { border-radius: 0; }
-.accounts.grid { grid-template-columns: repeat(auto-fill, minmax(282px, 1fr)); gap: 16px; }
+.accounts.grid { grid-template-columns: repeat(auto-fill, minmax(248px, 1fr)); gap: 12px; }
 /* Live lol-parties .tft-player-card / .inner-border-1 / .inner-border-2.
    Preserve the three nested 1px rails and native hover gradient; pseudo-elements
    let the same player-card frame wrap both our grid and list content layouts. */
-.card { gap: 0; padding: 18px 18px 14px; border: 1px solid rgba(1,10,19,.596); border-radius: 0; background: none; box-shadow: none; overflow: hidden; }
+.card { gap: 0; padding: 13px 14px 12px; border: 1px solid rgba(1,10,19,.596); border-radius: 0; background: none; box-shadow: none; overflow: hidden; }
 .card::before, .card::after { content: ''; position: absolute; inset: 0; z-index: -1; pointer-events: none; border: 1px solid rgba(60,60,65,.7); }
 .card::after { inset: 1px; border-color: rgba(1,10,19,.596); background: rgba(1,10,19,.7); }
 .card:is(:hover, :focus-visible, .selected) { border-color: rgba(1,10,19,.9); }
@@ -128,14 +131,14 @@ button:focus-visible, a:focus-visible { color: #f0e6d2; }
 /* Identity as in the client hover card: Beaufort 18/700 name, dim bold Spiegel tag. */
 .game-name { font-family: Beaufort, WenKai, NotoCJK, serif; font-size: 18px; font-weight: 700; letter-spacing: .025em; color: #f0e6d2; }
 .tag { font-size: 12px; font-weight: 700; letter-spacing: .05em; color: #5b5a56; margin-left: 3px; }
-.meta { gap: 8px; margin-top: 7px; }
+.meta { gap: 6px; margin-top: 7px; }
 .chip { font-size: 10px; font-weight: 400; letter-spacing: .04em; border-radius: 0; background: none; padding: 0; }
-.chip-region { color: #a6b3b7; padding: 1px 5px; border: 1px solid #4c5a60; }
+.chip-region { color: #a6b3b7; padding: 1px 4px; border: 1px solid #4c5a60; }
 .chip-level { color: #93a3ab; }
 .chip-level b { color: #d6cdb9; font-weight: 600; margin-left: 2px; }
-.chip-ban { display: inline-flex; align-items: center; gap: 3px; color: #e8a49b; padding: 1px 5px; border: 1px solid #8f3a33; background: #c2433a1a; }
+.chip-ban { display: inline-flex; align-items: center; gap: 3px; color: #e8a49b; padding: 1px 4px; border: 1px solid #8f3a33; background: #c2433a1a; }
 .chip-ban .icon { --icon-size: 11px; color: #e06d62; }
-.chip-decay { display: inline-flex; align-items: center; gap: 3px; color: #a09b8c; padding: 1px 5px; border: 1px solid #463714; }
+.chip-decay { display: inline-flex; align-items: center; gap: 3px; color: #a09b8c; padding: 1px 4px; border: 1px solid #463714; }
 .chip-decay .icon { --icon-size: 11px; color: #785a28; }
 .chip-decay.is-soon { color: #f0e6d2; border-color: #c8aa6e; background: #c8aa6e1a; }
 .chip-decay.is-soon .icon { color: #c8aa6e; }
@@ -150,17 +153,29 @@ button:focus-visible, a:focus-visible { color: #f0e6d2; }
 .copy-riot-id { width: 20px; height: 20px; padding: 0; border: 0; background: none; color: #7c8d98; opacity: 0; transition: opacity 160ms, color 160ms; }
 .card:hover .copy-riot-id, .copy-riot-id:focus-visible { opacity: 1; }
 .copy-riot-id:hover { color: #f0e6d2; }
-.card-rank { display: grid; grid-template-columns: 118px minmax(0,1fr); align-items: center; min-height: 114px; margin: 4px -4px 0; gap: 10px; }
+.card-rank { display: grid; grid-template-columns: 90px minmax(0,1fr); align-items: center; min-height: 80px; margin: 4px -2px 2px; gap: 10px; }
 .emblem-wrap { display: grid; place-items: center; filter: none; }
 .card:hover .emblem-wrap { transform: none; }
 .emblem { display: inline-block; position: relative; width: var(--emblem-size); height: calc(var(--emblem-size) * .78); vertical-align: middle; flex: none; pointer-events: none; }
 .emblem img { position: absolute; width: 400%; max-width: none; height: auto; top: 50%; left: 50%; transform: translate(-50%,-50%); }
 /* Keep the unranked placeholder at the visual scale of Bronze and Iron,
    accounting for its different canvas without filling the whole emblem slot. */
-.emblem-unranked img { width: 90%; }
+.emblem-unranked img { width: 78%; opacity: .9; }
 .emblem-mini { height: var(--emblem-size); }
 .emblem-mini img { width: 78%; height: 78%; object-fit: contain; }
-.dist-emblem .emblem-mini img { width: 100%; height: 100%; }
+/* Riot's LoL mini crests ship on mismatched viewBoxes (17x12, 17x13, 18x12, 20x20, 17x15)
+   with asymmetric padding, so object-fit:contain makes Gold 18% larger than Platinum/Emerald
+   and shifts several crests off-center. Render every crest at a uniform 1.25px/unit scale
+   (matching the 16-unit crest grid) and align each artwork's visual bbox center to 50%/50%. */
+.dist-emblem .emblem-mini img { width: 22.5px; height: 15px; object-fit: fill; transform: translate(-50%, calc(-50% + 0.44px)); }
+.dist-row[data-tier="Iron"] .emblem-mini img { width: 21.25px; height: 15px; transform: translate(calc(-50% - 0.63px), calc(-50% + 0.44px)); }
+.dist-row[data-tier="Gold"] .emblem-mini img { width: 21.25px; height: 16.25px; transform: translate(calc(-50% + 0.63px), -50%); }
+.dist-row:is([data-tier="Platinum"], [data-tier="Emerald"]) .emblem-mini img { width: 25px; height: 25px; transform: translate(-50%, calc(-50% + 0.63px)); }
+.dist-row[data-tier="Diamond"] .emblem-mini img { width: 25px; height: 25px; transform: translate(-50%, calc(-50% + 0.69px)); }
+.dist-row:is([data-tier="Master"], [data-tier="Grandmaster"], [data-tier="Challenger"]) .emblem-mini img { width: 21.25px; height: 18.75px; transform: translate(calc(-50% - 0.63px), -50%); }
+/* TFT crests all share a unified 22x18 artboard; keep the same 1.25px/unit scale (27.5x22.5px)
+   and leave Unranked on its 18x12 custom crest rule above. */
+html[data-mode="tft"] .dist-row:not([data-tier="Unranked"]) .emblem-mini img { width: 27.5px; height: 22.5px; transform: translate(-50%, -50%); }
 .rank-block { border: 0; background: none; border-radius: 0; padding: 5px 0; overflow: visible; min-width: 0; }
 /* Ranked banner typography: tier 20px 700 caps .05em, LP 14/18 700 caps grey. Long tier
    names ("GRANDMASTER", "HERAUSFORDERER") shrink to their column in fit.ts; multi-word
@@ -172,11 +187,12 @@ button:focus-visible, a:focus-visible { color: #f0e6d2; }
 .lp-bar { margin: 10px 0 0; height: 2px; border-radius: 0; background: #ffffff0f; }
 .lp-bar span { border-radius: 0; box-shadow: none; background: linear-gradient(90deg, var(--tier-dark), var(--tier-light)); }
 .lp-bar span::after { display: none; }
-.history { font-size: 11px; letter-spacing: .025em; color: #a09b8c; padding-top: 11px; border-top: 1px solid #c8aa6e19; gap: 5px; min-height: 27px; flex-wrap: wrap; }
+.history { font-size: 11px; letter-spacing: .025em; color: #a09b8c; padding-top: 8px; border-top: 1px solid #c8aa6e19; gap: 5px; min-height: 22px; flex-wrap: wrap; }
 .history b { font-weight: 400; color: #f0e6d2; }
-.desc { margin: 5px 0 10px; min-height: 14px; height: 14px; font-size: 11px; font-style: normal; color: #a09b8c; }
-.card-actions { gap: 7px; }
-.btn-play { height: 33px; border: 1px solid #517274; border-radius: 0; background: linear-gradient(180deg, #17333a, #10232c); color: #bfe1db; font-size: 11px; letter-spacing: .12em; }
+/* An empty description keeps its line, so every card has one height and filtering never moves the grid. */
+.desc { margin: 4px 0 0; min-height: 14px; height: 14px; font-size: 11px; font-style: normal; color: #a09b8c; }
+.card-actions { gap: 7px; padding-top: 10px; }
+.btn-play { height: 30px; border: 1px solid #517274; border-radius: 0; background: linear-gradient(180deg, #17333a, #10232c); color: #bfe1db; font-size: 11px; letter-spacing: .12em; }
 /* A single Chinese character at 11px with .12em tracking reads as a stray mark
    next to the Latin "Log in" it replaces. Chinese has no uppercase, so the wide
    tracking buys nothing either: drop it, and give the label size and weight. */
@@ -187,23 +203,37 @@ button:focus-visible, a:focus-visible { color: #f0e6d2; }
 .card-actions .icon-btn:hover { color: #e4cf9f; background: #c8aa6e10; }
 .rank-notice { font-size: 12px; }
 .rank-edit { font-size: 11px; }
-.accounts.list { gap: 8px; }
-.accounts.list .card { grid-template-columns: minmax(185px,1.25fr) minmax(205px,1fr) minmax(145px,.9fr) auto; padding: 9px 15px; gap: 17px; min-height: 86px; border-radius: 0; }
+/* List view: one dense row per account. The card's top row dissolves into the
+   row grid so the actions menu can sit after the login button. */
+/* Two rows side by side once each can keep its identity, rank and actions
+   (at most two: a row's minimum is half the collection's width). */
+.accounts.list { display: grid; grid-template-columns: repeat(auto-fill, minmax(max(564px, calc((100% - 10px) / 2)), 1fr)); gap: 6px 10px; container: accounts / inline-size; }
+.accounts.list .card { grid-template-columns: minmax(160px,1.25fr) minmax(176px,1.05fr) minmax(92px,.7fr) auto auto; grid-template-areas: "id rank hist act more"; padding: 6px 10px 6px 14px; column-gap: 12px; border-radius: 0; }
+.accounts.list .card-top { display: contents; }
+.accounts.list .identity { grid-area: id; }
+.accounts.list .card-rank { grid-area: rank; grid-template-columns: 56px minmax(0,1fr); gap: 10px; min-height: 0; margin: 0; }
+.accounts.list .history { grid-area: hist; }
+.accounts.list .card-actions { grid-area: act; padding: 0; }
+.accounts.list .card-more { grid-area: more; display: grid; margin: 0; width: 26px; height: 30px; align-self: center; }
 .accounts.list .card:hover { transform: none; }
-.accounts.list .card-rank { grid-template-columns: 67px minmax(0,1fr); gap: 10px; min-height: 60px; margin: 0; }
-.accounts.list .emblem { width: 64px; height: 52px; }
+.accounts.list .card-rank .emblem { --emblem-size: 56px !important; }
 .accounts.list .rank-block { padding: 0; }
-.accounts.list .rank-name { font-size: 16px; }
-.accounts.list .lp { font-size: 12px; line-height: 16px; margin-top: 3px; }
-.accounts.list .lp-bar { margin: 5px 0 0; }
-.accounts.list .game-name { font-size: 17px; }
-.accounts.list .meta { gap: 7px; flex-wrap: wrap; }
+.accounts.list .rank-name { font-size: 15px; }
+.accounts.list .lp { font-size: 11px; line-height: 14px; margin-top: 1px; }
+.accounts.list .lp-bar { margin: 4px 0 0; }
+.accounts.list .game-name { font-size: 15px; }
+.accounts.list .identity { min-width: 0; }
+.accounts.list .meta { gap: 7px; margin-top: 4px; flex-wrap: nowrap; }
 /* The account ID is what the copy button copies, so the row must show it. */
 .accounts.list .acc-id { display: inline-flex; font-size: 10.5px; margin-left: 0; max-width: 190px; }
-.accounts.list .history { border: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.accounts.list .history { border: 0; padding: 0; min-height: 0; display: flex; flex-direction: column; gap: 2px; }
 .accounts.list .desc { display: none; }
-.accounts.list .card-actions { gap: 5px; }
-.accounts.list .btn-play { padding: 0 11px; }
+.accounts.list .btn-play { height: 28px; padding: 0 12px; }
+/* Last season needs ~660px of row: drop it from narrow pairs and narrow single rows. */
+@container accounts (1138px <= width < 1320px) or (width < 660px) {
+  .accounts.list .card { grid-template-columns: minmax(150px,1.2fr) minmax(170px,1fr) auto auto; grid-template-areas: "id rank act more"; }
+  .accounts.list .history { display: none; }
+}
 .empty-art { filter: none; animation: none; opacity: .7; }
 .empty h2, .drawer-head h2, .modal-head h2, .login-title { font-family: Beaufort, WenKai, NotoCJK, serif; letter-spacing: .04em; }
 .empty h2 { text-transform: uppercase; font-size: 24px; }
@@ -263,6 +293,9 @@ button:focus-visible, a:focus-visible { color: #f0e6d2; }
 .settings-section .field.inline .select-wrap { width: 180px; height: 32px; }
 .interval-row > span { font-size: 12px; font-weight: 400; letter-spacing: .1em; color: #a09b8c; }
 .settings-section .hint { font-size: 11px; letter-spacing: .025em; color: #7d786c; }
+/* Import, export, logs and shortcuts: rare tools, so they live here rather than in the rail. */
+.settings-tools { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 8px; }
+.settings-tools .btn { justify-content: center; gap: 7px; min-width: 0; padding: 0 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .menu { border-radius: 0; background: #0c1b25; border-color: #756440; box-shadow: 0 12px 35px #0008; }
 .menu-item { border-radius: 0; }
 .menu-item:hover { background: #c8aa6e14; }
@@ -300,22 +333,16 @@ button:focus-visible, a:focus-visible { color: #f0e6d2; }
 .login-actions { justify-content: center; margin-top: 26px; }
 @keyframes crest-settle { from { opacity: .5; transform: translateY(5px); } }
 @media (max-width: 1180px) {
-  .shell { grid-template-columns: 204px minmax(0,1fr); }
-  .sidebar { padding-left: 12px; padding-right: 12px; }
   .main { padding-left: 22px; padding-right: 22px; }
   .brand-name { font-size: 13px; }
   .titlebar { padding-left: 17px; }
-  .mode-btn { padding: 0 17px; font-size: 12px; }
-  .select-label { display: none; }
-  .accounts.list .card { grid-template-columns: minmax(155px,1fr) minmax(185px,1fr) auto; gap: 14px; }
-  .accounts.list .history { display: none; }
-  .accounts.list .card-more { display: flex; }
+  .mode-btn { padding: 0 18px; font-size: 12px; }
+}
+@media (max-width: 900px) {
+  .account-count, .status-sep { display: none; }
 }
 @media (max-height: 730px) {
-  .sidebar { gap: 16px; padding-top: 18px; }
-  .dist-row { padding-top: 3px; padding-bottom: 3px; }
-  .side-link { padding-top: 5px; padding-bottom: 5px; }
-  .collection-header { padding-top: 23px; padding-bottom: 20px; }
+  .toolbar { padding-top: 10px; }
   .login-stage { gap: 22px; }
   .login-orbit { height: 160px; }
   .login-emblem .emblem { --emblem-size: 210px !important; }
@@ -326,21 +353,21 @@ button:focus-visible, a:focus-visible { color: #f0e6d2; }
 }
 
 @media (max-width: 800px) {
-  .shell { grid-template-columns: 68px minmax(0,1fr); }
-  .sidebar { padding: 20px 8px 12px; gap: 20px; }
-  .sidebar .side-title, .sidebar .dist-name, .sidebar [data-i18n]:not(.side-title) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-  .sidebar .btn-block { padding: 0; }
-  .dist-row { grid-template-columns: 23px 13px; padding: 5px 3px; gap: 4px; }
-  .side-link { justify-content: center; padding: 10px; }
-  .version { font-size: 9px; margin: 9px 0 0; text-align: center; }
   .brand-name { display: none; }
-  .titlebar { grid-template-columns: 58px 1fr auto; padding-left: 17px; }
-  .mode-btn { font-size: 11px; padding: 0 11px; }
+  .titlebar { grid-template-columns: auto 1fr auto; padding-left: 16px; }
+  .mode-switch { justify-self: center; }
+  .mode-btn { font-size: 11px; padding: 0 12px; }
   .mode-btn img { width: 20px; height: 20px; }
   .main { padding-left: 18px; padding-right: 18px; }
-  .search { flex-basis: 190px; }
+  .toolbar-primary { gap: 6px; }
+  .toolbar-filters { gap: 6px; }
+  .toolbar-actions { gap: 6px; }
+  .toolbar-actions #open-add { padding: 0 11px; }
+  .search { flex: 1 1 130px; min-width: 130px; max-width: none; }
+  .select-wrap { padding-left: 9px; }
+  .toolbar-secondary { flex-wrap: wrap; row-gap: 6px; }
   .accounts.grid { grid-template-columns: repeat(auto-fill,minmax(260px,1fr)); }
-  .accounts.list .card { grid-template-columns: minmax(125px,1fr) minmax(165px,1fr) auto; gap: 9px; padding: 9px; }
+  .accounts.list .card { column-gap: 9px; padding: 6px 9px; }
   .accounts.list .card-actions .btn-play { font-size: 10px; padding: 0 8px; }
   .accounts.list .card-actions .btn-play .icon { display: none; }
   .login-orbit { width: 240px; height: 140px; margin-bottom: 6px; }
@@ -349,5 +376,5 @@ button:focus-visible, a:focus-visible { color: #f0e6d2; }
   .login-steps li { padding: 0 4px; font-size: 12px; }
 }
 
-.card-rank .emblem { --emblem-size: 116px !important; }
+.card-rank .emblem { --emblem-size: 88px !important; }
 .toggle-row input:checked + .switch::after { transform: translateX(16px); }

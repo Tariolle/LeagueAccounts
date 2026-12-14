@@ -501,6 +501,12 @@
       "sha256": "fda03be32e96f486727cb775ba584ed7ed102a498bbf539c1f10959424e3d796"
     },
     {
+      "file": "icons/control-settings.png",
+      "url": "https://raw.communitydragon.org/16.20/plugins/rcp-fe-lol-navigation/global/default/control-settings.png",
+      "bytes": 1093,
+      "sha256": "b2cb21b085473e2e4fffba9ee5ffa3f93a287aaf677f25e182d1f26975f2a30f"
+    },
+    {
       "file": "frame/tooltip-caret.png",
       "url": "https://raw.communitydragon.org/16.20/plugins/rcp-fe-lol-static-assets/global/default/uikit/tooltip/tooltip-caret.png",
       "bytes": 754,

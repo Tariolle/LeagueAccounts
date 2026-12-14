@@ -77,12 +77,12 @@ test("the packaged UI keeps its inline styles under Tauri's CSP", { timeout: 600
     // static interface and its icons.
     await page.waitForSelector("#startup-error", { visible: true });
     assert.equal(await page.$eval("#startup-loader", el => getComputedStyle(el).backgroundColor), "rgb(6, 14, 23)");
-    const icon = await page.$eval('.side-link[data-action="settings"] .native-icon', el => {
+    const icon = await page.$eval('#open-add .native-icon', el => {
       const style = getComputedStyle(el);
       return { width: el.getBoundingClientRect().width, mask: style.maskImage || style.webkitMaskImage };
     });
     assert.ok(icon.width > 0);
-    assert.match(icon.mask, /icon_settings\.png/);
+    assert.match(icon.mask, /icon_plus\.png/);
     assert.deepEqual(await page.evaluate(() => window.__violations), []);
   } finally {
     await browser.close();
