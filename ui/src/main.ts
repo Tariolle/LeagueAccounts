@@ -935,17 +935,6 @@ async function openSettings(): Promise<void> {
         ${toggle("startMinimized", current.startMinimized, t("settings.minimized"), t("settings.minimizedHint"))}
       </section>
       <section class="settings-section">
-        <h3>${esc(t("settings.updates"))}</h3>
-        ${toggle("autoUpdate", current.autoUpdate, t("settings.autoUpdate"), t("settings.autoUpdateHint"))}
-        <div class="update-row">
-          <span>${esc(t("settings.version", { version: appVersion }))}</span>
-          <span class="update-result"></span>
-          <button type="button" class="btn btn-ghost" data-check-update>${icon("refresh-cw", 14)}${esc(t("settings.checkNow"))}</button>
-        </div>
-      </section>
-      </div>
-      <div class="settings-col">
-      <section class="settings-section">
         <h3>${esc(t("settings.refresh"))}</h3>
         ${toggle("autoRefresh", current.autoRefresh, t("settings.autoRefresh"))}
         <div class="interval-row">
@@ -954,6 +943,8 @@ async function openSettings(): Promise<void> {
           <label class="interval-input"><input name="intervalMinutes" type="number" min="5" max="1440" step="5" value="${current.intervalMinutes}"/><span>${esc(t("settings.minutes"))}</span></label>
         </div>
       </section>
+      </div>
+      <div class="settings-col">
       <section class="settings-section">
         <h3>${esc(t("settings.login"))}</h3>
         <label class="radio-row"><input type="radio" name="loginMethod" value="riot" ${current.loginMethod === "riot" ? "checked" : ""}/>
@@ -963,6 +954,16 @@ async function openSettings(): Promise<void> {
         ${toggle("launchGame", current.launchGame, t("settings.launchGame"), t("settings.launchGameHint"))}
       </section>
       <section class="settings-section">
+        <h3>${esc(t("settings.updates"))}</h3>
+        ${toggle("autoUpdate", current.autoUpdate, t("settings.autoUpdate"), t("settings.autoUpdateHint"))}
+        <div class="update-row">
+          <span>${esc(t("settings.version", { version: appVersion }))}</span>
+          <span class="update-result"></span>
+          <button type="button" class="btn btn-ghost" data-check-update>${icon("refresh-cw", 14)}${esc(t("settings.checkNow"))}</button>
+        </div>
+      </section>
+      </div>
+      <section class="settings-section settings-footer-section">
         <h3>${esc(t("settings.data"))}</h3>
         <div class="settings-tools">
           ${state.loadFailed ? "" : `
@@ -972,7 +973,6 @@ async function openSettings(): Promise<void> {
           <button type="button" class="btn btn-ghost" data-tool="shortcuts">${icon("keyboard", 14)}${esc(t("side.shortcuts"))}</button>
         </div>
       </section>
-      </div>
       </div>`,
     actions: [
       { label: t("common.cancel"), value: "cancel" },

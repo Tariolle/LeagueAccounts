@@ -47,6 +47,7 @@
         <div class="visually-hidden">
           <h1 data-i18n="page.title"></h1>
           <p id="queue-label"></p>
+          <span id="account-count" role="status"></span>
         </div>
         <div class="toolbar">
           <div class="toolbar-primary">
@@ -93,8 +94,6 @@
               <div id="distribution" class="distribution" role="group" data-i18n-aria="side.distribution"></div>
             </div>
             <div class="toolbar-status">
-              <span id="account-count" class="account-count" role="status"></span>
-              <span class="status-sep" aria-hidden="true"></span>
               <!-- The client's ranked "Next ladder update" countdown; clicking refreshes now. -->
               <button class="ladder-update" id="schedule" data-i18n-title="refresh.idle" data-i18n-aria="refresh.idle">
                 <span class="ladder-update-label"></span><span class="ladder-update-time"></span>

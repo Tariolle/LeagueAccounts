@@ -16,9 +16,9 @@
 
 /* The flat button's beveled edges and brief text glow, without continuous shine. */
 .btn { border: 2px solid transparent; border-image: var(--client-gold-border) 1; border-radius: 0; min-height: 32px; background: #1e2328; color: #cdbe91; box-shadow: 0 0 0 1px #010a13, inset 0 0 0 1px #010a13; transition: color 160ms, background 160ms; }
-.btn-primary { background: linear-gradient(#5a401f, #332717); }
+.btn-primary { background: linear-gradient(180deg, #1e282d 0%, #141b21 100%); color: #f0e6d2; }
 .btn:is(:hover, :focus-visible):not(:disabled) { border-image: var(--client-gold-hover) 1; background: linear-gradient(0deg, #766133cc -40%, #1e232a 60%); color: #f0e6d2; box-shadow: 0 0 0 1px #010a13, inset 0 0 0 1px #010a13; filter: none; transform: none; animation: client-text-glow 600ms cubic-bezier(0,0,.33,1); }
-.btn-primary:is(:hover, :focus-visible):not(:disabled) { background: linear-gradient(#604522, #846745); }
+.btn-primary:is(:hover, :focus-visible):not(:disabled) { background: linear-gradient(0deg, #766133aa -30%, #1f2b31 65%); color: #fff6e0; }
 .btn:active:not(:disabled) { border-image: linear-gradient(#463817, #694f27) 1; color: #5c5b57; transform: none; }
 .btn:disabled { border-image: none; border-color: #3c3c41; background: #1e2328; color: #5b5a56; box-shadow: none; }
 .btn-danger { color: #ed9b86; background: #30201d; }
@@ -90,24 +90,24 @@
 .field input.invalid, .field input.invalid:focus { border-image: none; border-color: var(--danger); box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .25); }
 
 /* Keyboard focus uses the client's brighter hover sprites. */
-.toggle-row, .radio-row { gap: 12px; border-radius: 0; }
-.toggle-row .switch, .toggle-row input:checked + .switch { order: -1; width: 14px; height: 14px; margin: 3px; border: 0; border-radius: 0; box-shadow: none; background: url('/league/controls/checkbox-spritesheet.png') 0 0 no-repeat; transition: none; }
+.toggle-row, .radio-row { align-items: flex-start; gap: 10px; padding: 6px 8px; margin: 0 -8px; border-radius: 0; }
+.toggle-row .switch, .toggle-row input:checked + .switch { order: -1; width: 14px; height: 14px; margin: 2px 3px 0 0; border: 0; border-radius: 0; box-shadow: none; background: url('/league/controls/checkbox-spritesheet.png') 0 0 no-repeat; transition: none; }
 .toggle-row .switch::after { display: none; }
 .toggle-row:hover .switch, .toggle-row input:focus-visible + .switch { background-position-y: -14px; }
 .toggle-row input:checked + .switch { background-position-y: -28px; }
 .toggle-row:hover input:checked + .switch, .toggle-row input:checked:focus-visible + .switch { background-position-y: -42px; }
 .toggle-row input:disabled + .switch { filter: brightness(.5); }
-.radio-row input { appearance: none; border: 0; border-radius: 0; width: 20px; height: 20px; padding: 0; background: url('/league/controls/radio.png') 0 0 / 20px auto no-repeat; }
+.radio-row input { appearance: none; border: 0; border-radius: 0; width: 20px; height: 20px; margin: -1px 0 0 -2px; padding: 0; background: url('/league/controls/radio.png') 0 0 / 20px auto no-repeat; }
 .radio-row:hover input, .radio-row input:focus-visible { background-position-y: -20px; }
 .radio-row input:active { background-position-y: -40px; }
 .radio-row input:disabled { background-position-y: -60px; }
 .radio-row input:checked { background-position-y: -80px; }
 .radio-row:hover input:checked, .radio-row input:checked:focus-visible { background-position-y: -100px; }
 .radio-row input:checked:active { background-position-y: -120px; }
-/* Client settings rows: labels Spiegel 12px .1em grey, hints 10px 700 gold. */
-.toggle-text strong { font-size: 12px; font-weight: 400; letter-spacing: .1em; color: #a09b8c; }
+/* Client settings rows: unified Spiegel 12.5px labels with muted 11.5px hints underneath. */
+.toggle-text strong { font-size: 12.5px; line-height: 18px; font-weight: 400; letter-spacing: .025em; color: #cdbe91; }
 .toggle-row:hover .toggle-text strong, .radio-row:hover .toggle-text strong { color: #f0e6d2; }
-.toggle-text span { font-size: 11px; font-weight: 400; letter-spacing: .025em; color: #7d786c; }
+.toggle-text span { font-size: 11.5px; line-height: 16px; font-weight: 400; letter-spacing: .02em; color: #7d786c; }
 .interval-presets button { border-radius: 0; }
 
 /* League's pointer marks selection; its gold navigation light brightens for
@@ -124,8 +124,8 @@
 .mode-btn:is(:hover, :focus-visible)::after { opacity: 1; }
 /* riotclient-app-controls (rcp-fe-lol-navigation): centered in the 64px bar with even 34x34 hit targets. */
 .window-controls { align-self: center; height: auto; gap: 2px; padding: 0; }
-.win-btn { width: 34px; height: 34px; background: none; color: #a09b8c; transition: color 140ms, background 140ms; }
-.win-btn::before { content: ''; display: block; width: 16px; height: 16px; margin: auto; background: currentColor; mask: var(--icon) center / contain no-repeat; }
+.win-btn { width: 34px; height: 34px; background: none; color: #a09b8c; transition: color 140ms; }
+.win-btn::before { content: ''; display: block; width: 16px; height: 16px; margin: auto; background: currentColor; mask: var(--icon) center / contain no-repeat; transition: filter 140ms; }
 .win-settings { --icon: url('/league/icons/control-settings.png'); }
 .win-settings::before { width: 17px; height: 17px; }
 .win-hide { --icon: url('/league/icons/control-hide.png'); }
@@ -134,9 +134,12 @@
    (40px wide, 8px strokes). */
 .win-max { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 72 72' fill='none' stroke='%23000' stroke-width='8'%3E%3Crect x='20' y='20' width='32' height='32'/%3E%3C/svg%3E"); }
 .win-max.is-maximized { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 72 72' fill='none' stroke='%23000' stroke-width='8'%3E%3Crect x='20' y='30' width='22' height='22'/%3E%3Cpath d='M30 26V20H52V42H46'/%3E%3C/svg%3E"); }
-.win-btn:is(:hover, :focus-visible) { background: #c8aa6e18; color: #f0e6d2; }
-.win-close:is(:hover, :focus-visible) { background: #d6293e47; color: #ffd7d7; }
-.win-btn:active { color: #5b5a56; background: #c8aa6e0d; }
+.win-btn:is(:hover, :focus-visible) { background: none; color: #f0e6d2; }
+.win-btn:is(:hover, :focus-visible)::before { filter: drop-shadow(0 0 6px #f0e6d277); }
+.win-close:is(:hover, :focus-visible) { background: none; color: #ff6b7a; }
+.win-close:is(:hover, :focus-visible)::before { filter: drop-shadow(0 0 6px #ff445588); }
+.win-btn:active { color: #5b5a56; background: none; }
+.win-btn:active::before { filter: none; }
 .tabs { padding: 0; border: 0; border-bottom: 1px solid #463714; border-radius: 0; background: none; }
 .tabs button { font-family: Beaufort, WenKai, NotoCJK, serif; text-transform: uppercase; letter-spacing: .075em; border-radius: 0; position: relative; }
 .tabs button[aria-selected='true'] { color: #f0e6d2; background: linear-gradient(0deg, #cdbe9126, transparent); }
