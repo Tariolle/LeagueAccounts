@@ -623,13 +623,19 @@ test("account collection, client frames and silent motion", { timeout: 180000 },
       assert.equal(await page.evaluate(() => window.__saveCalls), 1);
       await page.evaluate(() => window.__finishSave());
       await page.waitForFunction(() => !document.querySelector('.modal [data-value="save"]').disabled);
-      assert.doesNotMatch(await text('#accounts'), /Committed only once/);
+      assert.notEqual(
+        await page.$eval('#accounts > .card:first-child', card => card.querySelector('.chip-note')?.dataset.tooltip ?? ""),
+        "Committed only once",
+      );
       assert.match(await text('.modal .form-error[role="alert"]'), /Couldn.t save/);
       assert.equal(await page.$('.toast-error'), null);
       await page.click('.modal [data-value="save"]');
       await page.waitForSelector('.modal', { hidden: true });
       assert.equal(await page.evaluate(() => window.__saveCalls), 2);
-      assert.match(await text('#accounts'), /Committed only once/);
+      assert.equal(
+        await page.$eval('#accounts > .card:first-child .chip-note', el => el.dataset.tooltip),
+        "Committed only once",
+      );
     });
     assert.deepEqual(errors, []);
   } finally {

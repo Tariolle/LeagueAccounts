@@ -524,13 +524,15 @@ async function copyPassword(account: AccountView): Promise<void> {
 let loginBusy = false;
 let activeLogin: LoginOverlay | null = null;
 
-/** Ask before closing an open League client/match that belongs to another account. */
+/** Ask before closing an open League/TFT client or match that belongs to another account. */
 async function confirmCloseLeague(account: AccountView, inGame: boolean): Promise<boolean> {
   const answer = await modal({
     title: t(inGame ? "login.inGameTitle" : "login.closeTitle"),
     body: `<div class="warning${inGame ? " danger" : ""}">${icon("alert", 18)}<p>${esc(
       t(inGame ? "login.inGameText" : "login.closeText", { name: accountLabel(account) }),
     )}</p></div>`,
+    // Standalone TFT does not report in-match state, so Enter always cancels rather than closing an active client.
+    defaultValue: "cancel",
     actions: [
       { label: t("common.cancel"), value: "cancel" },
       { label: t("login.closeConfirm"), value: "close", kind: inGame ? "danger" : "primary" },
@@ -1007,6 +1009,7 @@ async function openSettingsModal(): Promise<void> {
         toolResult.dataset.kind = kind;
         toolResult.textContent = text;
         toolResult.hidden = !text;
+        if (text) toolResult.scrollIntoView({ block: "nearest" });
       };
       root.addEventListener("click", (event) => {
         const check = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-check-update]");
