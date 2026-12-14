@@ -353,9 +353,10 @@ html[data-mode="tft"] .dist-row:not([data-tier="Unranked"]) .emblem-mini img { w
 .login-overlay .login-steps .step-icon { width: var(--node); height: var(--node); border: 1px solid #785a2899; background: #010a13; }
 .login-overlay .login-steps li.done .step-icon { border-color: #c8aa6e; background: #010a13; color: #c8aa6e; }
 .login-overlay .login-steps li.active .step-icon { border: 0; }
-.login-overlay .login-steps li.error .step-icon { border-color: transparent; background: var(--danger); color: #fff; }
+.login-overlay .login-steps li.error .step-icon { border-color: #e05252; background: #1b0a0e; color: #ff6b72; box-shadow: 0 0 10px #f0525244; }
 .login-steps li.active { background: none; color: #f0e6d2; }
-.login-steps li.done { color: #a09b8c; }
+.login-steps li.done { background: none; color: #a09b8c; }
+.login-steps li.error { background: none; color: #f48b8b; }
 .login-overlay.is-success .login-title { color: #bde6d6; }
 .login-overlay:is(.is-success, .is-info, .is-error) .login-emblem { animation: crest-settle .5s var(--ease) both; }
 .login-message { max-width: 520px; text-align: center; font-size: 13px; }
