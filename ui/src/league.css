@@ -351,6 +351,7 @@ html[data-mode="tft"] .dist-row:not([data-tier="Unranked"]) .emblem-mini img { w
 .login-steps li:is(.active, .done)::before { background: linear-gradient(90deg, #785a28, #c8aa6e); }
 .login-steps li.error::before { background: linear-gradient(90deg, #785a28, #f05252aa); }
 .login-overlay .login-steps .step-icon { width: var(--node); height: var(--node); border: 1px solid #785a2899; background: #010a13; }
+.login-overlay .login-steps .step-icon .icon { --icon-size: 12px; display: block; }
 .login-overlay .login-steps li.done .step-icon { border-color: #c8aa6e; background: #010a13; color: #c8aa6e; }
 .login-overlay .login-steps li.active .step-icon { border: 0; }
 .login-overlay .login-steps li.error .step-icon { border-color: #e05252; background: #1b0a0e; color: #ff6b72; box-shadow: 0 0 10px #f0525244; }
