@@ -184,6 +184,10 @@
 .toast-error .toast-icon { color: #ff2345; }
 .toast-body strong, .update-body strong { display: block; color: #f0e6d2; font: 700 14px/18px Beaufort, WenKai, NotoCJK, serif; letter-spacing: .075em; }
 .toast-body > span, .update-body span { color: #a09b8c; font-size: 12px; }
+/* The button never wraps its label: a long one ("Redémarrer pour mettre à jour")
+   moves below the text instead of squeezing it into a one-word column. */
+.update-banner { flex-wrap: wrap; }
+.update-body { flex: 1 1 160px; }
 .toast-count { color: #a09b8c; font: inherit; }
 .toast-close, .update-banner [data-update="close"] { position: absolute; top: 8px; right: 8px; width: 24px; height: 24px; min-width: 0; padding: 0; border: 0; border-radius: 4px; background: url('/league/frame/close.png') center / 75% 75% no-repeat, rgba(0,0,0,.5); }
 .toast-close:hover, .update-banner [data-update="close"]:hover { background: url('/league/frame/close.png') center / 75% 75% no-repeat, rgba(10,20,40,.5); }

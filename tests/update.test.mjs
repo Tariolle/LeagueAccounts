@@ -118,6 +118,27 @@ test("updates: offer, install on request, restart on request", { timeout: 120000
       }
     });
 
+    // A long button label squeezed the text into a one-word column: the French
+    // "ready" banner was 448px tall with 39px of text.
+    await t.test("a long button label moves below the text instead of squeezing it", async () => {
+      for (const lang of ["fr", "tr", "de", "es", "pt", "en"]) {
+        const page = await launch("restart", lang);
+        try {
+          await page.waitForSelector('.update-banner [data-update="restart"]');
+          const box = await page.$eval(".update-banner", banner => {
+            const body = banner.querySelector(".update-body").getBoundingClientRect();
+            const button = banner.querySelector('[data-update="restart"]').getBoundingClientRect();
+            return { body: body.width, height: banner.getBoundingClientRect().height, inside: button.right <= banner.getBoundingClientRect().right };
+          });
+          assert.ok(box.body >= 160, `${lang}: text is ${box.body}px wide`);
+          assert.ok(box.height <= 160, `${lang}: banner is ${box.height}px tall`);
+          assert.ok(box.inside, `${lang}: button overflows the banner`);
+        } finally {
+          await page.close();
+        }
+      }
+    });
+
     // "zhTw" is not a BCP-47 tag: handed to Intl it threw, which broke both
     // the download size and the Settings page (#61).
     await t.test("Traditional Chinese can download an update and open Settings", async () => {
