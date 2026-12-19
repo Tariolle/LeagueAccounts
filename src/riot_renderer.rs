@@ -447,13 +447,32 @@ impl Drop for Renderer {
 }
 
 pub(super) fn auth_result(value: &str) -> Result<(), LoginError> {
-    match value {
-        "pending" | "success" | "verification" => Ok(()),
-        "captcha_rejected" => Err(LoginError::CaptchaRejected),
-        "rate_limited" => Err(LoginError::RateLimited),
-        "rejected" => Err(LoginError::AuthRejected),
-        _ => Err(LoginError::RendererFailed),
-    }
+    let reason = match value {
+        "pending" | "success" | "verification" => return Ok(()),
+        "captcha_rejected" => return Err(LoginError::CaptchaRejected),
+        "captcha_error" => {
+            logging::record(Event::AuthFailed, Reason::AuthCaptchaError);
+            return Err(LoginError::CaptchaRejected);
+        }
+        "captcha_expired" => {
+            logging::record(Event::AuthFailed, Reason::AuthCaptchaExpired);
+            return Err(LoginError::CaptchaRejected);
+        }
+        "rate_limited" => return Err(LoginError::RateLimited),
+        "auth_failure" => Reason::AuthFailure,
+        "service_unavailable" => Reason::AuthServiceUnavailable,
+        "other_error" => Reason::AuthOtherError,
+        "request_timeout" => Reason::AuthRequestTimeout,
+        "request_exception" => Reason::AuthRequestException,
+        "form_error_before_request" => Reason::AuthFormErrorBeforeRequest,
+        "login_unknown_before_request" => Reason::AuthLoginUnknownBeforeRequest,
+        "form_error_after_response" => Reason::AuthFormErrorAfterResponse,
+        "form_error_after_success" => Reason::AuthFormErrorAfterSuccess,
+        "form_error_after_mfa" => Reason::AuthFormErrorAfterMfa,
+        _ => return Err(LoginError::RendererFailed),
+    };
+    logging::record(Event::AuthFailed, reason);
+    Err(LoginError::AuthRejected)
 }
 
 /// Record which renderer step failed. The login result is logged separately,
@@ -1072,13 +1091,37 @@ mod tests {
             assert_eq!(auth_result(state), Ok(()));
         }
         for (state, error) in [
-            ("rejected", LoginError::AuthRejected),
             ("captcha_rejected", LoginError::CaptchaRejected),
             ("rate_limited", LoginError::RateLimited),
             ("changed", LoginError::RendererFailed),
             ("unexpected", LoginError::RendererFailed),
         ] {
             assert_eq!(auth_result(state), Err(error));
+        }
+    }
+
+    #[test]
+    fn auth_diagnostics_only_log_known_categories() {
+        for (state, expected) in [
+            ("auth_failure", LoginError::AuthRejected),
+            ("service_unavailable", LoginError::AuthRejected),
+            ("other_error", LoginError::AuthRejected),
+            ("request_timeout", LoginError::AuthRejected),
+            ("request_exception", LoginError::AuthRejected),
+            ("form_error_before_request", LoginError::AuthRejected),
+            ("login_unknown_before_request", LoginError::AuthRejected),
+            ("captcha_error", LoginError::CaptchaRejected),
+            ("captcha_expired", LoginError::CaptchaRejected),
+            ("form_error_after_response", LoginError::AuthRejected),
+            ("form_error_after_success", LoginError::AuthRejected),
+            ("form_error_after_mfa", LoginError::AuthRejected),
+        ] {
+            let log = logging::capture(|| {
+                assert_eq!(auth_result(state), Err(expected));
+                assert_eq!(auth_result("private-data"), Err(LoginError::RendererFailed));
+            });
+            assert!(log.contains(&format!("event=auth_failed reason={state} ")));
+            assert!(!log.contains("private-data"));
         }
     }
 

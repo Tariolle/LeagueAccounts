@@ -1,9 +1,18 @@
 // Runs only inside the owned Riot renderer. Never return credentials or tokens.
 (() => {
-  const state = { result: "pending" };
+  const state = { result: "pending", request: "idle" };
   const field = name => document.querySelector(`input[name="${name}"]`);
   const props = input => input?.[Object.keys(input).find(k => k.startsWith("__reactProps$"))];
   const windowAction = name => window.riotInvoke({ request: JSON.stringify({ name, params: [] }) });
+  // Riot mounts the login form as soon as riot-identity/start answers, while
+  // hCaptcha's api.js is still downloading. Submitting before hCaptcha renders
+  // causes Riot's executeChallenge() to resolve to undefined and throw before
+  // riot-identity/complete is ever requested.
+  const captchaReady = () => {
+    const wrapper = document.querySelector('[data-testid="hcaptcha-wrapper"]');
+    if (!wrapper) return true;
+    return typeof window.hcaptcha?.execute === "function" && !!wrapper.querySelector("iframe");
+  };
   // Riot's data binding module and the export name of its getBinding(),
   // or a fixed failure code.
   const bindingModule = async () => {
@@ -25,7 +34,8 @@
   };
   globalThis.__leagueAccountsLogin = {
     ready: () => !!field("username") && !!field("password")
-      && document.querySelector('[data-testid="login-form"]')?.dataset.loggingIn === "false",
+      && document.querySelector('[data-testid="login-form"]')?.dataset.loggingIn === "false"
+      && captchaReady(),
     // Returns true, or a fixed failure code that the app logs. Never page data.
     async fill(username, password) {
       if (navigator.webdriver) return "automation_detected";
@@ -48,15 +58,22 @@
             throw new Error("login_target_changed");
           }
           password = "";
+          state.request = "sending";
           const result = await original.call(this, route, body, ...rest);
+          state.request = "answered";
           const error = typeof result?.error === "string" ? result.error.toLowerCase() : "";
           state.result = error.includes("captcha") ? "captcha_rejected"
-            : error.includes("rate") ? "rate_limited" : error ? "rejected"
+            : error.includes("rate") ? "rate_limited"
+            : error === "auth_failure" ? "auth_failure"
+            : error === "service_unavailable" ? "service_unavailable"
+            : error ? "other_error"
               : result?.type === "multifactor" ? "verification"
                 : result?.type === "success" ? "success" : "pending";
           return result;
         } catch (error) {
-          if (state.result === "pending") state.result = "rejected";
+          if (state.result === "pending") {
+            state.result = error?.name === "TimeoutError" ? "request_timeout" : "request_exception";
+          }
           throw error;
         } finally { password = ""; binding.post = original; }
       };
@@ -81,7 +98,23 @@
       // The first auth response can request MFA, then the native UI can reset
       // after rejection or expiry. Current failures must override that snapshot.
       if (!["pending", "success", "verification"].includes(state.result)) return state.result;
-      if (field("password") && !field("password").value && document.querySelector('[data-testid="login-form-error-tooltip"]')) return "rejected";
+      // The form can clear while the request is still in flight. A mounted
+      // tooltip alone is not evidence that Riot displayed an error.
+      const password = field("password");
+      const tooltip = document.querySelector('[data-testid="login-form-error-tooltip"]');
+      if (state.request !== "sending" && password?.value === ""
+          && tooltip?.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) {
+        if (state.result === "success") return "form_error_after_success";
+        if (state.result === "verification") return "form_error_after_mfa";
+        if (state.request === "idle") {
+          const id = props(tooltip)?.children?.props?.id;
+          if (id === "captcha.hCaptchaError.error") return "captcha_error";
+          if (id === "captcha.hCaptchaError.expired") return "captcha_expired";
+          if (id === "error.loginUnknown") return "login_unknown_before_request";
+          return "form_error_before_request";
+        }
+        return "form_error_after_response";
+      }
       const overlay = document.querySelector('[aria-label="hcaptcha challenge"]');
       const captcha = !!overlay && overlay.getBoundingClientRect().width > 0
         && getComputedStyle(overlay).visibility !== "hidden" && getComputedStyle(overlay).opacity !== "0";
