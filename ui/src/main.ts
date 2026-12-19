@@ -286,7 +286,7 @@ function cardInner(account: AccountView, pending: boolean): string {
     </div>
     ${account.name && !account.riotIdNotFound ? `<div class="history">${historyLine(account)}</div>` : ""}
     <div class="card-actions">
-      <button class="btn btn-play" data-act="login" data-tooltip="${esc(t("card.loginTitle"))}">${icon("login", 15)}${esc(t("card.login"))}</button>
+      <button class="btn btn-play" data-act="login">${icon("login", 15)}${esc(t("card.login"))}</button>
     </div>`;
 }
 

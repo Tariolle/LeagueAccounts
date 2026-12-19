@@ -73,7 +73,6 @@ const en = {
   "decay.read": "Read from the League client on {date}. Games played while League Accounts was closed, or on another PC, count the next time this account opens League here.",
   "card.updateRiotId": "Update Riot ID",
   "card.login": "Log in",
-  "card.loginTitle": "Auto-login to the Riot Client (Ctrl+Shift+V)",
   "card.copyId": "Copy account ID",
   "card.copyPassword": "Copy password",
 
@@ -420,7 +419,6 @@ const tr: Dict = {
   "decay.read": "League istemcisinden {date} tarihinde okundu. League Accounts kapalıyken veya başka bir bilgisayarda oynanan maçlar, bu hesap burada League'i bir sonraki açışında sayılır.",
   "card.updateRiotId": "Riot ID güncelle",
   "card.login": "Giriş yap",
-  "card.loginTitle": "Riot Client'a otomatik giriş (Ctrl+Shift+V)",
   "card.copyId": "Hesap ID kopyala",
   "card.copyPassword": "Şifre kopyala",
 
@@ -764,7 +762,6 @@ const de: Dict = {
   "decay.read": "Am {date} aus dem League-Client gelesen. Spiele, die bei geschlossenem League Accounts oder auf einem anderen PC gespielt wurden, zählen, sobald dieses Konto League hier wieder öffnet.",
   "card.updateRiotId": "Riot-ID aktualisieren",
   "card.login": "Anmelden",
-  "card.loginTitle": "Automatisch im Riot Client anmelden (Strg+Umschalt+V)",
   "card.copyId": "Konto-ID kopieren",
   "card.copyPassword": "Passwort kopieren",
 
@@ -1108,7 +1105,6 @@ const es: Dict = {
   "decay.read": "Leído del cliente de League el {date}. Las partidas jugadas con League Accounts cerrado, o en otro PC, cuentan la próxima vez que esta cuenta abra League aquí.",
   "card.updateRiotId": "Actualizar Riot ID",
   "card.login": "Iniciar sesión",
-  "card.loginTitle": "Inicio de sesión automático en Riot Client (Ctrl+Shift+V)",
   "card.copyId": "Copiar ID de cuenta",
   "card.copyPassword": "Copiar contraseña",
 
@@ -1452,7 +1448,6 @@ const fr: Dict = {
   "decay.read": "Lu dans le client League le {date}. Les parties jouées pendant que League Accounts était fermé, ou sur un autre PC, comptent la prochaine fois que ce compte ouvre League ici.",
   "card.updateRiotId": "Mettre à jour le Riot ID",
   "card.login": "Se connecter",
-  "card.loginTitle": "Connexion automatique au Riot Client (Ctrl+Maj+V)",
   "card.copyId": "Copier l'ID de compte",
   "card.copyPassword": "Copier le mot de passe",
 
@@ -1796,7 +1791,6 @@ const pt: Dict = {
   "decay.read": "Lido do cliente do League em {date}. Partidas jogadas com o League Accounts fechado, ou noutro PC, contam na próxima vez que esta conta abrir o League aqui.",
   "card.updateRiotId": "Atualizar Riot ID",
   "card.login": "Iniciar sessão",
-  "card.loginTitle": "Início de sessão automático no Riot Client (Ctrl+Shift+V)",
   "card.copyId": "Copiar ID da conta",
   "card.copyPassword": "Copiar palavra-passe",
 
@@ -2135,7 +2129,6 @@ const zh: Dict = {
   "decay.read": "于 {date} 从英雄联盟客户端读取。League Accounts 未运行时或在其他设备上进行的对局，会在此账号下次在这里打开英雄联盟时计入。",
   "card.updateRiotId": "更新 Riot ID",
   "card.login": "登录",
-  "card.loginTitle": "自动登录Riot客户端（Ctrl+Shift+V）",
   "card.copyId": "复制账号 ID",
   "card.copyPassword": "复制密码",
   "rank.unranked": "未定级",
@@ -2462,7 +2455,6 @@ const zhTw: Dict = {
   "decay.read": "於 {date} 從英雄聯盟客戶端讀取。League Accounts 未執行時或在其他裝置上進行的對戰，會在此帳號下次在這裡開啟英雄聯盟時計入。",
   "card.updateRiotId": "更新 Riot ID",
   "card.login": "登入",
-  "card.loginTitle": "自動登入Riot客戶端（Ctrl+Shift+V）",
   "card.copyId": "複製帳號 ID",
   "card.copyPassword": "複製密碼",
   "rank.unranked": "未排名",
