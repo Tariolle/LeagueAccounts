@@ -148,6 +148,9 @@ button:focus-visible, a:focus-visible { color: #f0e6d2; }
 .chip-decay.is-soon .icon { color: #c8aa6e; }
 .chip-decay.is-decaying { color: #e8a49b; border-color: #8f3a33; background: #c2433a1a; }
 .chip-decay.is-decaying .icon { color: #e06d62; }
+.chip-phone { display: inline-flex; align-items: center; color: #c8aa6e; cursor: default; transition: color .15s, filter .15s; }
+.chip-phone .icon { width: 10px !important; height: 14px !important; --icon-mask-size: 20px 20px; }
+.chip-phone:is(:hover, :focus-visible) { color: #f0e6d2; filter: drop-shadow(0 0 5px #c8aa6e80); outline: none; }
 .chip-note { display: inline-flex; align-items: center; color: #8c8778; cursor: default; transition: color .15s, filter .15s; }
 .chip-note .icon { --icon-size: 12px; }
 .chip-note:is(:hover, :focus-visible) { color: #f0e6d2; filter: drop-shadow(0 0 5px #c8aa6e80); outline: none; }

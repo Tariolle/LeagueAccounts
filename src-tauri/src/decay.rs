@@ -39,6 +39,9 @@ pub fn spawn_watcher(app: AppHandle, shared: Arc<Shared>) {
             if shared.login.is_exiting() {
                 break;
             }
+            if let Some((username, verified)) = riot_client::signed_in_phone_verified() {
+                remember_phone(&app, &shared, &username, verified);
+            }
             let Some((username, reading)) = riot_client::signed_in_decay() else {
                 no_tier = NoTier::default();
                 continue;
@@ -75,6 +78,25 @@ impl NoTier {
             }
         }
     }
+}
+
+/// Store the phone verification status the Riot Client reported for the
+/// account signed in as `username`. Only an update is saved and emitted.
+fn remember_phone(app: &AppHandle, shared: &Shared, username: &str, verified: bool) {
+    // Admitted like a refresh, so an exit or an update install waits for the save.
+    let Some(_guard) = shared.login.try_start_refresh(false) else { return };
+    let Ok(mut manager) = shared.manager.lock() else { return };
+    let Some(index) = signed_in_account(&manager.accounts, username) else { return };
+    let account = &mut manager.accounts[index];
+    if account.phone_verified == Some(verified) {
+        return;
+    }
+    account.phone_verified = Some(verified);
+    let view = account_view(account);
+    // A failed save is logged by the manager; the next change retries it.
+    let _ = manager.save_accounts();
+    drop(manager);
+    let _ = app.emit("account-update", view);
 }
 
 /// Store what the client reported for the account signed in as `username`.

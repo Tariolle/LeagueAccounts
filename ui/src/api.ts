@@ -147,6 +147,8 @@ export interface AccountView {
   tft: TftRank;
   /** League suspension reported at the last Riot sign-in; `until` is null when permanent. */
   ban?: Ban | null;
+  /** Whether Riot reported a verified phone number (required for Clash); null/absent until checked. */
+  phoneVerified?: boolean | null;
   /** Rank decay the League client last reported for this account. */
   decay?: Decay | null;
 }

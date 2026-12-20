@@ -235,6 +235,13 @@ function decayChip(account: AccountView): string {
   return `<span class="chip chip-decay${urgency}" data-tooltip="${esc(decayDetail(account.decay, left))}">${icon("clock", 11)}${esc(label)}</span>`;
 }
 
+function phoneChip(account: AccountView): string {
+  if (!account.phoneVerified) return "";
+  const label = t("phone.linked");
+  const detail = `${label}\n${t("phone.detail")}`;
+  return `<span class="chip chip-phone" tabindex="0" data-tooltip="${esc(detail)}" aria-label="${esc(label)}">${icon("mobile", 14)}</span>`;
+}
+
 /** Where the rank comes from and when, in the rank's tooltip rather than on the card. */
 function rankTooltip(account: AccountView): string {
   const { status, source, sourceAt, fetchedAt } = rankObservation(account, state.mode);
@@ -266,6 +273,7 @@ function cardInner(account: AccountView, pending: boolean): string {
           ${account.level ? `<span class="chip chip-level">${esc(t("card.level"))} <b>${esc(account.level)}</b></span>` : ""}
           ${banChip(account)}
           ${decayChip(account)}
+          ${phoneChip(account)}
           ${account.description ? `<span class="chip chip-note" tabindex="0" data-tooltip="${esc(account.description)}" aria-label="${esc(account.description)}">${icon("info", 12)}</span>` : ""}
           <span class="acc-id" data-tooltip="${esc(t("card.accountId"))}">${icon("users", 12)}${esc(account.accountId)}</span>
         </div>

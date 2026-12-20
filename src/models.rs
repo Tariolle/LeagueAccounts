@@ -50,6 +50,10 @@ pub struct Account {
     /// League suspension Riot reported at the last sign-in through the app.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ban: Option<Ban>,
+    /// Whether Riot reported a verified phone number (required for Clash) at
+    /// the last sign-in or Riot Client check. `None` when not checked yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phone_verified: Option<bool>,
     /// Rank decay the League client last reported for this account.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub decay: Option<Decay>,

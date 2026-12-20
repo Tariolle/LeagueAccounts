@@ -1220,19 +1220,42 @@ fn now_millis() -> u64 {
         .map_or(0, |elapsed| elapsed.as_millis() as u64)
 }
 
-/// Hand the League suspension Riot reports for the signed-in account to
-/// `on_ban`. Riot disconnects a suspended account as soon as the game starts,
-/// so stop before launching one unless `on_ban` returns true. An unreadable
-/// userinfo is not reported and does not block the login.
-fn check_ban(
+/// Account flags read from Riot's userinfo once a sign-in is confirmed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SignInInfo {
+    pub ban: Option<Ban>,
+    pub phone_verified: Option<bool>,
+}
+
+/// Whether Riot's userinfo reports a verified phone number (used for Clash).
+/// `None` when the claim is missing or not a boolean.
+fn phone_verified(info: &serde_json::Value) -> Option<bool> {
+    info["phone_number_verified"].as_bool()
+}
+
+/// Hand the account flags Riot reports for the signed-in account to
+/// `on_account`. Riot disconnects a suspended account as soon as the game
+/// starts, so stop before launching one unless `on_account` returns true. An
+/// unreadable userinfo is not reported and does not block the login.
+fn check_account(
+    account_id: &str,
     game: Option<Game>,
-    on_ban: &mut dyn FnMut(Option<Ban>) -> bool,
+    on_account: &mut dyn FnMut(SignInInfo) -> bool,
 ) -> Result<(), LoginError> {
     let Some(info) = LocalApi::read().and_then(|api| api.userinfo()) else {
         return Ok(());
     };
     let ban = league_ban(&info, now_millis());
-    let launch_banned = on_ban(ban);
+    // Only attribute phone verification when userinfo names this exact account.
+    let phone_verified = info["username"]
+        .as_str()
+        .is_some_and(|name| name.eq_ignore_ascii_case(account_id))
+        .then(|| phone_verified(&info))
+        .flatten();
+    let launch_banned = on_account(SignInInfo {
+        ban,
+        phone_verified,
+    });
     match ban {
         Some(ban) if game.is_some() && !launch_banned => Err(LoginError::Banned(ban)),
         _ => Ok(()),
@@ -1361,6 +1384,22 @@ pub fn signed_in_riot_id_for(account_id: &str) -> Option<String> {
     let username = game_username(&processes)?;
     if !username.eq_ignore_ascii_case(account_id) { return None; }
     riot_id_from_processes(&processes)
+}
+
+/// The account signed in to the running Riot Client and whether Riot reports
+/// a verified phone number for it.
+///
+/// `None` when the Riot Client is closed, not signed in, omits `username`, or
+/// omits a boolean `phone_number_verified` claim.
+pub fn signed_in_phone_verified() -> Option<(String, bool)> {
+    let api = LocalApi::read()?;
+    if api.session() != Session::SignedIn {
+        return None;
+    }
+    let info = api.userinfo()?;
+    let username = info["username"].as_str().filter(|name| !name.is_empty())?;
+    let verified = phone_verified(&info)?;
+    Some((username.to_owned(), verified))
 }
 
 /// The account signed in to the running game client, with the rank decay that
@@ -1532,7 +1571,7 @@ pub struct LaunchOptions<'a> {
 }
 
 /// Sign in through Riot's native form, then launch the requested game.
-/// `on_ban` receives the League suspension Riot reports once signed in and
+/// `on_account` receives the account flags Riot reports once signed in and
 /// returns whether a suspended account may still launch the game.
 pub fn login(
     account_id: &str,
@@ -1540,7 +1579,7 @@ pub fn login(
     options: LaunchOptions<'_>,
     progress: &mut dyn FnMut(LoginStep),
     on_update: &mut dyn FnMut(Option<UpdateProgress>),
-    on_ban: &mut dyn FnMut(Option<Ban>) -> bool,
+    on_account: &mut dyn FnMut(SignInInfo) -> bool,
     cancel: &AtomicBool,
 ) -> Result<LoginOutcome, LoginError> {
     let LaunchOptions {
@@ -1587,7 +1626,7 @@ pub fn login(
                     Some(name) if name.eq_ignore_ascii_case(account_id) => {
                         client.restore()?;
                         check_cancelled(cancel)?;
-                        check_ban(game, on_ban)?;
+                        check_account(account_id, game, on_account)?;
                         if let Some(game) = game {
                             if !game_open {
                                 await_product_context(&mut client, progress, cancel)?;
@@ -1628,7 +1667,7 @@ pub fn login(
     }
     renderer::sign_in(&mut client, account_id, password, progress, cancel)?;
     // Dropping `client` on a ban reopens the normal Riot window.
-    check_ban(game, on_ban)?;
+    check_account(account_id, game, on_account)?;
     if let Some(game) = game {
         await_product_context(&mut client, progress, cancel)?;
         // The game replaces the Riot window, so do not reopen it in between.
@@ -2392,6 +2431,17 @@ mod tests {
             ),
             Some(Ban { until: None })
         );
+    }
+
+    #[test]
+    fn phone_verified_reads_only_boolean_claims() {
+        use serde_json::json;
+
+        assert_eq!(phone_verified(&json!({"phone_number_verified": true})), Some(true));
+        assert_eq!(phone_verified(&json!({"phone_number_verified": false})), Some(false));
+        assert_eq!(phone_verified(&json!({"phone_number_verified": "true"})), None);
+        assert_eq!(phone_verified(&json!({"phone_number_verified": null})), None);
+        assert_eq!(phone_verified(&json!({})), None);
     }
 
     #[test]

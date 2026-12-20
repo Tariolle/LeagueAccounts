@@ -342,6 +342,8 @@ const en = {
   "toast.usernameCopied": "Username copied",
   "card.copyRiotId": "Copy Riot ID",
   "toast.riotIdCopied": "Riot ID copied",
+  "phone.linked": "Has Phone linked",
+  "phone.detail": "A verified phone number is linked to this Riot account (required for Clash). Checked from the Riot Client when signed in.",
 };
 
 type MessageKey = keyof typeof en;
@@ -688,6 +690,8 @@ const tr: Dict = {
   "toast.usernameCopied": "Kullanıcı adı kopyalandı",
   "card.copyRiotId": "Riot ID'yi kopyala",
   "toast.riotIdCopied": "Riot ID kopyalandı",
+  "phone.linked": "Telefon bağlı",
+  "phone.detail": "Bu Riot hesabına doğrulanmış bir telefon numarası bağlı (Clash için gerekli). Oturum açıldığında Riot Client'tan kontrol edilir.",
 };
 
 const de: Dict = {
@@ -1031,6 +1035,8 @@ const de: Dict = {
   "toast.usernameCopied": "Benutzername kopiert",
   "card.copyRiotId": "Riot-ID kopieren",
   "toast.riotIdCopied": "Riot-ID kopiert",
+  "phone.linked": "Telefon verknüpft",
+  "phone.detail": "Mit diesem Riot-Konto ist eine bestätigte Telefonnummer verknüpft (für Clash erforderlich). Wird bei Anmeldung über den Riot Client geprüft.",
 };
 
 const es: Dict = {
@@ -1374,6 +1380,8 @@ const es: Dict = {
   "toast.usernameCopied": "Nombre de usuario copiado",
   "card.copyRiotId": "Copiar Riot ID",
   "toast.riotIdCopied": "Riot ID copiado",
+  "phone.linked": "Teléfono vinculado",
+  "phone.detail": "Esta cuenta de Riot tiene un número de teléfono verificado vinculado (necesario para Clash). Se comprueba desde Riot Client al iniciar sesión.",
 };
 
 const fr: Dict = {
@@ -1717,6 +1725,8 @@ const fr: Dict = {
   "toast.usernameCopied": "Nom d'utilisateur copié",
   "card.copyRiotId": "Copier le Riot ID",
   "toast.riotIdCopied": "Riot ID copié",
+  "phone.linked": "Téléphone lié",
+  "phone.detail": "Un numéro de téléphone vérifié est lié à ce compte Riot (requis pour Clash). Vérifié depuis le client Riot lors de la connexion.",
 };
 
 const pt: Dict = {
@@ -2060,6 +2070,8 @@ const pt: Dict = {
   "toast.usernameCopied": "Nome de utilizador copiado",
   "card.copyRiotId": "Copiar Riot ID",
   "toast.riotIdCopied": "Riot ID copiado",
+  "phone.linked": "Telefone vinculado",
+  "phone.detail": "Um número de telefone verificado está vinculado a esta conta Riot (necessário para o Clash). Verificado pelo Riot Client ao iniciar sessão.",
 };
 
 const zh: Dict = {
@@ -2382,6 +2394,8 @@ const zh: Dict = {
   "toast.usernameCopied": "已复制用户名",
   "card.copyRiotId": "复制 Riot ID",
   "toast.riotIdCopied": "已复制 Riot ID",
+  "phone.linked": "已绑定手机",
+  "phone.detail": "此拳头账号已绑定并验证手机号（冠军杯赛所需）。登录时从 Riot 客户端自动检查。",
   "settings.scale": "界面大小",
   "err.riot_elevated": "Riot 客户端正在以管理员身份运行，本工具无法控制它。请关闭 Riot 客户端的“以管理员身份运行”，或以管理员身份启动本工具。",
   "err.riot_close_failed": "无法关闭 Riot 客户端。请手动关闭后重试。",
@@ -2708,6 +2722,8 @@ const zhTw: Dict = {
   "toast.usernameCopied": "已複製用戶名",
   "card.copyRiotId": "複製 Riot ID",
   "toast.riotIdCopied": "已複製 Riot ID",
+  "phone.linked": "已綁定手機",
+  "phone.detail": "此 Riot 帳號已綁定並驗證手機號碼（Clash 所需）。登入時從 Riot 用戶端自動檢查。",
   "settings.scale": "介面大小",
   "err.riot_elevated": "Riot 用戶端正在以系統管理員身分執行，本工具無法控制它。請關閉 Riot 用戶端的「以系統管理員身分執行」，或以系統管理員身分啟動本工具。",
   "err.riot_close_failed": "無法關閉 Riot 用戶端。請手動關閉後重試。",

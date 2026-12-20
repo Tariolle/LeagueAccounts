@@ -337,6 +337,28 @@ test("account collection, client frames and silent motion", { timeout: 180000 },
       await page.click('.mode-btn[data-mode="tft"]');
       assert.equal(await page.$$eval("#accounts .chip-decay", elements => elements.length), 0);
     });
+    await t.test("accounts with a verified phone show the League mobile icon without text or overflow", async () => {
+      await open("main", { width: 980, height: 640 });
+      const phones = () => page.$$eval("#accounts > .card", cards => cards
+        .map(card => [card.querySelector(".game-name").textContent, card.querySelector(".chip-phone")])
+        .filter(([, chip]) => chip)
+        .map(([name, chip]) => ({
+          name,
+          text: chip.textContent.trim(),
+          label: chip.getAttribute("aria-label"),
+          tooltip: chip.dataset.tooltip,
+          hasNativeIcon: Boolean(chip.querySelector(".native-icon")),
+        })));
+      const found = await phones();
+      assert.deepEqual(found.map(item => item.name).sort(), ["Hextech Fox", "Piltover Queen"]);
+      assert.ok(found.every(item => item.text === "" && item.hasNativeIcon && item.label === "Has Phone linked" && /Clash/.test(item.tooltip)));
+      await noHorizontalOverflow("#accounts");
+      await page.click('[data-view="list"]');
+      await noHorizontalOverflow("#accounts");
+      assert.equal((await phones()).length, 2);
+      await page.click('.mode-btn[data-mode="tft"]');
+      assert.equal((await phones()).length, 2);
+    });
     await t.test("adding an account without a Riot ID retains one-click login and the edit action", async () => {
       await open("add");
       await page.waitForSelector(".drawer");
