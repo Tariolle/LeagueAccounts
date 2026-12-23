@@ -143,7 +143,8 @@ button:focus-visible, a:focus-visible { color: #f0e6d2; }
 .meta { flex-wrap: wrap; align-content: flex-start; gap: 1px 6px; height: 15px; margin-top: 7px; }
 .chip { font-size: 10px; font-weight: 400; letter-spacing: .04em; border-radius: 0; background: none; padding: 0; }
 .chips { display: flex; align-items: center; gap: inherit; min-width: 0; max-width: 100%; }
-.chip:is(.chip-ban, .chip-decay) { flex: 0 1 auto; min-width: 0; }
+/* Never narrower than the icon with its padding and border. */
+.chip:is(.chip-ban, .chip-decay) { flex: 0 1 auto; min-width: 24px; }
 .chip-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chip-region { color: #a6b3b7; padding: 1px 4px; border: 1px solid #4c5a60; }
 .chip-level { color: #93a3ab; }
@@ -240,7 +241,11 @@ html[data-mode="tft"] .dist-row:not([data-tier="Unranked"]) .emblem-mini img { w
 .accounts.list .lp-bar { margin: 4px 0 0; }
 .accounts.list .game-name { font-size: 15px; }
 /* A second line of details fits in the row's own padding. */
-.accounts.list .identity { min-width: 0; margin-block: -5px; }
+.accounts.list .identity { min-width: 0; margin-block: -5px; container: identity / inline-size; }
+/* In the narrowest rows the level makes way for a ban or decay warning. */
+@container identity (width < 200px) {
+  .accounts.list .chips:has(.chip-ban, .chip-decay) .chip-level { display: none; }
+}
 .accounts.list .meta { gap: 1px 7px; height: auto; margin-top: 4px; }
 /* The account ID is what the copy button copies, so the row must show it. */
 .accounts.list .acc-id { display: inline-flex; font-size: 10.5px; margin-left: 0; max-width: 190px; }
