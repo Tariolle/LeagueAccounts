@@ -356,6 +356,18 @@ test("account collection, client frames and silent motion", { timeout: 180000 },
       await page.click('[data-view="list"]');
       await noHorizontalOverflow("#accounts");
       assert.equal((await phones()).length, 2);
+      // The ID clips instead of overflowing when the chips leave it no room.
+      for (const width of [980, 1180, 1440, 1920]) {
+        await page.setViewport({ width, height: 810, deviceScaleFactor: 1 });
+        for (const view of ["grid", "list"]) {
+          await page.click(`[data-view="${view}"]`);
+          const clipped = await page.$$eval("#accounts .acc-id", ids => ids
+            .filter(id => id.scrollWidth > id.clientWidth + 1).map(id => id.textContent.trim()));
+          assert.deepEqual(clipped, [], `account IDs clipped in the ${view} at ${width}px`);
+          const heights = await page.$$eval("#accounts > .card", cards => [...new Set(cards.map(card => card.offsetHeight))]);
+          assert.equal(heights.length, 1, `card heights differ in the ${view} at ${width}px: ${heights}`);
+        }
+      }
       await page.click('.mode-btn[data-mode="tft"]');
       assert.equal((await phones()).length, 2);
     });

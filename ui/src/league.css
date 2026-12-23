@@ -135,7 +135,10 @@ button:focus-visible, a:focus-visible { color: #f0e6d2; }
 /* Identity as in the client hover card: Beaufort 18/700 name, dim bold Spiegel tag. */
 .game-name { font-family: Beaufort, WenKai, NotoCJK, serif; font-size: 18px; font-weight: 700; letter-spacing: .025em; color: #f0e6d2; }
 .tag { font-size: 12px; font-weight: 700; letter-spacing: .05em; color: #5b5a56; margin-left: 3px; }
-.meta { gap: 6px; margin-top: 7px; }
+/* The account ID takes a second line rather than being squeezed out by the chips.
+   That line reaches into the space above the rank, so every card keeps one height. */
+.card-top { position: relative; z-index: 1; }
+.meta { flex-wrap: wrap; align-content: flex-start; gap: 1px 6px; height: 15px; margin-top: 7px; }
 .chip { font-size: 10px; font-weight: 400; letter-spacing: .04em; border-radius: 0; background: none; padding: 0; }
 .chip-region { color: #a6b3b7; padding: 1px 4px; border: 1px solid #4c5a60; }
 .chip-level { color: #93a3ab; }
@@ -231,8 +234,9 @@ html[data-mode="tft"] .dist-row:not([data-tier="Unranked"]) .emblem-mini img { w
 .accounts.list .lp { font-size: 11px; line-height: 14px; margin-top: 1px; }
 .accounts.list .lp-bar { margin: 4px 0 0; }
 .accounts.list .game-name { font-size: 15px; }
-.accounts.list .identity { min-width: 0; }
-.accounts.list .meta { gap: 7px; margin-top: 4px; flex-wrap: nowrap; }
+/* A second line of details fits in the row's own padding. */
+.accounts.list .identity { min-width: 0; margin-block: -5px; }
+.accounts.list .meta { gap: 1px 7px; height: auto; margin-top: 4px; }
 /* The account ID is what the copy button copies, so the row must show it. */
 .accounts.list .acc-id { display: inline-flex; font-size: 10.5px; margin-left: 0; max-width: 190px; }
 .accounts.list .history { border: 0; padding: 0; min-height: 0; display: flex; flex-direction: column; gap: 2px; }

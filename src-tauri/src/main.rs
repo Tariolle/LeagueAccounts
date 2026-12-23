@@ -651,30 +651,31 @@ async fn login(
 }
 
 /// Keep the suspension and phone verification status Riot reported at sign-in.
-/// Missing `phone_verified` claims leave the stored value untouched; typed
-/// logins never reach Riot's account information.
+/// The phone status applies to every region the login is saved under. Missing
+/// `phone_verified` claims leave the stored value untouched; typed logins never
+/// reach Riot's account information.
 fn remember_sign_in_info(app: &AppHandle, state: &Shared, key: &AccountKey, info: SignInInfo) {
     let Ok(mut manager) = manager(state) else { return };
     let Some(stored) = manager.account_mut(key) else { return };
-    let mut changed = false;
-    if stored.ban != info.ban {
-        stored.ban = info.ban;
-        changed = true;
+    let ban_changed = stored.ban != info.ban;
+    stored.ban = info.ban;
+    let mut changed = match info.phone_verified {
+        Some(verified) => decay::set_phone_verified(&mut manager.accounts, &key.account_id, verified),
+        None => Vec::new(),
+    };
+    if ban_changed && !changed.contains(key) {
+        changed.push(key.clone());
     }
-    if let Some(verified) = info.phone_verified {
-        if stored.phone_verified != Some(verified) {
-            stored.phone_verified = Some(verified);
-            changed = true;
-        }
-    }
-    if !changed {
+    if changed.is_empty() {
         return;
     }
-    let view = account_view(stored);
+    let views: Vec<_> = changed.iter().filter_map(|key| manager.account(key)).map(account_view).collect();
     // A failed save is logged by the manager; the next save retries it.
     let _ = manager.save_accounts();
     drop(manager);
-    let _ = app.emit("account-update", view);
+    for view in views {
+        let _ = app.emit("account-update", view);
+    }
 }
 
 /// Wait for the League client's session, record the Riot ID it reports, then

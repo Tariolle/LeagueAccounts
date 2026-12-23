@@ -1233,10 +1233,32 @@ fn phone_verified(info: &serde_json::Value) -> Option<bool> {
     info["phone_number_verified"].as_bool()
 }
 
+/// The account flags in `info`, Riot's userinfo read after `account_id` signed
+/// in. The session can change in between, so an answer that names another
+/// account is an error rather than that account's flags. Without a name, the
+/// suspension is still reported but the phone status is not attributed.
+fn sign_in_info(
+    info: &serde_json::Value,
+    account_id: &str,
+    now_millis: u64,
+) -> Result<SignInInfo, LoginError> {
+    let named = match info["username"].as_str().filter(|name| !name.is_empty()) {
+        Some(name) if !name.eq_ignore_ascii_case(account_id) => {
+            return Err(LoginError::AccountMismatch)
+        }
+        name => name.is_some(),
+    };
+    Ok(SignInInfo {
+        ban: league_ban(info, now_millis),
+        phone_verified: phone_verified(info).filter(|_| named),
+    })
+}
+
 /// Hand the account flags Riot reports for the signed-in account to
 /// `on_account`. Riot disconnects a suspended account as soon as the game
 /// starts, so stop before launching one unless `on_account` returns true. An
-/// unreadable userinfo is not reported and does not block the login.
+/// unreadable userinfo is not reported and does not block the login; one that
+/// names another account ends it.
 fn check_account(
     account_id: &str,
     game: Option<Game>,
@@ -1245,18 +1267,9 @@ fn check_account(
     let Some(info) = LocalApi::read().and_then(|api| api.userinfo()) else {
         return Ok(());
     };
-    let ban = league_ban(&info, now_millis());
-    // Only attribute phone verification when userinfo names this exact account.
-    let phone_verified = info["username"]
-        .as_str()
-        .is_some_and(|name| name.eq_ignore_ascii_case(account_id))
-        .then(|| phone_verified(&info))
-        .flatten();
-    let launch_banned = on_account(SignInInfo {
-        ban,
-        phone_verified,
-    });
-    match ban {
+    let flags = sign_in_info(&info, account_id, now_millis())?;
+    let launch_banned = on_account(flags);
+    match flags.ban {
         Some(ban) if game.is_some() && !launch_banned => Err(LoginError::Banned(ban)),
         _ => Ok(()),
     }
@@ -2442,6 +2455,36 @@ mod tests {
         assert_eq!(phone_verified(&json!({"phone_number_verified": "true"})), None);
         assert_eq!(phone_verified(&json!({"phone_number_verified": null})), None);
         assert_eq!(phone_verified(&json!({})), None);
+    }
+
+    #[test]
+    fn account_flags_come_only_from_the_account_that_signed_in() {
+        use serde_json::json;
+
+        let info = |username: serde_json::Value| {
+            json!({
+                "username": username,
+                "phone_number_verified": true,
+                "ban": {"restrictions": [{"type": "PERMANENT_BAN", "scope": "lol"}]}
+            })
+        };
+        let ban = Some(Ban { until: None });
+        // Riot usernames are not case-sensitive.
+        assert_eq!(
+            sign_in_info(&info(json!("MainAcc")), "mainacc", 0),
+            Ok(SignInInfo { ban, phone_verified: Some(true) })
+        );
+        // The session changed: neither flag belongs to the selected account.
+        assert_eq!(
+            sign_in_info(&info(json!("smurf")), "mainacc", 0),
+            Err(LoginError::AccountMismatch)
+        );
+        for unnamed in [json!(null), json!("")] {
+            assert_eq!(
+                sign_in_info(&info(unnamed), "mainacc", 0),
+                Ok(SignInInfo { ban, phone_verified: None })
+            );
+        }
     }
 
     #[test]
