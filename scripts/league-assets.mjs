@@ -39,6 +39,7 @@ const assets = [
   ["icons/check.svg", `${shared}checkmark.svg`],
   ["icons/warning.svg", `${shared}warning_icon.svg`],
   ["icons/clock.svg", `${shared}hextech-ui-icons/clock.svg`],
+  ["icons/mobile.png", `${shared}images/status_mobile.png`],
   ["controls/spinner.png", `${shared}spinner.png`],
   ["controls/radio.png", "rcp-fe-lol-parties/global/default/btn_icon.png"],
   ["icons/lock.svg", `${shared}challenges-shared/icon-lock.svg`],

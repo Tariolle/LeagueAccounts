@@ -24,6 +24,12 @@ const demoDecay: Record<string, AccountView["decay"]> = {
   scholarly: { readAt: twoDaysAgo, seenAt: twoDaysAgo, solo: 1, flex: null },
 };
 
+const demoPhone: Record<string, boolean> = {
+  mainacc01: true,
+  duoqueen: true,
+  smurfy_tr: false,
+};
+
 const now = Date.now();
 const sample: AccountView[] = [
   ["mainacc01", "Hextech Fox#EUW", "EUW", "412", "main", lol("Diamond", "II", "57", "Emerald I", "Diamond IV 12LP"), tft("Master", "", "142", "Diamond I")],
@@ -63,6 +69,7 @@ const sample: AccountView[] = [
     renewalAttempted: false, renewalSucceeded: false, error: null,
   },
   ban: accountId === "smurfy_tr" ? { until: Date.now() + (6 * 24 + 13) * 3_600_000 } : null,
+  phoneVerified: demoPhone[accountId as string] ?? null,
   decay: demoDecay[accountId as string] ?? null,
 }));
 

@@ -471,6 +471,12 @@
       "sha256": "9ad5f1480daba0013c34b13a9304001e1b9a9ac25b7c3de951f99d6f30414b73"
     },
     {
+      "file": "icons/mobile.png",
+      "url": "https://raw.communitydragon.org/16.20/plugins/rcp-fe-lol-static-assets/global/default/images/status_mobile.png",
+      "bytes": 392,
+      "sha256": "23d303a2cf4e71f34f16416ce921229ba4487c8989b3a72ffa90654ab18cd811"
+    },
+    {
       "file": "controls/spinner.png",
       "url": "https://raw.communitydragon.org/16.20/plugins/rcp-fe-lol-static-assets/global/default/spinner.png",
       "bytes": 11757,

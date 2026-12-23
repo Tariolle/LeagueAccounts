@@ -135,8 +135,17 @@ button:focus-visible, a:focus-visible { color: #f0e6d2; }
 /* Identity as in the client hover card: Beaufort 18/700 name, dim bold Spiegel tag. */
 .game-name { font-family: Beaufort, WenKai, NotoCJK, serif; font-size: 18px; font-weight: 700; letter-spacing: .025em; color: #f0e6d2; }
 .tag { font-size: 12px; font-weight: 700; letter-spacing: .05em; color: #5b5a56; margin-left: 3px; }
-.meta { gap: 6px; margin-top: 7px; }
+/* The account ID takes a second line rather than being squeezed out by the chips.
+   That line reaches into the space above the rank, so every card keeps one height.
+   The chips stay on one line, or a third would cover the rank: the ban and decay
+   labels shorten, and their tooltips keep the full text. */
+.card-top { position: relative; z-index: 1; }
+.meta { flex-wrap: wrap; align-content: flex-start; gap: 1px 6px; height: 15px; margin-top: 7px; }
 .chip { font-size: 10px; font-weight: 400; letter-spacing: .04em; border-radius: 0; background: none; padding: 0; }
+.chips { display: flex; align-items: center; gap: inherit; min-width: 0; max-width: 100%; }
+/* Never narrower than the icon with its padding and border. */
+.chip:is(.chip-ban, .chip-decay) { flex: 0 1 auto; min-width: 24px; }
+.chip-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chip-region { color: #a6b3b7; padding: 1px 4px; border: 1px solid #4c5a60; }
 .chip-level { color: #93a3ab; }
 .chip-level b { color: #d6cdb9; font-weight: 600; margin-left: 2px; }
@@ -148,6 +157,9 @@ button:focus-visible, a:focus-visible { color: #f0e6d2; }
 .chip-decay.is-soon .icon { color: #c8aa6e; }
 .chip-decay.is-decaying { color: #e8a49b; border-color: #8f3a33; background: #c2433a1a; }
 .chip-decay.is-decaying .icon { color: #e06d62; }
+.chip-phone { display: inline-flex; align-items: center; color: #c8aa6e; cursor: default; transition: color .15s, filter .15s; }
+.chip-phone .icon { width: 10px !important; height: 14px !important; --icon-mask-size: 20px 20px; }
+.chip-phone:is(:hover, :focus-visible) { color: #f0e6d2; filter: drop-shadow(0 0 5px #c8aa6e80); outline: none; }
 .chip-note { display: inline-flex; align-items: center; color: #8c8778; cursor: default; transition: color .15s, filter .15s; }
 .chip-note .icon { --icon-size: 12px; }
 .chip-note:is(:hover, :focus-visible) { color: #f0e6d2; filter: drop-shadow(0 0 5px #c8aa6e80); outline: none; }
@@ -228,8 +240,13 @@ html[data-mode="tft"] .dist-row:not([data-tier="Unranked"]) .emblem-mini img { w
 .accounts.list .lp { font-size: 11px; line-height: 14px; margin-top: 1px; }
 .accounts.list .lp-bar { margin: 4px 0 0; }
 .accounts.list .game-name { font-size: 15px; }
-.accounts.list .identity { min-width: 0; }
-.accounts.list .meta { gap: 7px; margin-top: 4px; flex-wrap: nowrap; }
+/* A second line of details fits in the row's own padding. */
+.accounts.list .identity { min-width: 0; margin-block: -5px; container: identity / inline-size; }
+/* In the narrowest rows the level makes way for a ban or decay warning. */
+@container identity (width < 200px) {
+  .accounts.list .chips:has(.chip-ban, .chip-decay) .chip-level { display: none; }
+}
+.accounts.list .meta { gap: 1px 7px; height: auto; margin-top: 4px; }
 /* The account ID is what the copy button copies, so the row must show it. */
 .accounts.list .acc-id { display: inline-flex; font-size: 10.5px; margin-left: 0; max-width: 190px; }
 .accounts.list .history { border: 0; padding: 0; min-height: 0; display: flex; flex-direction: column; gap: 2px; }

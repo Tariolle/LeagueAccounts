@@ -16,10 +16,10 @@ use leagueaccounts::account_manager::KEYRING_SERVICE;
 use leagueaccounts::autotype::auto_type_credentials;
 use leagueaccounts::credentials;
 use leagueaccounts::logging::{self, Event, Reason};
-use leagueaccounts::models::{Account, AccountKey, Ban};
+use leagueaccounts::models::{Account, AccountKey};
 use leagueaccounts::rank_fetcher::{RankFetcher, RankProvider};
 use leagueaccounts::locales;
-use leagueaccounts::riot_client::{self, Game, LoginError, LoginOutcome, LoginStep};
+use leagueaccounts::riot_client::{self, Game, LoginError, LoginOutcome, LoginStep, SignInInfo};
 use leagueaccounts::utils::{app_data_dir, parse_account_line, region_from_display, settings_file, REGION_MAP};
 use leagueaccounts::AccountManager;
 use leagueaccounts::updates;
@@ -585,8 +585,8 @@ async fn login(
         let mut on_update = |progress: Option<riot_client::UpdateProgress>| {
             let _ = app.emit("login-update", progress);
         };
-        let mut on_ban = |ban: Option<Ban>| {
-            remember_ban(&app, &shared, &account_key, ban);
+        let mut on_account = |info: SignInInfo| {
+            remember_sign_in_info(&app, &shared, &account_key, info);
             launch_banned
         };
         if settings.login_method == LoginMethod::Previous {
@@ -617,7 +617,7 @@ async fn login(
             },
             &mut progress,
             &mut on_update,
-            &mut on_ban,
+            &mut on_account,
             &shared.login.cancel,
         );
         // Bulk-imported accounts usually have no Riot ID. The client now knows
@@ -650,20 +650,32 @@ async fn login(
         })
 }
 
-/// Keep the suspension Riot reported at sign-in, or clear it when Riot reports
-/// none. Typed logins never reach Riot's account information.
-fn remember_ban(app: &AppHandle, state: &Shared, key: &AccountKey, ban: Option<Ban>) {
+/// Keep the suspension and phone verification status Riot reported at sign-in.
+/// The phone status applies to every region the login is saved under. Missing
+/// `phone_verified` claims leave the stored value untouched; typed logins never
+/// reach Riot's account information.
+fn remember_sign_in_info(app: &AppHandle, state: &Shared, key: &AccountKey, info: SignInInfo) {
     let Ok(mut manager) = manager(state) else { return };
     let Some(stored) = manager.account_mut(key) else { return };
-    if stored.ban == ban {
+    let ban_changed = stored.ban != info.ban;
+    stored.ban = info.ban;
+    let mut changed = match info.phone_verified {
+        Some(verified) => decay::set_phone_verified(&mut manager.accounts, &key.account_id, verified),
+        None => Vec::new(),
+    };
+    if ban_changed && !changed.contains(key) {
+        changed.push(key.clone());
+    }
+    if changed.is_empty() {
         return;
     }
-    stored.ban = ban;
-    let view = account_view(stored);
+    let views: Vec<_> = changed.iter().filter_map(|key| manager.account(key)).map(account_view).collect();
     // A failed save is logged by the manager; the next save retries it.
     let _ = manager.save_accounts();
     drop(manager);
-    let _ = app.emit("account-update", view);
+    for view in views {
+        let _ = app.emit("account-update", view);
+    }
 }
 
 /// Wait for the League client's session, record the Riot ID it reports, then

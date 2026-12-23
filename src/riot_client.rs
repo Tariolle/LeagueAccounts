@@ -753,6 +753,20 @@ impl LoginDiagnostics {
     }
 }
 
+/// The process that wrote a lockfile (`name:pid:port:password:protocol`).
+fn lockfile_pid(contents: &str) -> Option<u32> {
+    contents.split(':').nth(1)?.parse().ok()
+}
+
+/// Whether `executable` is one of the Riot Client's own programs.
+fn is_riot_client(executable: &std::path::Path) -> bool {
+    executable.file_name().and_then(|name| name.to_str()).is_some_and(|name| {
+        ["RiotClientServices.exe", "Riot Client.exe"]
+            .iter()
+            .any(|client| name.eq_ignore_ascii_case(client))
+    })
+}
+
 /// The Riot Client's local HTTPS API, described by its lockfile.
 struct LocalApi {
     base: String,
@@ -762,11 +776,23 @@ struct LocalApi {
 
 impl LocalApi {
     fn read() -> Option<Self> {
+        Self::from_lockfile(&Self::lockfile()?)
+    }
+
+    /// Like `read`, but `None` for a lockfile left behind by a client that is
+    /// gone. Its port may belong to another program by now, so a check that
+    /// repeats in the background must not keep sending it the password.
+    fn read_running() -> Option<Self> {
+        let contents = Self::lockfile()?;
+        let executable = windows::process_path(lockfile_pid(&contents)?)?;
+        is_riot_client(&executable).then(|| Self::from_lockfile(&contents))?
+    }
+
+    fn lockfile() -> Option<String> {
         let lockfile = std::env::var_os("LOCALAPPDATA")
             .map(PathBuf::from)?
             .join(r"Riot Games\Riot Client\Config\lockfile");
-        let contents = std::fs::read_to_string(lockfile).ok()?;
-        Self::from_lockfile(&contents)
+        std::fs::read_to_string(lockfile).ok()
     }
 
     fn from_lockfile(contents: &str) -> Option<Self> {
@@ -1220,20 +1246,56 @@ fn now_millis() -> u64 {
         .map_or(0, |elapsed| elapsed.as_millis() as u64)
 }
 
-/// Hand the League suspension Riot reports for the signed-in account to
-/// `on_ban`. Riot disconnects a suspended account as soon as the game starts,
-/// so stop before launching one unless `on_ban` returns true. An unreadable
-/// userinfo is not reported and does not block the login.
-fn check_ban(
+/// Account flags read from Riot's userinfo once a sign-in is confirmed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SignInInfo {
+    pub ban: Option<Ban>,
+    pub phone_verified: Option<bool>,
+}
+
+/// Whether Riot's userinfo reports a verified phone number (used for Clash).
+/// `None` when the claim is missing or not a boolean.
+fn phone_verified(info: &serde_json::Value) -> Option<bool> {
+    info["phone_number_verified"].as_bool()
+}
+
+/// The account flags in `info`, Riot's userinfo read after `account_id` signed
+/// in. The session can change in between, so an answer that names another
+/// account is an error rather than that account's flags. Without a name, the
+/// suspension is still reported but the phone status is not attributed.
+fn sign_in_info(
+    info: &serde_json::Value,
+    account_id: &str,
+    now_millis: u64,
+) -> Result<SignInInfo, LoginError> {
+    let named = match info["username"].as_str().filter(|name| !name.is_empty()) {
+        Some(name) if !name.eq_ignore_ascii_case(account_id) => {
+            return Err(LoginError::AccountMismatch)
+        }
+        name => name.is_some(),
+    };
+    Ok(SignInInfo {
+        ban: league_ban(info, now_millis),
+        phone_verified: phone_verified(info).filter(|_| named),
+    })
+}
+
+/// Hand the account flags Riot reports for the signed-in account to
+/// `on_account`. Riot disconnects a suspended account as soon as the game
+/// starts, so stop before launching one unless `on_account` returns true. An
+/// unreadable userinfo is not reported and does not block the login; one that
+/// names another account ends it.
+fn check_account(
+    account_id: &str,
     game: Option<Game>,
-    on_ban: &mut dyn FnMut(Option<Ban>) -> bool,
+    on_account: &mut dyn FnMut(SignInInfo) -> bool,
 ) -> Result<(), LoginError> {
     let Some(info) = LocalApi::read().and_then(|api| api.userinfo()) else {
         return Ok(());
     };
-    let ban = league_ban(&info, now_millis());
-    let launch_banned = on_ban(ban);
-    match ban {
+    let flags = sign_in_info(&info, account_id, now_millis())?;
+    let launch_banned = on_account(flags);
+    match flags.ban {
         Some(ban) if game.is_some() && !launch_banned => Err(LoginError::Banned(ban)),
         _ => Ok(()),
     }
@@ -1298,7 +1360,7 @@ fn game_client_apis(processes: &[Process]) -> Option<Vec<LocalApi>> {
             let executable = windows::process_path(process.pid)?;
             let contents = std::fs::read_to_string(executable.parent()?.join("lockfile")).ok()?;
             // Do not trust a lockfile left by a different process or installation.
-            if contents.split(':').nth(1)?.parse::<u32>().ok()? != process.pid {
+            if lockfile_pid(&contents)? != process.pid {
                 return None;
             }
             LocalApi::from_lockfile(&contents)
@@ -1361,6 +1423,22 @@ pub fn signed_in_riot_id_for(account_id: &str) -> Option<String> {
     let username = game_username(&processes)?;
     if !username.eq_ignore_ascii_case(account_id) { return None; }
     riot_id_from_processes(&processes)
+}
+
+/// The account signed in to the running Riot Client and whether Riot reports
+/// a verified phone number for it.
+///
+/// `None` when the Riot Client is closed, not signed in, omits `username`, or
+/// omits a boolean `phone_number_verified` claim.
+pub fn signed_in_phone_verified() -> Option<(String, bool)> {
+    let api = LocalApi::read_running()?;
+    if api.session() != Session::SignedIn {
+        return None;
+    }
+    let info = api.userinfo()?;
+    let username = info["username"].as_str().filter(|name| !name.is_empty())?;
+    let verified = phone_verified(&info)?;
+    Some((username.to_owned(), verified))
 }
 
 /// The account signed in to the running game client, with the rank decay that
@@ -1532,7 +1610,7 @@ pub struct LaunchOptions<'a> {
 }
 
 /// Sign in through Riot's native form, then launch the requested game.
-/// `on_ban` receives the League suspension Riot reports once signed in and
+/// `on_account` receives the account flags Riot reports once signed in and
 /// returns whether a suspended account may still launch the game.
 pub fn login(
     account_id: &str,
@@ -1540,7 +1618,7 @@ pub fn login(
     options: LaunchOptions<'_>,
     progress: &mut dyn FnMut(LoginStep),
     on_update: &mut dyn FnMut(Option<UpdateProgress>),
-    on_ban: &mut dyn FnMut(Option<Ban>) -> bool,
+    on_account: &mut dyn FnMut(SignInInfo) -> bool,
     cancel: &AtomicBool,
 ) -> Result<LoginOutcome, LoginError> {
     let LaunchOptions {
@@ -1587,7 +1665,7 @@ pub fn login(
                     Some(name) if name.eq_ignore_ascii_case(account_id) => {
                         client.restore()?;
                         check_cancelled(cancel)?;
-                        check_ban(game, on_ban)?;
+                        check_account(account_id, game, on_account)?;
                         if let Some(game) = game {
                             if !game_open {
                                 await_product_context(&mut client, progress, cancel)?;
@@ -1628,7 +1706,7 @@ pub fn login(
     }
     renderer::sign_in(&mut client, account_id, password, progress, cancel)?;
     // Dropping `client` on a ban reopens the normal Riot window.
-    check_ban(game, on_ban)?;
+    check_account(account_id, game, on_account)?;
     if let Some(game) = game {
         await_product_context(&mut client, progress, cancel)?;
         // The game replaces the Riot window, so do not reopen it in between.
@@ -2392,6 +2470,62 @@ mod tests {
             ),
             Some(Ban { until: None })
         );
+    }
+
+    #[test]
+    fn phone_verified_reads_only_boolean_claims() {
+        use serde_json::json;
+
+        assert_eq!(phone_verified(&json!({"phone_number_verified": true})), Some(true));
+        assert_eq!(phone_verified(&json!({"phone_number_verified": false})), Some(false));
+        assert_eq!(phone_verified(&json!({"phone_number_verified": "true"})), None);
+        assert_eq!(phone_verified(&json!({"phone_number_verified": null})), None);
+        assert_eq!(phone_verified(&json!({})), None);
+    }
+
+    #[test]
+    fn a_lockfile_counts_only_while_a_riot_client_process_owns_it() {
+        use std::path::Path;
+
+        assert_eq!(lockfile_pid("Riot Client:4312:51234:secret:https"), Some(4312));
+        assert_eq!(lockfile_pid("Riot Client:none:51234:secret:https"), None);
+        assert_eq!(lockfile_pid(""), None);
+
+        assert!(is_riot_client(Path::new("RiotClientServices.exe")));
+        assert!(is_riot_client(Path::new("riot client.exe")));
+        // Windows reused the ID for another program.
+        assert!(!is_riot_client(Path::new("notepad.exe")));
+        assert!(!is_riot_client(Path::new("LeagueClient.exe")));
+    }
+
+    #[test]
+    fn account_flags_come_only_from_the_account_that_signed_in() {
+        use serde_json::json;
+
+        let info = |username: serde_json::Value| {
+            json!({
+                "username": username,
+                "phone_number_verified": true,
+                "ban": {"restrictions": [{"type": "PERMANENT_BAN", "scope": "lol"}]}
+            })
+        };
+        let ban = Some(Ban { until: None });
+        // Riot usernames are not case-sensitive.
+        assert_eq!(
+            sign_in_info(&info(json!("MainAcc")), "mainacc", 0),
+            Ok(SignInInfo { ban, phone_verified: Some(true) })
+        );
+        // The session changed: neither flag belongs to the selected account.
+        assert_eq!(
+            sign_in_info(&info(json!("smurf")), "mainacc", 0),
+            Err(LoginError::AccountMismatch)
+        );
+        for unnamed in [json!(null), json!("")] {
+            assert_eq!(
+                sign_in_info(&info(unnamed), "mainacc", 0),
+                Ok(SignInInfo { ban, phone_verified: None })
+            );
+        }
     }
 
     #[test]

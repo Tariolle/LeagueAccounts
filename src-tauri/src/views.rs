@@ -87,6 +87,7 @@ pub struct AccountView {
     rank_provenance: Option<RankProvenance>,
     tft_provenance: Option<RankProvenance>,
     ban: Option<Ban>,
+    phone_verified: Option<bool>,
     decay: Option<Decay>,
 }
 
@@ -105,6 +106,7 @@ pub fn account_view(account: &Account) -> AccountView {
         rank_provenance: account.rank_provenance.clone(),
         tft_provenance: account.tft_provenance.clone(),
         ban: account.ban,
+        phone_verified: account.phone_verified,
         decay: account.decay,
         lol: LolView {
             tier: account.tier.clone(),
@@ -154,5 +156,14 @@ mod tests {
         let json = serde_json::to_value(account_view(&account)).unwrap();
         assert_eq!(json["decay"], decay);
         assert_eq!(serde_json::to_value(account_view(&Account::default())).unwrap()["decay"], serde_json::Value::Null);
+    }
+
+    #[test]
+    fn account_responses_carry_phone_verification_state() {
+        assert_eq!(serde_json::to_value(account_view(&Account::default())).unwrap()["phoneVerified"], serde_json::Value::Null);
+        let linked = Account { phone_verified: Some(true), ..Account::default() };
+        assert_eq!(serde_json::to_value(account_view(&linked)).unwrap()["phoneVerified"], true);
+        let unlinked = Account { phone_verified: Some(false), ..Account::default() };
+        assert_eq!(serde_json::to_value(account_view(&unlinked)).unwrap()["phoneVerified"], false);
     }
 }

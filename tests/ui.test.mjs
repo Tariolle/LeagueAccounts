@@ -337,6 +337,77 @@ test("account collection, client frames and silent motion", { timeout: 180000 },
       await page.click('.mode-btn[data-mode="tft"]');
       assert.equal(await page.$$eval("#accounts .chip-decay", elements => elements.length), 0);
     });
+    await t.test("accounts with a verified phone show the League mobile icon without text or overflow", async () => {
+      await open("main", { width: 980, height: 640 });
+      const phones = () => page.$$eval("#accounts > .card", cards => cards
+        .map(card => [card.querySelector(".game-name").textContent, card.querySelector(".chip-phone")])
+        .filter(([, chip]) => chip)
+        .map(([name, chip]) => ({
+          name,
+          text: chip.textContent.trim(),
+          label: chip.getAttribute("aria-label"),
+          tooltip: chip.dataset.tooltip,
+          hasNativeIcon: Boolean(chip.querySelector(".native-icon")),
+        })));
+      const found = await phones();
+      assert.deepEqual(found.map(item => item.name).sort(), ["Hextech Fox", "Piltover Queen"]);
+      assert.ok(found.every(item => item.text === "" && item.hasNativeIcon && item.label === "Has Phone linked" && /Clash/.test(item.tooltip)));
+      await noHorizontalOverflow("#accounts");
+      await page.click('[data-view="list"]');
+      await noHorizontalOverflow("#accounts");
+      assert.equal((await phones()).length, 2);
+      // Every chip at once, with long labels and a long ID, on two cards. The
+      // second has no Riot ID, so its card offers an action beside the rank.
+      const addChips = () => page.evaluate(async () => {
+        const { api } = await import('/src/api.ts');
+        const accounts = await api.listAccounts();
+        const fox = accounts.find(account => account.accountId === "mainacc01");
+        const lux = accounts.find(account => account.accountId === "gm_lux");
+        for (const account of [fox, lux]) Object.assign(account, { ban: { until: null }, phoneVerified: true, description: "note" });
+        Object.assign(lux, { accountId: "a_rather_long_username_24", name: "" });
+        // Banned without decay, so with its own mix of chips.
+        accounts.find(account => account.accountId === "smurfy_tr").phoneVerified = true;
+      });
+      await addChips();
+      // The chips never squeeze the ID out, reach the rank or change the card's height.
+      const checkChips = async (width, lang) => {
+        await page.setViewport({ width, height: 810, deviceScaleFactor: 1 });
+        for (const view of ["grid", "list"]) {
+          const at = `in the ${view} at ${width}px (${lang})`;
+          await page.click(`[data-view="${view}"]`);
+          const clipped = await page.$$eval("#accounts .acc-id", ids => ids
+            .filter(id => id.scrollWidth > id.clientWidth + 1).map(id => id.textContent.trim()));
+          assert.deepEqual(clipped, [], `account IDs clipped ${at}`);
+          const covered = await page.$$eval("#accounts > .card", cards => cards.filter(card => {
+            const id = card.querySelector(".acc-id").getBoundingClientRect();
+            return [...card.querySelectorAll(".rank-name, .lp, .rank-notice, .rank-edit, .chip")].some(element => {
+              const box = element.getBoundingClientRect();
+              return box.left < id.right - 1 && box.right > id.left + 1 && box.top < id.bottom - 1 && box.bottom > id.top + 1;
+            });
+          }).map(card => card.querySelector(".acc-id").textContent.trim()));
+          assert.deepEqual(covered, [], `account IDs cover other text ${at}`);
+          const heights = await page.$$eval("#accounts > .card", cards => [...new Set(cards.map(card => card.offsetHeight))]);
+          assert.equal(heights.length, 1, `card heights differ ${at}: ${heights}`);
+          const broken = await page.$$eval("#accounts .chips", rows => rows.filter(row => {
+            const right = element => element.getBoundingClientRect().right;
+            return right(row.lastElementChild) > right(row.closest(".identity")) + 1
+              || [...row.querySelectorAll(".chip-ban, .chip-decay")].some(chip => right(chip.querySelector(".icon")) > right(chip) - 4);
+          }).map(row => row.nextElementSibling.textContent.trim()));
+          assert.deepEqual(broken, [], `chips overflow or lose their icon ${at}`);
+        }
+      };
+      for (const width of [980, 1180, 1260, 1440, 1920]) await checkChips(width, "en");
+      // Longer buttons and labels leave the narrowest two-column rows least room.
+      for (const lang of ["es", "fr", "pt"]) {
+        await page.evaluateOnNewDocument(value => localStorage.setItem("leagueaccounts.dev.lang", value), lang);
+        await page.reload({ waitUntil: "networkidle0" });
+        await page.waitForSelector("body.ready #accounts > .card");
+        await addChips();
+        for (const width of [1260, 1280, 1546]) await checkChips(width, lang);
+      }
+      await page.click('.mode-btn[data-mode="tft"]');
+      assert.equal((await phones()).length, 4);
+    });
     await t.test("adding an account without a Riot ID retains one-click login and the edit action", async () => {
       await open("add");
       await page.waitForSelector(".drawer");

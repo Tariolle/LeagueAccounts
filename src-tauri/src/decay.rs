@@ -4,19 +4,27 @@
 //! Riot reports decay only to the signed-in player's own client: OP.GG and
 //! Riot's public API do not have it. So the app cannot look it up for every
 //! account the way it refreshes ranks; it reads it whenever a client is open.
+//!
+//! The same watcher keeps the phone verification status up to date, which the
+//! Riot Client reports for its signed-in account even without a League client.
 
 use crate::refresh::Shared;
 use crate::views::account_view;
-use leagueaccounts::models::{Account, Decay, DecayObservation};
+use leagueaccounts::models::{Account, AccountKey, Decay, DecayObservation};
 use leagueaccounts::riot_client::{self, DecayReading, QueueDecay, RankedDecayReading};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
 
-/// How often an open League client is asked about decay. Each ranked game
-/// banks more days, so a count read when the client opened goes stale while the
-/// player keeps playing. Without a client, a check is one process listing.
+/// How often the open clients are asked about phone verification and decay.
+/// Each ranked game banks more days, so a count read when the client opened goes
+/// stale while the player keeps playing.
+///
+/// A check first reads the Riot Client's lockfile and, when that client is
+/// running, sends it up to two local requests (session, then userinfo). A slow
+/// Riot Client delays the decay reading by their timeouts. Without a League
+/// client, the decay reading is one process listing.
 const WATCH_INTERVAL: Duration = Duration::from_secs(60);
 
 /// How old the last-read time of an unchanged reading may get before it is
@@ -29,8 +37,9 @@ const SEEN_REFRESH_MS: u64 = 10 * 60_000;
 /// just started can list its queues before their tiers.
 const NO_TIER_CONFIRM: Duration = Duration::from_secs(5 * 60);
 
-/// Keep the decay of whichever account a League client is signed in to up to
-/// date, whether or not that sign-in went through the app.
+/// Keep the phone verification status of whichever account the Riot Client is
+/// signed in to, and the decay of the one a League client is signed in to, up
+/// to date, whether or not that sign-in went through the app.
 pub fn spawn_watcher(app: AppHandle, shared: Arc<Shared>) {
     thread::spawn(move || {
         let mut no_tier = NoTier::default();
@@ -38,6 +47,9 @@ pub fn spawn_watcher(app: AppHandle, shared: Arc<Shared>) {
             thread::sleep(WATCH_INTERVAL);
             if shared.login.is_exiting() {
                 break;
+            }
+            if let Some((username, verified)) = riot_client::signed_in_phone_verified() {
+                remember_phone(&app, &shared, &username, verified);
             }
             let Some((username, reading)) = riot_client::signed_in_decay() else {
                 no_tier = NoTier::default();
@@ -75,6 +87,41 @@ impl NoTier {
             }
         }
     }
+}
+
+/// Store the phone verification status the Riot Client reported for the
+/// account signed in as `username`. Only an update is saved and sent to the
+/// interface, and nothing once the app has started to exit.
+fn remember_phone(app: &AppHandle, shared: &Shared, username: &str, verified: bool) {
+    // Admitted like a refresh, so an exit or an update install waits for the save.
+    let Some(_guard) = shared.login.try_start_refresh(false) else { return };
+    let Ok(mut manager) = shared.manager.lock() else { return };
+    let changed = set_phone_verified(&mut manager.accounts, username, verified);
+    if changed.is_empty() {
+        return;
+    }
+    let views: Vec<_> = changed.iter().filter_map(|key| manager.account(key)).map(account_view).collect();
+    // A failed save is logged by the manager; the next change retries it.
+    let _ = manager.save_accounts();
+    drop(manager);
+    for view in views {
+        let _ = app.emit("account-update", view);
+    }
+}
+
+/// Set the phone verification status of every saved account that signs in as
+/// `username`, and return the ones it changed. Unlike decay, the phone number
+/// belongs to the Riot account, so a login saved under two regions shares it.
+pub fn set_phone_verified(accounts: &mut [Account], username: &str, verified: bool) -> Vec<AccountKey> {
+    accounts
+        .iter_mut()
+        .filter(|account| account.account_id.eq_ignore_ascii_case(username))
+        .filter(|account| account.phone_verified != Some(verified))
+        .map(|account| {
+            account.phone_verified = Some(verified);
+            account.key()
+        })
+        .collect()
 }
 
 /// Store what the client reported for the account signed in as `username`.
@@ -189,6 +236,23 @@ mod tests {
         assert_eq!(signed_in_account(&accounts, "someone-else"), None);
         // The same login saved for two regions: the client does not say which.
         assert_eq!(signed_in_account(&accounts, "twice"), None);
+    }
+
+    #[test]
+    fn phone_verification_is_shared_by_every_region_of_a_login() {
+        let mut accounts = [account("Twice", "euw"), account("other", "euw"), account("twice", "na")];
+        let status = |accounts: &[Account]| accounts.iter().map(|account| account.phone_verified).collect::<Vec<_>>();
+
+        let changed = set_phone_verified(&mut accounts, "twice", true);
+        assert_eq!(changed, [accounts[0].key(), accounts[2].key()]);
+        assert_eq!(status(&accounts), [Some(true), None, Some(true)]);
+        // Nothing new to save.
+        assert!(set_phone_verified(&mut accounts, "TWICE", true).is_empty());
+        // Only the entry that is out of date changes.
+        accounts[0].phone_verified = Some(false);
+        assert_eq!(set_phone_verified(&mut accounts, "twice", false), [accounts[2].key()]);
+        assert_eq!(status(&accounts), [Some(false), None, Some(false)]);
+        assert!(set_phone_verified(&mut accounts, "someone-else", true).is_empty());
     }
 
     fn decay(read_at: u64, seen_at: u64, solo: Option<u32>, flex: Option<u32>) -> Option<Decay> {

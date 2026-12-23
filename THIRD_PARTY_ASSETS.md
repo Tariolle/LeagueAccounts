@@ -15,7 +15,7 @@ The bundle contains:
 - Beaufort for LoL and Spiegel fonts from `rcp-fe-lol-typekit`.
 - Client backgrounds, navigation art and the empty-search Poro from `rcp-fe-lol-static-assets`, plus the TFT game selector from `rcp-fe-lol-parties`. Rank crests are static, including on hover.
 - Dialog trim, the close-button mount and icon, and the title divider from `rcp-fe-lol-uikit`. The modal frame follows the live client's `lol-uikit-dialog-frame` construction, inspected in Customize My Identity.
-- Checkbox sprites, dropdown arrows and checks, navigation highlights, action icons, and tooltip caret from `rcp-fe-lol-uikit`; radio sprites from `rcp-fe-lol-parties`; the loading spinner and utility icons from `rcp-fe-lol-static-assets`; window controls from `rcp-fe-lol-navigation`.
+- Checkbox sprites, dropdown arrows and checks, navigation highlights, action icons, and tooltip caret from `rcp-fe-lol-uikit`; radio sprites from `rcp-fe-lol-parties`; the loading spinner, mobile status icon (`images/status_mobile.png`), and utility icons from `rcp-fe-lol-static-assets`; window controls from `rcp-fe-lol-navigation`.
 
 The control styling was checked against the live client's Collection, Profile, Settings, TFT and Runes surfaces: `lol-uikit-flat-button`, `lol-uikit-framed-dropdown`, `lol-uikit-flat-checkbox`, `lol-uikit-navigation-item`, `lol-uikit-scrollable`, and `lol-uikit-tooltip`. Fonts follow the client's typekit mapping. The app retains native HTML buttons, selects, checkboxes and radio inputs for keyboard access, and adapts motion to reduced-motion preferences. It does not require the League client or Pengu Loader to render.
 

@@ -158,7 +158,7 @@ function banChip(account: AccountView): string {
   if (!ban) return "";
   const label = ban.until == null ? t("ban.permanent") : t("ban.chip", { time: banRemaining(ban.until) });
   const detail = ban.until == null ? t("ban.permanent") : t("ban.until", { date: dateTime(ban.until) });
-  return `<span class="chip chip-ban" data-tooltip="${esc(detail)}">${icon("alert", 11)}${esc(label)}</span>`;
+  return `<span class="chip chip-ban" data-tooltip="${esc(detail)}">${icon("alert", 11)}<span class="chip-label">${esc(label)}</span></span>`;
 }
 
 const DAY_MS = 86_400_000;
@@ -232,7 +232,14 @@ function decayChip(account: AccountView): string {
   const decaying = left.soonest === 0;
   const urgency = decaying ? " is-decaying" : left.soonest <= 3 ? " is-soon" : "";
   const label = decaying ? t("decay.now") : t("decay.chip", { d: left.soonest });
-  return `<span class="chip chip-decay${urgency}" data-tooltip="${esc(decayDetail(account.decay, left))}">${icon("clock", 11)}${esc(label)}</span>`;
+  return `<span class="chip chip-decay${urgency}" data-tooltip="${esc(decayDetail(account.decay, left))}">${icon("clock", 11)}<span class="chip-label">${esc(label)}</span></span>`;
+}
+
+function phoneChip(account: AccountView): string {
+  if (!account.phoneVerified) return "";
+  const label = t("phone.linked");
+  const detail = `${label}\n${t("phone.detail")}`;
+  return `<span class="chip chip-phone" role="img" tabindex="0" data-tooltip="${esc(detail)}" aria-label="${esc(label)}">${icon("mobile", 14)}</span>`;
 }
 
 /** Where the rank comes from and when, in the rank's tooltip rather than on the card. */
@@ -262,11 +269,14 @@ function cardInner(account: AccountView, pending: boolean): string {
           ${account.name ? `<button class="icon-btn copy-riot-id" data-act="copy-riot-id" aria-label="${esc(t("card.copyRiotId"))}" data-tooltip="${esc(t("card.copyRiotId"))}">${icon("copy", 13)}</button>` : ""}
         </div>
         <div class="meta">
-          <span class="chip chip-region">${esc(account.regionDisplay)}</span>
-          ${account.level ? `<span class="chip chip-level">${esc(t("card.level"))} <b>${esc(account.level)}</b></span>` : ""}
-          ${banChip(account)}
-          ${decayChip(account)}
-          ${account.description ? `<span class="chip chip-note" tabindex="0" data-tooltip="${esc(account.description)}" aria-label="${esc(account.description)}">${icon("info", 12)}</span>` : ""}
+          <span class="chips">
+            <span class="chip chip-region">${esc(account.regionDisplay)}</span>
+            ${account.level ? `<span class="chip chip-level">${esc(t("card.level"))} <b>${esc(account.level)}</b></span>` : ""}
+            ${banChip(account)}
+            ${decayChip(account)}
+            ${phoneChip(account)}
+            ${account.description ? `<span class="chip chip-note" tabindex="0" data-tooltip="${esc(account.description)}" aria-label="${esc(account.description)}">${icon("info", 12)}</span>` : ""}
+          </span>
           <span class="acc-id" data-tooltip="${esc(t("card.accountId"))}">${icon("users", 12)}${esc(account.accountId)}</span>
         </div>
       </div>
