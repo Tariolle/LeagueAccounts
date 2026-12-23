@@ -65,6 +65,7 @@
           state.result = error.includes("captcha") ? "captcha_rejected"
             : error.includes("rate") ? "rate_limited"
             : error === "auth_failure" ? "auth_failure"
+            : error.includes("invalid_request") ? "invalid_request"
             : error === "service_unavailable" ? "service_unavailable"
             : error ? "other_error"
               : result?.type === "multifactor" ? "verification"

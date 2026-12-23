@@ -145,7 +145,13 @@ pub enum LoginError {
     /// The Riot Client did not switch to the account's League region.
     RegionFailed,
     RendererFailed,
+    /// Riot checked the credentials and refused them.
     AuthRejected,
+    /// Riot refused the request itself, which says nothing about the
+    /// credentials. The same sign-in usually succeeds with a fresh client.
+    InvalidRequest,
+    /// Riot could not complete the sign-in for another reason.
+    SignInFailed,
     CaptchaRejected,
     RateLimited,
     TypingFailed,
@@ -181,6 +187,7 @@ impl LoginError {
             LoginError::RegionFailed => "riot_region_failed",
             LoginError::RendererFailed => "riot_renderer_failed",
             LoginError::AuthRejected => "riot_auth_rejected",
+            LoginError::InvalidRequest | LoginError::SignInFailed => "riot_sign_in_failed",
             LoginError::CaptchaRejected => "riot_captcha_rejected",
             LoginError::RateLimited => "riot_rate_limited",
             LoginError::TypingFailed => "autotype_failed",
@@ -208,6 +215,8 @@ impl LoginError {
             LoginError::RegionFailed => Reason::RegionFailed,
             LoginError::RendererFailed => Reason::RendererFailed,
             LoginError::AuthRejected => Reason::AuthRejected,
+            LoginError::InvalidRequest => Reason::AuthInvalidRequest,
+            LoginError::SignInFailed => Reason::SignInFailed,
             LoginError::CaptchaRejected => Reason::CaptchaRejected,
             LoginError::RateLimited => Reason::HttpRateLimited,
             LoginError::TypingFailed => Reason::TypingFailed,
