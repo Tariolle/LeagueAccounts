@@ -136,10 +136,15 @@ button:focus-visible, a:focus-visible { color: #f0e6d2; }
 .game-name { font-family: Beaufort, WenKai, NotoCJK, serif; font-size: 18px; font-weight: 700; letter-spacing: .025em; color: #f0e6d2; }
 .tag { font-size: 12px; font-weight: 700; letter-spacing: .05em; color: #5b5a56; margin-left: 3px; }
 /* The account ID takes a second line rather than being squeezed out by the chips.
-   That line reaches into the space above the rank, so every card keeps one height. */
+   That line reaches into the space above the rank, so every card keeps one height.
+   The chips stay on one line, or a third would cover the rank: the ban and decay
+   labels shorten, and their tooltips keep the full text. */
 .card-top { position: relative; z-index: 1; }
 .meta { flex-wrap: wrap; align-content: flex-start; gap: 1px 6px; height: 15px; margin-top: 7px; }
 .chip { font-size: 10px; font-weight: 400; letter-spacing: .04em; border-radius: 0; background: none; padding: 0; }
+.chips { display: flex; align-items: center; gap: inherit; min-width: 0; max-width: 100%; }
+.chip:is(.chip-ban, .chip-decay) { flex: 0 1 auto; min-width: 0; }
+.chip-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chip-region { color: #a6b3b7; padding: 1px 4px; border: 1px solid #4c5a60; }
 .chip-level { color: #93a3ab; }
 .chip-level b { color: #d6cdb9; font-weight: 600; margin-left: 2px; }

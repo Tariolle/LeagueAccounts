@@ -753,6 +753,20 @@ impl LoginDiagnostics {
     }
 }
 
+/// The process that wrote a lockfile (`name:pid:port:password:protocol`).
+fn lockfile_pid(contents: &str) -> Option<u32> {
+    contents.split(':').nth(1)?.parse().ok()
+}
+
+/// Whether `executable` is one of the Riot Client's own programs.
+fn is_riot_client(executable: &std::path::Path) -> bool {
+    executable.file_name().and_then(|name| name.to_str()).is_some_and(|name| {
+        ["RiotClientServices.exe", "Riot Client.exe"]
+            .iter()
+            .any(|client| name.eq_ignore_ascii_case(client))
+    })
+}
+
 /// The Riot Client's local HTTPS API, described by its lockfile.
 struct LocalApi {
     base: String,
@@ -762,11 +776,23 @@ struct LocalApi {
 
 impl LocalApi {
     fn read() -> Option<Self> {
+        Self::from_lockfile(&Self::lockfile()?)
+    }
+
+    /// Like `read`, but `None` for a lockfile left behind by a client that is
+    /// gone. Its port may belong to another program by now, so a check that
+    /// repeats in the background must not keep sending it the password.
+    fn read_running() -> Option<Self> {
+        let contents = Self::lockfile()?;
+        let executable = windows::process_path(lockfile_pid(&contents)?)?;
+        is_riot_client(&executable).then(|| Self::from_lockfile(&contents))?
+    }
+
+    fn lockfile() -> Option<String> {
         let lockfile = std::env::var_os("LOCALAPPDATA")
             .map(PathBuf::from)?
             .join(r"Riot Games\Riot Client\Config\lockfile");
-        let contents = std::fs::read_to_string(lockfile).ok()?;
-        Self::from_lockfile(&contents)
+        std::fs::read_to_string(lockfile).ok()
     }
 
     fn from_lockfile(contents: &str) -> Option<Self> {
@@ -1334,7 +1360,7 @@ fn game_client_apis(processes: &[Process]) -> Option<Vec<LocalApi>> {
             let executable = windows::process_path(process.pid)?;
             let contents = std::fs::read_to_string(executable.parent()?.join("lockfile")).ok()?;
             // Do not trust a lockfile left by a different process or installation.
-            if contents.split(':').nth(1)?.parse::<u32>().ok()? != process.pid {
+            if lockfile_pid(&contents)? != process.pid {
                 return None;
             }
             LocalApi::from_lockfile(&contents)
@@ -1405,7 +1431,7 @@ pub fn signed_in_riot_id_for(account_id: &str) -> Option<String> {
 /// `None` when the Riot Client is closed, not signed in, omits `username`, or
 /// omits a boolean `phone_number_verified` claim.
 pub fn signed_in_phone_verified() -> Option<(String, bool)> {
-    let api = LocalApi::read()?;
+    let api = LocalApi::read_running()?;
     if api.session() != Session::SignedIn {
         return None;
     }
@@ -2455,6 +2481,21 @@ mod tests {
         assert_eq!(phone_verified(&json!({"phone_number_verified": "true"})), None);
         assert_eq!(phone_verified(&json!({"phone_number_verified": null})), None);
         assert_eq!(phone_verified(&json!({})), None);
+    }
+
+    #[test]
+    fn a_lockfile_counts_only_while_a_riot_client_process_owns_it() {
+        use std::path::Path;
+
+        assert_eq!(lockfile_pid("Riot Client:4312:51234:secret:https"), Some(4312));
+        assert_eq!(lockfile_pid("Riot Client:none:51234:secret:https"), None);
+        assert_eq!(lockfile_pid(""), None);
+
+        assert!(is_riot_client(Path::new("RiotClientServices.exe")));
+        assert!(is_riot_client(Path::new("riot client.exe")));
+        // Windows reused the ID for another program.
+        assert!(!is_riot_client(Path::new("notepad.exe")));
+        assert!(!is_riot_client(Path::new("LeagueClient.exe")));
     }
 
     #[test]

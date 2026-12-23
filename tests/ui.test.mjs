@@ -356,7 +356,17 @@ test("account collection, client frames and silent motion", { timeout: 180000 },
       await page.click('[data-view="list"]');
       await noHorizontalOverflow("#accounts");
       assert.equal((await phones()).length, 2);
-      // The ID clips instead of overflowing when the chips leave it no room.
+      // Every chip at once, with long labels and a long ID, on two cards. The
+      // second has no Riot ID, so its card offers an action beside the rank.
+      await page.evaluate(async () => {
+        const { api } = await import('/src/api.ts');
+        const accounts = await api.listAccounts();
+        const fox = accounts.find(account => account.accountId === "mainacc01");
+        const lux = accounts.find(account => account.accountId === "gm_lux");
+        for (const account of [fox, lux]) Object.assign(account, { ban: { until: null }, phoneVerified: true, description: "note" });
+        Object.assign(lux, { accountId: "a_rather_long_username_24", name: "" });
+      });
+      // The chips never squeeze the ID out, reach the rank or change the card's height.
       for (const width of [980, 1180, 1440, 1920]) {
         await page.setViewport({ width, height: 810, deviceScaleFactor: 1 });
         for (const view of ["grid", "list"]) {
@@ -364,12 +374,20 @@ test("account collection, client frames and silent motion", { timeout: 180000 },
           const clipped = await page.$$eval("#accounts .acc-id", ids => ids
             .filter(id => id.scrollWidth > id.clientWidth + 1).map(id => id.textContent.trim()));
           assert.deepEqual(clipped, [], `account IDs clipped in the ${view} at ${width}px`);
+          const covered = await page.$$eval("#accounts > .card", cards => cards.filter(card => {
+            const id = card.querySelector(".acc-id").getBoundingClientRect();
+            return [...card.querySelectorAll(".rank-name, .lp, .rank-notice, .rank-edit, .chip")].some(element => {
+              const box = element.getBoundingClientRect();
+              return box.left < id.right - 1 && box.right > id.left + 1 && box.top < id.bottom - 1 && box.bottom > id.top + 1;
+            });
+          }).map(card => card.querySelector(".acc-id").textContent.trim()));
+          assert.deepEqual(covered, [], `account IDs cover other text in the ${view} at ${width}px`);
           const heights = await page.$$eval("#accounts > .card", cards => [...new Set(cards.map(card => card.offsetHeight))]);
           assert.equal(heights.length, 1, `card heights differ in the ${view} at ${width}px: ${heights}`);
         }
       }
       await page.click('.mode-btn[data-mode="tft"]');
-      assert.equal((await phones()).length, 2);
+      assert.equal((await phones()).length, 3);
     });
     await t.test("adding an account without a Riot ID retains one-click login and the edit action", async () => {
       await open("add");
