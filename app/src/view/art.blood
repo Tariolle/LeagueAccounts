@@ -6,9 +6,8 @@ namespace la.view
 
 pub struct Art {
     priv images: Map<str, ui.ImageId> = Map.new()
-    /// The frames of the loading animation, one under the other, while the sign-in screen is up.
-    priv loader: Option<image.Image> = .None
-    priv frame: u64 = 0
+    /// The client's ring as it is before it turns.
+    priv ring: Option<image.Image> = .None
 }
 
 pub fn Art.new() -> Art { Art {} }
@@ -77,10 +76,6 @@ pub const CARD_CREST: (u64, u64) = (100, 77)
 pub const LIST_CREST: (u64, u64) = (48, 37)
 pub const LOGIN_CREST: (u64, u64) = (328, 254)
 
-/// The client's loading animation: one image whose pixels change with the clock.
-pub const LOADER: str = "loader"
-const LOADER_FRAMES: u64 = 70
-
 /// Added to a tier for the crest of a banned account.
 pub const BANNED: u64 = 100
 
@@ -88,10 +83,8 @@ pub fn crest_name(tier: u64, size: (u64, u64)) -> str { "rank/${size.0}/$tier" }
 pub fn mini_name(tier: u64, mode: la.Mode) -> str { "mini/${if mode == .Tft { "tft" } else { "lol" }}/$tier" }
 pub fn picture_name(file: str, w: u64) -> str { "$file/$w" }
 
-/// How many still images make one turn of the client's ring, and the name of each. A window holds
-/// 256 images at most.
-pub const TURNS: u64 = 24
-pub fn turn_name(turn: u64) -> str { "ring/$turn" }
+/// The client's turning ring: one image, whose pixels change with the clock.
+pub const RING: str = "ring"
 
 /// `source` turned by a part of a full turn, in premultiplied bilinear samples.
 fn turned(source: image.Image, part: f64) -> Vec<u8> {
@@ -230,7 +223,8 @@ pub fn Art.load(mut a: Art, mut w: ui.Window, scale: f32) needs { la.Assets, ui.
     a.put_fit(mut w, "rail/side-top", crop(side, 0, 0, 4, 4), (4, 4), scale)?
     a.put_fit(mut w, "rail/side-bottom", crop(side, 0, side.h - 4, 4, 4), (4, 4), scale)?
     let ring = fit(open("controls/spinner.png")?, px(24, scale), px(24, scale))?
-    for turn in 0..TURNS { a.put(mut w, turn_name(turn), turned(ring, turn.to_f64() / TURNS.to_f64()), ring.w, ring.h) }
+    a.put(mut w, RING, ring.pixels, ring.w, ring.h)
+    a.ring = .Some(move ring)
     for tier in 0..la.UNRANKED + 1 {
         let name = std.text.ascii_lower_str(la.TIERS[tier])
         let crest = open("ranks/$name.png")?
@@ -263,26 +257,16 @@ pub fn Art.load_late(mut a: Art, mut w: ui.Window, banned: [u64], login: Option<
     changed
 }
 
-/// Shows the frame of the loading animation for this moment.
-pub fn Art.animate(mut a: Art, mut w: ui.Window, now: u64) needs { la.Assets, ui.WindowHost } fails { la.Missing, image.Error } {
-    if a.loader.is_none() {
-        let sheet = open("controls/loader.png")?
-        a.loader = .Some(image.Image { w: sheet.w, h: sheet.h, pixels: softened(sheet.pixels) })
-        a.frame = LOADER_FRAMES
-    }
-    let frame = now * 30 / 1000 % LOADER_FRAMES
-    if frame == a.frame { return }
-    a.frame = frame
-    // One frame is copied, not the sheet: that is 21 MB, thirty times a second.
-    let (width, height): (u32, u32) = (0, 0)
+/// Turns the client's ring to where it is at this moment: one turn in four seconds.
+pub fn Art.spin(mut a: Art, mut w: ui.Window, now: u64) needs { ui.WindowHost } {
     let pixels: Vec<u8> = []
-    if a.loader is .Some(sheet) {
-        width = sheet.w
-        height = sheet.h / LOADER_FRAMES.to_u32()
-        let size = (width * height * 4).to_u64()
-        pixels.push_bytes(sheet.pixels[frame * size..(frame + 1) * size])
+    let (width, height): (u32, u32) = (0, 0)
+    if a.ring is .Some(ring) {
+        width = ring.w
+        height = ring.h
+        pixels = turned(ring, (now % 4000).to_f64() / 4000.0)
     }
-    a.put_softened(mut w, LOADER, pixels, width, height)
+    if width > 0 { a.put(mut w, RING, pixels, width, height) }
 }
 
 /// Gives every picture back, before they are made again for another screen.
@@ -290,9 +274,6 @@ pub fn Art.release(mut a: Art, mut w: ui.Window) needs { ui.WindowHost } {
     a.images.for_each { _name, id => w.release_image(id) }
     a = Art.new()
 }
-
-/// Forgets the loading animation's frames, which are large.
-pub fn Art.rest(mut a: Art) { a.loader = .None }
 
 /// The banned tiers and the signing-in one, for `Art.load_late`.
 pub fn State.late_art(s: State) -> (Vec<u64>, Option<u64>) {

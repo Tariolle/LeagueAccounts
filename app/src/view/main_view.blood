@@ -208,7 +208,7 @@ fn schedule(mut v: ui.View<Msg>, s: State) {
 
 /// The client's turning ring: one turn in four seconds.
 pub fn spinner(mut v: ui.View<Msg>, s: State, key: str, size: f32) {
-    v.image(key, ui.Size { w: size, h: size }, s.art.find(turn_name(s.now % 4000 * TURNS / 4000)))
+    v.image(key, ui.Size { w: size, h: size }, s.art.find(RING))
 }
 
 fn accounts(mut v: ui.View<Msg>, s: State, shown: [la.Account], width: f32) {

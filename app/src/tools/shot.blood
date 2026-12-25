@@ -81,7 +81,7 @@ fn shoot(assets: str, out: str, name: str, lang: la.Lang, scale: u64) needs { ui
     }
     let late = state.late_art()
     let _ = r.with_window(1) { w => let _: Option<bool> = try state.art.load_late(mut w, late.0, late.1, scale.to_f64().to_f32()) }
-    let _ = r.with_window(1) { w => let _: Option<()> = try state.art.animate(mut w, 100) }
+    let _ = r.with_window(1) { w => state.art.spin(mut w, 100) }
     r.invalidate_all()
     turn(mut r, mut state)
     let _ = r.with_window(1) { w => let _ = w.screenshot("$out/$name.png") }

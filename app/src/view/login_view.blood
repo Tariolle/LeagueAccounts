@@ -41,7 +41,7 @@ fn login_body(mut v: ui.View<Msg>, s: State, l: Login, size: ui.Size) {
                 v.col("orbit", ui.Box { w: .Fixed { pt: 340.0 }, h: .Fixed { pt: if low { 160.0 } else { 230.0 } }, align: .Center, justify: .Center }, |mut v| {
                     if l.ending.is_none() {
                         let part: f32 = if low { 0.733 } else { 1.0 }
-                        picture(mut v, s, "loader", LOADER, 260.0 * part, 132.0 * part)
+                        loader(mut v, "loader", 260.0 * part, 132.0 * part)
                     } else if account is .Some(a) {
                         let part: f32 = if low { 0.724 } else { 1.0 }
                         let tier = std.num.min(a.rank(s.mode).index(), la.UNRANKED)

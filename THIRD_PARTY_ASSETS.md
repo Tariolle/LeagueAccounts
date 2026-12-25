@@ -21,7 +21,7 @@ The control styling was checked against the live client's Collection, Profile, S
 
 Account frames adapt the live client's `lol-parties` `.tft-player-card`, `.inner-border-1` and `.inner-border-2` construction, inspected through the client on 2026-10-12. These are drawn, not image borders: three square 1px rails, a translucent `#010a13` inset and the original `#c89b3c` → `#f0e6d2` hover gradient.  Grid and list cards share this frame; keyboard focus and selection use its hover state. Sidebar icon sizing compensates for the original artwork's transparent padding.
 
-The sign-in screen plays the client's own `hextech-loading-animation` (Lottie `loader_large_v2`, 300×300, 70 frames at 30 fps), which the client embeds in `rcp-fe-lol-shared-components.js`. `app/assets/controls/loader.png` holds its frames, drawn once. Framed dropdowns, the context menu, the ranked countdown and the settings layout follow the live client's `lol-uikit-framed-dropdown`, `lol-uikit-context-menu`, ranked ladder header and settings dialog, inspected on 2026-10-12.
+The sign-in screen plays the client's own `hextech-loading-animation` (Lottie `loader_large_v2`, 300×300, 70 frames at 30 fps), which the client embeds in `rcp-fe-lol-shared-components.js`. `app/src/view/loader.blood` draws the same shapes and timings at the rate of the screen. Framed dropdowns, the context menu, the ranked countdown and the settings layout follow the live client's `lol-uikit-framed-dropdown`, `lol-uikit-context-menu`, ranked ladder header and settings dialog, inspected on 2026-10-12.
 
 ## CJK fonts
 
