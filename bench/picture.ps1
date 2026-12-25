@@ -5,9 +5,10 @@
 .DESCRIPTION
   For a machine whose files can't be fetched: the picture is written as text in the workflow's
   notes, in parts, by the steps after this one. -Panel shows the switch panel under a stand-in for
-  the League client's "Quit?" dialog (quit-dialog.ps1). Uses a throwaway APPDATA and LOCALAPPDATA, like bench.ps1.
+  the League client's "Quit?" dialog (quit-dialog.ps1). -SignIn presses the first card's LOG IN and
+  then closes the app, and fails if it stopped on the way. Uses a throwaway APPDATA and LOCALAPPDATA, like bench.ps1.
 #>
-param([Parameter(Mandatory)] [string] $Exe, [int] $WaitSeconds = 8, [switch] $Panel)
+param([Parameter(Mandatory)] [string] $Exe, [int] $WaitSeconds = 8, [switch] $Panel, [switch] $SignIn)
 $ErrorActionPreference = 'Stop'
 $Exe = (Resolve-Path $Exe).Path
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
@@ -24,7 +25,7 @@ $list = foreach ($n in 1..25) {
     }
 }
 [IO.File]::WriteAllText((Join-Path $roaming 'league_accounts.json'), (ConvertTo-Json @($list) -Depth 4))
-[IO.File]::WriteAllText((Join-Path $roaming 'settings.json'), '{"autoRefresh":false,"autoUpdate":false,"clientButtonDeclined":true,"uiLanguage":"en","switchOnQuit":true}')
+[IO.File]::WriteAllText((Join-Path $roaming 'settings.json'), '{"autoRefresh":false,"autoUpdate":false,"clientButtonDeclined":true,"uiLanguage":"en","switchOnQuit":' + $(if ($SignIn) { 'false}' } else { 'true}' }))
 $saved = $env:APPDATA, $env:LOCALAPPDATA
 $env:APPDATA = Join-Path $data 'Roaming'; $env:LOCALAPPDATA = Join-Path $data 'Local'
 $app = Start-Process -FilePath $Exe -PassThru
@@ -38,8 +39,8 @@ try {
 [DllImport("user32.dll")] public static extern System.IntPtr GetForegroundWindow();
 [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(System.IntPtr window, out uint process);
 '@
+    $click = { param($x, $y) $null = [Win.Mouse]::SetCursorPos($x, $y); Start-Sleep -Milliseconds 300; [Win.Mouse]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); [Win.Mouse]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero) }
     if ($Panel) {
-        $click = { param($x, $y) $null = [Win.Mouse]::SetCursorPos($x, $y); Start-Sleep -Milliseconds 300; [Win.Mouse]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); [Win.Mouse]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero) }
         $standIn = Join-Path $data 'LeagueClientUx.exe'
         Copy-Item "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" $standIn
         $client = Start-Process $standIn -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', "$PSScriptRoot\quit-dialog.ps1" -PassThru
@@ -56,6 +57,10 @@ try {
         $front = 0
         $null = [Win.Mouse]::GetWindowThreadProcessId([Win.Mouse]::GetForegroundWindow(), [ref] $front)
         Write-Output "::notice title=front::$((Get-Process -Id $front).ProcessName), stand-in exited: $($client.HasExited)"
+    } elseif ($SignIn) {
+        # There is no Riot client here, so the sign-in screen soon says that it failed.
+        & $click 184 594
+        Start-Sleep -Seconds 4
     } else {
         # Only what changes is drawn again: whatever that forgets stays behind the pointer.
         foreach ($at in (200, 240), (500, 300), (820, 260), (500, 600), (200, 560), (520, 200), (640, 100), (300, 420)) { $null = [Win.Mouse]::SetCursorPos($at[0], $at[1]); Start-Sleep -Milliseconds 500 }
@@ -73,6 +78,13 @@ try {
     $memory = [IO.MemoryStream]::new()
     $bitmap.Save($memory, $codec, $quality)
     [IO.File]::WriteAllText("$PWD/picture.txt", [Convert]::ToBase64String($memory.ToArray()))
+    if ($SignIn) {
+        if ($app.HasExited) { throw "The app stopped while signing in: $($app.ExitCode)" }
+        if (-not ($log -match 'event=login_started')) { throw 'The sign-in did not start' }
+        $null = $app.CloseMainWindow()
+        if (-not $app.WaitForExit(10000)) { throw 'The app did not close' }
+        if ($app.ExitCode -ne 0) { throw "The app stopped while closing: $($app.ExitCode)" }
+    }
 } finally {
     if ($client -and -not $client.HasExited) { Stop-Process -Id $client.Id -Force }
     if (-not $app.HasExited) { Stop-Process -Id $app.Id -Force }
