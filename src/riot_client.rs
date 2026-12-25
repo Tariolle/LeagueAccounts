@@ -885,6 +885,14 @@ impl LocalApi {
         Some((status, serde_json::from_str(&body).unwrap_or_default()))
     }
 
+    fn restart_interface(&self) -> bool {
+        self.client
+            .post(format!("{}/riotclient/kill-and-restart-ux", self.base))
+            .basic_auth("riot", Some(&self.password))
+            .send()
+            .is_ok_and(|response| response.status().is_success())
+    }
+
     fn session(&self) -> Session {
         session_state(self.get("/player-session-lifecycle/v1/session"))
     }
@@ -1411,6 +1419,19 @@ fn leads_to_match(response: Option<(u16, serde_json::Value)>) -> bool {
         phase.as_str(),
         Some("ReadyCheck" | "ChampSelect" | "GameStart" | "InProgress" | "Reconnect")
     )
+}
+
+/// Restart only the interface of the open League client, which stays signed in.
+/// False when none is open, or when it is anywhere near a match.
+pub fn reload_league_interface() -> bool {
+    let apis = game_client_apis(&running_processes()).unwrap_or_default();
+    !apis.is_empty()
+        && apis.iter().all(|api| can_reload(api.get(GAMEFLOW_PHASE)))
+        && apis.iter().all(LocalApi::restart_interface)
+}
+
+fn can_reload(response: Option<(u16, serde_json::Value)>) -> bool {
+    matches!(response, Some((200, phase)) if matches!(phase.as_str(), Some("None" | "Lobby" | "EndOfGame")))
 }
 
 /// The local API of every running League client, or `None` as soon as one
@@ -2119,6 +2140,18 @@ mod tests {
         // Cancelling during the pause ends the login.
         let result = login_with_retries(|_| failed, || Err(LoginError::Cancelled));
         assert_eq!(result, Err(LoginError::Cancelled));
+    }
+
+    #[test]
+    fn the_interface_is_reloaded_only_away_from_a_match() {
+        for phase in ["None", "Lobby", "EndOfGame"] {
+            assert!(can_reload(Some((200, phase.into()))), "{phase}");
+        }
+        for phase in ["Matchmaking", "ReadyCheck", "ChampSelect", "InProgress", "Reconnect", "WaitingForStats"] {
+            assert!(!can_reload(Some((200, phase.into()))), "{phase}");
+        }
+        assert!(!can_reload(Some((404, serde_json::Value::Null))));
+        assert!(!can_reload(None));
     }
 
     #[test]

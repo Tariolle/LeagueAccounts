@@ -8,6 +8,7 @@ use crate::pengu;
 use crate::refresh::{Settings, Shared};
 use crate::views::{fail, fail_with, AppError, CommandResult, Key};
 use leagueaccounts::client_plugin::{self as plugin, Reply, Request};
+use leagueaccounts::logging::{self, Event, Reason};
 use leagueaccounts::pengu::Active;
 use leagueaccounts::riot_client;
 use leagueaccounts::utils::{app_data_dir, sort_accounts};
@@ -20,7 +21,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 
-/// The plugin says hello every 30 s; a page in the background can be slower.
+/// The plugin asks for the accounts every 30 s; a page in the background can be slower.
 const ALIVE: Duration = Duration::from_secs(100);
 
 /// Tiers without divisions.
@@ -73,6 +74,11 @@ pub fn spawn(app: AppHandle, shared: Arc<Shared>) {
         if let Some(Installed { plugins, token, own }) = installed(&shared) {
             let _ = plugin::install(&plugins, &token, own);
         }
+        log(match status(&shared) {
+            Status::Off => Event::ClientButtonOff,
+            Status::On => Event::ClientButtonOn,
+            Status::Broken => Event::ClientButtonBroken,
+        });
         let Ok(listener) = plugin::listen() else { return };
         for stream in listener.incoming() {
             let Ok(mut stream) = stream else {
@@ -91,13 +97,15 @@ pub fn spawn(app: AppHandle, shared: Arc<Shared>) {
 }
 
 fn answer(app: &AppHandle, shared: &Shared, token: &str, request: Request) -> Reply {
+    if !shared.client_plugin.is_alive() {
+        log(Event::ClientButtonLoaded);
+    }
     shared.client_plugin.with(|state| state.seen = Some(Instant::now()));
     let refuse = |status, error: &str| (status, json!({ "error": error }));
     if !companion::enabled(shared) {
         return refuse(403, "off");
     }
     match request {
-        Request::Hello => (200, json!({})),
         Request::Accounts { current } => {
             let labels = shared.client_plugin.with(|state| state.labels.clone());
             if labels.is_empty() {
@@ -118,6 +126,7 @@ fn answer(app: &AppHandle, shared: &Shared, token: &str, request: Request) -> Re
                         "id": plugin::account_ref(token, &account.region, &account.account_id),
                         "name": if account.name.is_empty() { &account.account_id } else { &account.name },
                         "rank": rank.trim(),
+                        "tier": account.tier.to_ascii_lowercase(),
                     })
                 })
                 .collect();
@@ -148,8 +157,26 @@ fn answer(app: &AppHandle, shared: &Shared, token: &str, request: Request) -> Re
     }
 }
 
-/// Put the button in the client. False when Windows' question was refused.
-pub fn enable(app: &AppHandle, shared: &Shared) -> CommandResult<bool> {
+/// Whether the open client was reloaded, so that the change shows at once.
+/// `None`: Windows' question was refused and nothing changed.
+pub type Changed = Option<bool>;
+
+/// Put the button in the client.
+pub fn enable(app: &AppHandle, shared: &Shared) -> CommandResult<Changed> {
+    let result = turn_on(app, shared);
+    log(match result {
+        Ok(Some(_)) => Event::ClientButtonOn,
+        Ok(None) => Event::ClientButtonRefused,
+        Err(_) => Event::ClientButtonFailed,
+    });
+    result
+}
+
+fn log(event: Event) {
+    logging::record(event, Reason::None);
+}
+
+fn turn_on(app: &AppHandle, shared: &Shared) -> CommandResult<Changed> {
     let before = installed(shared);
     let token = match &before {
         Some(installed) => installed.token.clone(),
@@ -175,16 +202,18 @@ pub fn enable(app: &AppHandle, shared: &Shared) -> CommandResult<bool> {
             let _ = plugin::remove(&plugins);
             save(shared, None)?;
         }
-        return done;
+        if !done? {
+            return Ok(None);
+        }
     }
-    Ok(true)
+    Ok(Some(riot_client::reload_league_interface()))
 }
 
-/// Take everything out again. False when Windows' question was refused.
-pub fn remove(app: &AppHandle, shared: &Shared) -> CommandResult<bool> {
+/// Take everything out again.
+pub fn remove(app: &AppHandle, shared: &Shared) -> CommandResult<Changed> {
     let active = pengu::active().map_err(failed)?;
     if (active == Active::Own || pengu::present()) && !pengu::disable(main_window(app)).map_err(failed)? {
-        return Ok(false);
+        return Ok(None);
     }
     if let Some(Installed { plugins, own, .. }) = installed(shared) {
         plugin::remove(&plugins).map_err(failed)?;
@@ -195,7 +224,7 @@ pub fn remove(app: &AppHandle, shared: &Shared) -> CommandResult<bool> {
     }
     shared.client_plugin.with(|state| state.seen = None);
     save(shared, None)?;
-    Ok(true)
+    Ok(Some(riot_client::reload_league_interface()))
 }
 
 fn failed(error: std::io::Error) -> AppError {
@@ -231,9 +260,9 @@ pub fn status(shared: &Shared) -> Status {
     }
 }
 
-/// The offer to turn it on was answered, and is not made again.
-pub fn offered(shared: &Shared) -> CommandResult<()> {
-    change_settings(shared, |settings| settings.client_plugin_offered = true)
+/// The offer to turn it on was declined, and is not made again.
+pub fn declined(shared: &Shared) -> CommandResult<()> {
+    change_settings(shared, |settings| settings.client_button_declined = true)
 }
 
 fn save(shared: &Shared, installed: Option<Installed>) -> CommandResult<()> {

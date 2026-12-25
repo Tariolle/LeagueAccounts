@@ -36,8 +36,8 @@ export interface Settings {
   switchOnQuit: boolean;
   /** "Switch account" inside the client itself. `broken`: it keeps League from starting normally. */
   clientPlugin: "off" | "on" | "broken";
-  /** The app proposed it once. */
-  clientPluginOffered: boolean;
+  /** Its offer was declined, so it is not made again. */
+  clientPluginDeclined: boolean;
   /** Install new releases automatically; when off, only notify. */
   autoUpdate: boolean;
   /** Interface size in percent; the window zooms and resizes with it. */
@@ -50,7 +50,7 @@ export interface Settings {
 
 // `uiLanguage` is set through its own command, not the Settings form, so it is
 // not part of what the form submits.
-export type SettingsInput = Omit<Settings, "clientPlugin" | "clientPluginOffered" | "riotClientFound" | "tftInstalled" | "uiLanguage">;
+export type SettingsInput = Omit<Settings, "clientPlugin" | "clientPluginDeclined" | "riotClientFound" | "tftInstalled" | "uiLanguage">;
 
 export interface Schedule {
   enabled: boolean;
@@ -344,9 +344,10 @@ export const api = {
   /** Texts shown by the League client plugin. */
   setPluginLabels: (labels: Record<string, string>) => call<void>("set_plugin_labels", { labels }),
   /** False when no folder was picked. */
-  enableClientPlugin: () => call<boolean>("enable_client_plugin"),
-  removeClientPlugin: () => call<boolean>("remove_client_plugin"),
-  clientPluginOffered: () => call<void>("client_plugin_offered"),
+  /** Whether the open client was reloaded; null when Windows' question was refused. */
+  enableClientPlugin: () => call<boolean | null>("enable_client_plugin"),
+  removeClientPlugin: () => call<boolean | null>("remove_client_plugin"),
+  clientPluginDeclined: () => call<void>("client_plugin_declined"),
   gameStatus: (key: Key) => call<GameStatus>("game_status", { key }),
   updateStatus: () => call<UpdateStatus>("update_status"),
   checkUpdate: () => call<UpdateStatus>("check_update"),

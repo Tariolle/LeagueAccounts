@@ -62,7 +62,7 @@ struct SettingsView {
     hide_after_login: bool,
     switch_on_quit: bool,
     client_plugin: client_plugin::Status,
-    client_plugin_offered: bool,
+    client_plugin_declined: bool,
     auto_update: bool,
     ui_scale: u32,
     /// Empty until the welcome dialog has been answered once.
@@ -215,7 +215,7 @@ fn settings_view(app: &AppHandle, state: &Shared) -> SettingsView {
         hide_after_login: settings.hide_after_login,
         switch_on_quit: settings.switch_on_quit,
         client_plugin: client_plugin::status(state),
-        client_plugin_offered: settings.client_plugin_offered,
+        client_plugin_declined: settings.client_button_declined,
         auto_update: settings.auto_update,
         ui_scale: settings.ui_scale,
         ui_language: settings.ui_language.clone(),
@@ -875,23 +875,22 @@ fn set_plugin_labels(state: AppState<'_>, labels: std::collections::HashMap<Stri
     state.client_plugin.set_labels(labels);
 }
 
-/// Put "Switch account" inside the League client. False when Windows' question
-/// was refused.
+/// Put "Switch account" inside the League client.
 #[tauri::command]
-async fn enable_client_plugin(app: AppHandle, state: AppState<'_>) -> CommandResult<bool> {
+async fn enable_client_plugin(app: AppHandle, state: AppState<'_>) -> CommandResult<client_plugin::Changed> {
     let state = Arc::clone(&state);
     blocking(move || client_plugin::enable(&app, &state)).await
 }
 
 #[tauri::command]
-async fn remove_client_plugin(app: AppHandle, state: AppState<'_>) -> CommandResult<bool> {
+async fn remove_client_plugin(app: AppHandle, state: AppState<'_>) -> CommandResult<client_plugin::Changed> {
     let state = Arc::clone(&state);
     blocking(move || client_plugin::remove(&app, &state)).await
 }
 
 #[tauri::command]
-fn client_plugin_offered(state: AppState<'_>) -> CommandResult<()> {
-    client_plugin::offered(&state)
+fn client_plugin_declined(state: AppState<'_>) -> CommandResult<()> {
+    client_plugin::declined(&state)
 }
 
 #[tauri::command]
@@ -1148,7 +1147,7 @@ fn main() {
             companion_dismiss,
             set_plugin_labels,
             enable_client_plugin,
-            client_plugin_offered,
+            client_plugin_declined,
             remove_client_plugin,
             game_status,
             export_data,

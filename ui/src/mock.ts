@@ -97,7 +97,7 @@ const settings: Settings = {
   switchOnQuit: true,
   // `&plugin=offer` proposes the button in the client, `&plugin=broken` reports a broken one.
   clientPlugin: new URLSearchParams(location.search).get("plugin") === "broken" ? "broken" : "off",
-  clientPluginOffered: new URLSearchParams(location.search).get("plugin") !== "offer",
+  clientPluginDeclined: new URLSearchParams(location.search).get("plugin") !== "offer",
   autoUpdate: true,
   uiScale: 100,
   uiLanguage: "en",
@@ -315,7 +315,7 @@ export function installMock(): void {
     setPluginLabels: async (labels: Record<string, string>) => { document.documentElement.dataset.pluginLabels = JSON.stringify(labels); },
     enableClientPlugin: async () => { settings.clientPlugin = "on"; return true; },
     removeClientPlugin: async () => { settings.clientPlugin = "off"; return true; },
-    clientPluginOffered: async () => { settings.clientPluginOffered = true; },
+    clientPluginDeclined: async () => { settings.clientPluginDeclined = true; },
   } satisfies typeof api);
   Object.assign(events, {
     onClientSwitch: async (handler: Handler<Key>) => (window.addEventListener("mock-client-switch", (event) => handler((event as CustomEvent<Key>).detail)), unlisten()),

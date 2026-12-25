@@ -7,7 +7,7 @@ test("switch panel, login retries and hiding after a login", { timeout: 120000 }
   const demo = await demoBrowser();
   const errors = [];
   const pages = [];
-  async function open(query = "", height = 52) {
+  async function open(query = "", height = 50) {
     const page = await demo.browser.newPage();
     pages.push(page);
     page.on("pageerror", error => errors.push(error.message));
@@ -27,7 +27,7 @@ test("switch panel, login retries and hiding after a login", { timeout: 120000 }
   const text = (page, selector) => page.$eval(selector, el => el.textContent.trim());
   try {
     await t.test("the panel names every other account and switches in two clicks", async () => {
-      const page = await open("?user=MAINACC01", 268);
+      const page = await open("?user=MAINACC01", 266);
       assert.equal(await text(page, '[data-do="list"]'), "Switch account");
       await page.click('[data-do="list"]');
       const keys = await page.$$eval(".row", rows => rows.map(row => row.dataset.key));
@@ -36,7 +36,7 @@ test("switch panel, login retries and hiding after a login", { timeout: 120000 }
       assert.ok(!keys.includes("euw:mainacc01"));
       // Exactly six rows fit in the height the interface asks for.
       const seventh = await page.$eval(".row:nth-child(7)", el => el.getBoundingClientRect().top);
-      assert.ok(seventh === 266, `${seventh}`);
+      assert.ok(seventh === 264, `${seventh}`);
       await page.click('.row[data-key="na:duoqueen"]');
       await page.waitForSelector('#panel[data-kind="busy"]');
       assert.match(await text(page, ".who strong"), /Piltover Queen/);
@@ -44,7 +44,7 @@ test("switch panel, login retries and hiding after a login", { timeout: 120000 }
       await page.waitForSelector('#panel[data-kind="idle"]', { timeout: 5000 });
     });
     await t.test("a banned account is explained instead of signed in", async () => {
-      const page = await open("?user=mainacc01", 268);
+      const page = await open("?user=mainacc01", 266);
       await page.click('[data-do="list"]');
       await page.click('.row[data-key="tr:smurfy_tr"]');
       await page.waitForSelector('#panel[data-kind="failed"]');
@@ -54,7 +54,7 @@ test("switch panel, login retries and hiding after a login", { timeout: 120000 }
       assert.equal(await page.$eval("#panel", el => el.dataset.kind), "idle");
     });
     await t.test("a failed switch says that it is retried, then offers another try", async () => {
-      const page = await open("?user=mainacc01&scene=login-failed", 268);
+      const page = await open("?user=mainacc01&scene=login-failed", 266);
       await page.click('[data-do="list"]');
       await page.click('.row[data-key="na:duoqueen"]');
       await page.waitForFunction(() => /Trying again/.test(document.querySelector(".who small")?.textContent), { timeout: 15000 });

@@ -1080,35 +1080,39 @@ async function openSettingsModal(): Promise<void> {
   });
 }
 
-/** Put "Switch account" inside the League client, after saying what it involves. */
-async function enableClientPlugin(refuse: MessageKey = "common.cancel"): Promise<void> {
+/** Put "Switch account" inside the League client, after saying what it involves. False when declined there. */
+async function enableClientPlugin(refuse: MessageKey = "common.cancel"): Promise<boolean> {
   const answer = await modal({
     title: t("plugin.title"),
     body: `
       <p class="hint">${esc(t("plugin.hint"))}</p>
       <p class="hint">${esc(t("plugin.steps"))}</p>
       <div class="warning">${icon("alert", 18)}<p>${esc(t("plugin.risk"))}</p></div>`,
-    defaultValue: "no",
     actions: [
       { label: t(refuse), value: "no" },
       { label: t("plugin.install"), value: "enable", kind: "primary" },
     ],
   });
-  if (answer !== "enable") return;
+  if (answer !== "enable") return false;
   const enabled = await guard(() => api.enableClientPlugin(), "err.plugin_failed");
-  if (!enabled.ok || !enabled.value || !state.settings) return;
+  if (!enabled.ok || !state.settings) return true;
+  if (enabled.value === null) {
+    toast("info", t("plugin.refused"));
+    return true;
+  }
   state.settings.clientPlugin = "on";
-  toast("success", t("plugin.installed"));
+  toast("success", t(enabled.value ? "plugin.reloading" : "plugin.installed"));
+  return true;
 }
 
 async function removeClientPlugin(): Promise<void> {
   const removed = await guard(() => api.removeClientPlugin(), "err.plugin_failed");
-  if (!removed.ok || !removed.value || !state.settings) return;
+  if (!removed.ok || removed.value === null || !state.settings) return;
   state.settings.clientPlugin = "off";
-  toast("success", t("plugin.removed"));
+  toast("success", t(removed.value ? "plugin.reloading" : "plugin.removed"));
 }
 
-/** At launch: propose it once, or say that it stopped working. */
+/** At launch: propose it until it is declined, or say that it stopped working. */
 async function checkClientPlugin(): Promise<void> {
   const { settings } = state;
   if (!settings) return;
@@ -1123,11 +1127,12 @@ async function checkClientPlugin(): Promise<void> {
       ],
     });
     if (answer === "remove") await removeClientPlugin();
-  } else if (settings.clientPlugin === "off" && !settings.clientPluginOffered
+  } else if (settings.clientPlugin === "off" && !settings.clientPluginDeclined
     && settings.riotClientFound && settings.loginMethod === "riot" && settings.switchOnQuit) {
-    await enableClientPlugin("plugin.no");
-    settings.clientPluginOffered = true;
-    await api.clientPluginOffered().catch(() => {});
+    // A refused Windows prompt or a failure is worth another try next time.
+    if (await enableClientPlugin("plugin.no")) return;
+    settings.clientPluginDeclined = true;
+    await api.clientPluginDeclined().catch(() => {});
   }
 }
 

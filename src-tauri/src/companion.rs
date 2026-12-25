@@ -32,8 +32,7 @@ pub const LABEL: &str = "companion";
 /// Lengths in the client's own pixels at its 1280x720 size; the client scales
 /// its interface with its height.
 const CLIENT_HEIGHT: f64 = 720.0;
-const HEIGHT: f64 = 52.0;
-const GAP: f64 = 6.0;
+const HEIGHT: f64 = 50.0;
 const MAX_MENU: f64 = 216.0;
 
 /// While the dialog may be open or the panel is shown.
@@ -236,12 +235,13 @@ fn find_dialog(image: &Capture, scale: f64) -> Option<Rect> {
     })
 }
 
-/// Where the panel goes: under the dialog, exactly as wide.
+/// Where the panel goes: against the dialog, exactly as wide, as if it was its
+/// lower part.
 fn place(dialog: Rect, scale: f64, menu: f64) -> Rect {
     let px = |length: f64| (length * scale).round() as i32;
     Rect {
         x: dialog.x,
-        y: dialog.y + dialog.height + px(GAP),
+        y: dialog.y + dialog.height,
         width: dialog.width,
         height: px(HEIGHT + menu),
     }
@@ -443,6 +443,8 @@ struct Watcher {
     front: (isize, Option<PathBuf>),
     /// When the pointer was last on the client's close button.
     closing: Option<Instant>,
+    /// The client was covered or left while its dialog was open.
+    left: Option<isize>,
     /// The dialog the panel is joined to, and the client's scale.
     dialog: Option<(Rect, f64)>,
     create_at: Instant,
@@ -460,6 +462,7 @@ pub fn spawn(app: AppHandle, shared: Arc<Shared>) {
             seen: now,
             front: (0, None),
             closing: None,
+            left: None,
             dialog: None,
             create_at: now,
             sent: CompanionState::default(),
@@ -486,8 +489,17 @@ impl Watcher {
         if let Some(client) = &self.front.1 {
             self.client = Some((front, client.clone()));
             self.seen = Instant::now();
+            // Back to a client whose dialog was open: it probably still is.
+            if self.left.take() == Some(front) {
+                self.closing = Some(Instant::now());
+            }
         } else if front != 0 && !self.panel.as_ref().is_some_and(|panel| panel.window == front) {
-            self.client = None;
+            // Another window in front may leave the dialog in view, and the
+            // panel with it. follow_dialog tells when it does not.
+            match &self.client {
+                Some((window, _)) if self.dialog.is_some() => self.left = Some(*window),
+                _ => self.client = None,
+            }
         }
     }
 
@@ -632,8 +644,8 @@ mod tests {
     #[test]
     fn joins_the_dialog_and_grows_downward() {
         let dialog = Rect { x: 459, y: 293, width: 354, height: 131 };
-        assert_eq!(place(dialog, 1.0, 0.0), Rect { x: 459, y: 430, width: 354, height: 52 });
-        assert_eq!(place(dialog, 1.0, 180.0), Rect { x: 459, y: 430, width: 354, height: 232 });
+        assert_eq!(place(dialog, 1.0, 0.0), Rect { x: 459, y: 424, width: 354, height: 50 });
+        assert_eq!(place(dialog, 1.0, 180.0), Rect { x: 459, y: 424, width: 354, height: 230 });
     }
 
     #[test]

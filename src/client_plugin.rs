@@ -84,8 +84,6 @@ pub fn account_ref(token: &str, region: &str, account_id: &str) -> String {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Request {
-    /// The client is running with the plugin.
-    Hello,
     /// The accounts to list, except the one with this login name.
     Accounts { current: String },
     Switch { account: String },
@@ -200,7 +198,6 @@ fn check(head: &str, body: String, port: u16, token: Option<&str>) -> Result<(St
         return Err(401);
     }
     let request = match (method, path) {
-        ("POST", "/hello") => Request::Hello,
         ("POST", "/accounts") => Request::Accounts { current: body },
         ("POST", "/switch") => Request::Switch { account: body },
         _ => return Err(404),
@@ -282,7 +279,7 @@ mod tests {
         assert!(response.starts_with("HTTP/1.1 403"), "{response}");
         assert_eq!(seen, None);
         // Not installed.
-        let (response, seen) = exchange(None, request("POST", "/hello", ORIGIN, "", ""));
+        let (response, seen) = exchange(None, request("POST", "/accounts", ORIGIN, "", ""));
         assert!(response.starts_with("HTTP/1.1 404"), "{response}");
         assert_eq!(seen, None);
     }

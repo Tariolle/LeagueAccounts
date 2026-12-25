@@ -6,7 +6,7 @@
    One CSS pixel is one pixel of the client at 1280x720. */
 body { height: 100vh; background: #010a13; }
 
-.panel { position: relative; display: flex; flex-direction: column; height: 100vh; border: 2px solid; border-image: linear-gradient(to bottom, #463714, #785a28) 1; }
+.panel { position: relative; display: flex; flex-direction: column; height: 100vh; border: 2px solid; border-top: 0; border-image: linear-gradient(to bottom, #785a28, #785a28) 1; }
 .panel .btn { flex: none; align-self: center; height: 32px; margin: 8px 0; padding: 0 20px; font-size: 14px; white-space: nowrap; }
 
 .list { flex: 1; min-height: 0; overflow-y: auto; }

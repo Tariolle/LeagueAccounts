@@ -40,13 +40,16 @@ async function username() {
 
 const CSS = `
 .la-switch { display: flex; flex-direction: column; align-items: center; padding: 0 20px 38px; }
-.la-list { width: 100%; max-height: 216px; margin-top: 14px; overflow-y: auto; border-top: 1px solid #1e2328; }
-.la-row { display: flex; align-items: center; box-sizing: border-box; width: 100%; height: 36px; padding: 0 12px; border: 0; border-bottom: 1px solid #1e2328; background: none; color: #cdbe91; font: 13px var(--font-body); text-align: left; cursor: pointer; }
+.la-list { width: 100%; max-height: 0; opacity: 0; visibility: hidden; overflow-y: auto; transition: max-height 0.22s ease-out, margin-top 0.22s ease-out, opacity 0.18s, visibility 0s 0.22s; }
+.la-open .la-list { max-height: 216px; margin-top: 14px; opacity: 1; visibility: visible; transition-delay: 0s; }
+.la-row { display: flex; align-items: center; gap: 10px; box-sizing: border-box; width: 100%; height: 36px; padding: 0 12px; border: 0; border-top: 1px solid #1e2328; background: none; color: #cdbe91; font: 13px var(--font-body); text-align: left; cursor: pointer; }
 .la-row:hover, .la-row:focus-visible { outline: 0; background: linear-gradient(90deg, #1e2328, rgba(30, 35, 40, 0.4)); color: #f0e6d2; }
 .la-row[disabled] { opacity: 0.5; pointer-events: none; }
+.la-crest { flex: none; width: 22px; height: 22px; object-fit: contain; }
 .la-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.la-rank { margin-left: 10px; color: #a09b8c; font-size: 12px; white-space: nowrap; }
+.la-rank { color: #a09b8c; font-size: 12px; white-space: nowrap; }
 .la-message { margin: 12px 0 0; color: #a09b8c; font: 12px/1.35 var(--font-body); text-align: center; }
+@media (prefers-reduced-motion: reduce) { .la-list { transition: none; } }
 `;
 
 function element(tag, className, text) {
@@ -56,42 +59,68 @@ function element(tag, className, text) {
   return node;
 }
 
-async function extend(content) {
-  const answer = await ask("/accounts", await username());
-  if (answer?.status !== 200 || !answer.data.accounts.length || !content.isConnected) return;
-  const { accounts, labels } = answer.data;
+/** The client's own small rank crest. */
+function crest(tier) {
+  const image = element("img", "la-crest");
+  image.alt = "";
+  image.addEventListener("error", () => { image.style.visibility = "hidden"; });
+  image.src = `/fe/lol-static-assets/ranked-mini-crests/${/^[a-z]+$/.test(tier) ? tier : "unranked"}.svg`;
+  return image;
+}
 
+// Kept ready, so that the button opens with the dialog instead of after it.
+let latest = null;
+
+async function refresh() {
+  const answer = await ask("/accounts", await username());
+  latest = answer?.status === 200 && answer.data.accounts.length ? answer.data : null;
+  return latest;
+}
+
+function extend(content) {
   const root = element("div", "la-switch");
   // The client's own button element, so it looks and sounds like the others.
-  const button = element("lol-uikit-flat-button", "", labels.switch);
+  const button = element("lol-uikit-flat-button");
   const list = element("div", "la-list");
   const message = element("p", "la-message");
-  list.hidden = message.hidden = true;
+  message.hidden = true;
   root.append(button, list, message);
   // The dialog handles Enter and clicks itself.
   for (const type of ["click", "keydown", "mousedown", "mouseup"]) root.addEventListener(type, (event) => event.stopPropagation());
+  button.addEventListener("click", () => root.classList.toggle("la-open"));
 
-  const rows = accounts.map((account) => {
-    const row = element("button", "la-row");
-    row.type = "button";
-    row.append(element("span", "la-name", account.name), element("span", "la-rank", account.rank));
-    row.addEventListener("click", () => void change(account.id));
-    return row;
-  });
-  list.append(...rows);
-  button.addEventListener("click", () => { list.hidden = !list.hidden; });
+  let shown = "";
+  function show(data) {
+    if (!data) return root.remove();
+    const next = JSON.stringify(data);
+    // Drawing the same list again could swallow a click.
+    if (next === shown) return;
+    shown = next;
+    button.textContent = data.labels.switch;
+    list.replaceChildren(...data.accounts.map((account) => {
+      const row = element("button", "la-row");
+      row.type = "button";
+      row.append(crest(account.tier), element("span", "la-name", account.name), element("span", "la-rank", account.rank));
+      row.addEventListener("click", () => void change(account.id, data.labels));
+      return row;
+    }));
+    if (!root.isConnected) content.append(root);
+  }
 
-  async function change(id) {
-    for (const row of rows) row.disabled = true;
+  async function change(id, labels) {
+    const lock = (locked) => { for (const row of list.children) row.disabled = locked; };
+    lock(true);
     message.hidden = true;
     const result = await ask("/switch", id);
     // The app now closes this client. Anything else is explained here.
     if (result?.status === 200) return;
     message.textContent = labels[result?.data?.error] ?? labels.failed;
     message.hidden = false;
-    for (const row of rows) row.disabled = false;
+    lock(false);
   }
-  content.append(root);
+
+  if (latest) show(latest);
+  void refresh().then((data) => { if (content.isConnected) show(data); });
 }
 
 export function load() {
@@ -104,13 +133,12 @@ export function load() {
       if (seen.has(block)) continue;
       seen.add(block);
       const content = block.closest(".dialog-content") ?? block.parentElement;
-      if (content) void extend(content);
+      if (content) extend(content);
     }
   };
   new MutationObserver(look).observe(document.documentElement, { childList: true, subtree: true });
   look();
-  // Tells the app that this client has the button, so it does not add its own.
-  const hello = () => void ask("/hello");
-  hello();
-  setInterval(hello, 30000);
+  // Also tells the app that this client has the button, so it does not add its own.
+  void refresh();
+  setInterval(() => void refresh(), 30000);
 }

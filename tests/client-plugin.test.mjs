@@ -9,7 +9,7 @@ const script = (await readFile(new URL("../src/client_plugin.js", import.meta.ur
 const CORS = { "access-control-allow-origin": "*", "access-control-allow-headers": "authorization, content-type" };
 const ACCOUNTS = {
   labels: { switch: "Changer de compte", inMatch: "Une partie est en cours", failed: "Une erreur est survenue" },
-  accounts: Array.from({ length: 9 }, (_, index) => ({ id: `id${index}`, name: index ? `Compte ${index}` : "<b>Nom</b>", rank: "Or II" })),
+  accounts: Array.from({ length: 9 }, (_, index) => ({ id: `id${index}`, name: index ? `Compte ${index}` : "<b>Nom</b>", rank: "Or II", tier: index ? "gold" : "" })),
 };
 const openDialog = () => {
   const modal = document.createElement("div");
@@ -52,20 +52,25 @@ test("League client plugin", { timeout: 60000 }, async t => {
     await t.test("adds the accounts to the quit dialog and asks for the one picked", async () => {
       const { page, sent, errors } = await open(url => url.port === "47654"
         && (url.pathname === "/accounts" ? [200, ACCOUNTS] : url.pathname === "/switch" ? [409, { error: "inMatch" }] : [200, {}]));
+      await page.waitForFunction(() => performance.getEntriesByType("resource").some(entry => entry.name.endsWith("/accounts")));
+      await new Promise(resolve => setTimeout(resolve, 100));
+      // The list is ready, so the button comes with the dialog.
       await page.evaluate(openDialog);
+      assert.ok(await page.evaluate(() => new Promise(resolve => setTimeout(() => resolve(Boolean(document.querySelector(".la-switch"))), 0))));
       const button = await page.waitForSelector(".la-switch lol-uikit-flat-button");
       assert.equal(await button.evaluate(el => el.textContent), "Changer de compte");
       assert.equal(await page.$eval(".la-list", el => el.offsetHeight), 0);
       await button.click();
+      await page.waitForFunction(() => document.querySelector(".la-list").offsetHeight >= 216);
       assert.equal(await page.$$eval(".la-row", rows => rows.length), 9);
-      assert.ok(await page.$eval(".la-list", el => el.offsetHeight > 200 && el.offsetHeight <= 217));
+      assert.match(await page.$eval(".la-row:nth-child(2) .la-crest", el => el.src), /ranked-mini-crests\/gold\.svg$/);
       // Names are text, whatever they contain.
       assert.equal(await page.$eval(".la-name", el => el.textContent), "<b>Nom</b>");
       await page.click(".la-row:nth-child(2)");
       await page.waitForSelector(".la-message:not([hidden])");
       assert.equal(await page.$eval(".la-message", el => el.textContent), "Une partie est en cours");
       assert.equal(await page.$eval(".la-row", el => el.disabled), false);
-      assert.deepEqual(sent.map(({ path, body }) => [path, body]), [["/hello", ""], ["/accounts", "main01"], ["/switch", "id1"]]);
+      assert.deepEqual(sent.map(({ path, body }) => [path, body]), [["/accounts", "main01"], ["/accounts", "main01"], ["/switch", "id1"]]);
       assert.ok(sent.every(({ token }) => token === "Bearer secret"));
       // The dialog's own handlers never see these clicks.
       assert.equal(await page.evaluate(() => window.dialogClicks), 0);
