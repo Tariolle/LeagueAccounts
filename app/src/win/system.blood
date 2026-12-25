@@ -58,6 +58,39 @@ pub fn open_path(path: str) -> bool needs { User, Mem } {
     User.open(0, verb, file, 0, 0, 1) > 32
 }
 
+/// Starts a program with these arguments, each kept whole.
+pub fn start_program(path: str, args: [str]) -> bool needs { User, Mem } {
+    let line = ""
+    for arg in args { if !line.is_empty() { line.push(" ") }; line.push(quoted(arg)) }
+    let pad = Pad.new(128 + (path.len() + line.len()) * 2)
+    defer Pad.close(move pad)
+    let (verb, file, rest) = (pad.wide("open"), pad.wide(path), pad.wide(line))
+    User.open(0, verb, file, rest, 0, 1) > 32
+}
+
+/// One argument the way Windows programs split them: quotes and the backslashes before them are
+/// escaped.
+pub fn quoted(arg: str) -> str {
+    let out = "\""
+    let slashes: u64 = 0
+    for i in 0..arg.len() {
+        let one = arg[i..i + 1].clone()
+        if one == "\\" { slashes += 1; continue }
+        for _ in 0..(if one == "\"" { slashes * 2 + 1 } else { slashes }) { out.push("\\") }
+        slashes = 0
+        out.push(one)
+    }
+    for _ in 0..slashes * 2 { out.push("\\") }
+    out.push("\"")
+    out
+}
+
+test "arguments keep their spaces, quotes and last backslashes" {
+    assert quoted("") == "\"\""
+    assert quoted("a\"b") == "\"a\\\"b\""
+    assert quoted("C:\\space path\\") == "\"C:\\space path\\\\\""
+}
+
 const CURRENT_USER: u64 = 0xFFFF_FFFF_8000_0001
 pub const LOCAL_MACHINE: u64 = 0xFFFF_FFFF_8000_0002
 const RUN: str = "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run"

@@ -1,0 +1,22 @@
+/// Other programs: finding them, starting them, and knowing when they end.
+namespace la.win
+
+pub shareable extern service Kernel {
+    fn open_process(access: u32, inherit: i32, process: u32) -> u64 = "OpenProcess";
+    fn process_of(handle: u64) -> u32 = "GetProcessId";
+    fn wait(handle: u64, ms: u32) -> u32 = "WaitForSingleObject";
+    fn close(handle: u64) -> i32 = "CloseHandle";
+}
+
+const SYNCHRONIZE: u32 = 0x0010_0000
+const LIMITED_INFORMATION: u32 = 0x1000
+
+/// Waits until a process ends. False when it takes too long.
+pub fn wait_for_exit(process: u64, ms: u32) -> bool needs { Kernel } {
+    let handle = Kernel.open_process(SYNCHRONIZE, 0, process.to_u32())
+    // Windows doesn't know it any more.
+    if handle == 0 { return true }
+    let ended = Kernel.wait(handle, ms) == 0
+    let _ = Kernel.close(handle)
+    ended
+}

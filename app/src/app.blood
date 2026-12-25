@@ -51,6 +51,8 @@ pub struct Desk {
     /// Whether the window is on screen.
     pub shown: bool = false
     pub quit: bool = false
+    /// Start the new version when the app closes, minimized or not.
+    pub restart: Option<bool> = .None
     /// Bring the window in front once it is on screen.
     pub raise: bool = false
     pub scale: u64 = 100
@@ -118,6 +120,10 @@ pub fn Desk.do_work(mut d: Desk, mut s: la.view.State, move work: la.view.Work) 
             if picked is .Some(.Some(path)) { la.Hub.ask(.Export { path: path.clone() }) }
         }
         .PasteMany => if la.win.clipboard_text() is .Some(text) { s.form.many = "${s.form.many}${text.replace("\r\n", "\n")}" }
+        .CheckUpdate => { s.update_shown = true; la.Hub.ask(.CheckUpdate { asked: true }) }
+        .InstallUpdate => la.Hub.ask(.InstallUpdate)
+        // The new window never comes in front of another program, a game in particular.
+        .RestartUpdate => if s.login.is_some() { s.toast_error("toast.updateInstallFailed", "login_busy") } else { la.Hub.ask(.RestartUpdate { minimized: la.win.User.foreground() != d.window }) }
         _ => {}
     }
 }
@@ -208,6 +214,12 @@ pub fn Desk.hear(mut d: Desk, mut s: la.view.State, news: la.News) needs { la.As
             s.draft.note = .Some((.Success, if detail.is_empty() { title } else { "$title $detail" }))
         }
         .Exported => { s.toast(.Success, s.say("toast.exported"), ""); s.draft.note = .Some((.Success, s.say("toast.exported"))) }
+        .Update { status, asked } => {
+            // Asked for: show the offer again even if it was closed.
+            if asked { let _ = s.update_closed.remove(status.key()) }
+            s.update = status.clone()
+        }
+        .Restart { minimized } => { d.restart = .Some(minimized); d.quit = true }
         .Failed { title, code } => {
             s.toast_error(title, code)
             if title == "toast.importFailed" || title == "toast.exportFailed" { s.draft.note = .Some((.Error, s.say(title))) }

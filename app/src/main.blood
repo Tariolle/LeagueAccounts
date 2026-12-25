@@ -6,9 +6,12 @@ const WIDE: (f32, f32) = (1440.0, 810.0)
 const LEAST: (f32, f32) = (980.0, 640.0)
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, la.win.User, la.win.Mem, la.win.CredApi, la.win.HttpApi } {
+    provide { std.sys.Host, la.win.User, la.win.Mem, la.win.Kernel, la.win.CredApi, la.win.HttpApi } {
         let args = std.os.args()
         let at_startup = args.contains("--autostart")
+        // After an update: the previous version closes first.
+        let previous = previous_process(args)
+        if previous is .Some(process) { let _ = la.win.wait_for_exit(process, 30_000) }
         if !la.win.only_copy(at_startup) { return 0 }
         let roaming = std.sys.Env.var_non_empty("APPDATA") ?? "."
         let folder = "$roaming\\LeagueAccounts"
@@ -16,7 +19,12 @@ pub fn main() -> u8 {
         provide { Log.File("$folder\\logs", session, MAX_LOG_BYTES), Vault.Windows, Http.Windows, Renewals.Live, Hub.Windows } {
             provide { Assets.Program, ui.WindowHost, ui.desktop.Host.Live, std.tasks.PoolTasks } {
                 Log.record(.SessionStarted, .None)
-                let code = start(folder, at_startup)
+                let program = (try std.sys.Process.self_path()).ok() ?? ""
+                let paths = InstallPaths.of(program)
+                clean_up(paths, previous.is_some())
+                if previous.is_some() { Log.record(.UpdateRestarted, .None) }
+                let (code, restart) = start(folder, program, at_startup, args.contains(MINIMIZED))
+                if restart is .Some(minimized) && !la.win.start_program(program, restart_args(args, std.sys.Process.pid().to_u64(), minimized)) { Log.record(.UpdateFailed, .Other) }
                 Log.record(if code == 0 { .SessionEnded } else { .AppRunFailed }, if code == 0 { .None } else { .Other })
                 code
             }
@@ -24,7 +32,8 @@ pub fn main() -> u8 {
     }
 }
 
-fn start(folder: str, at_startup: bool) -> u8 needs {
+/// Answers the exit code, and whether to start the new version, minimized or not.
+fn start(folder: str, program: str, at_startup: bool, minimized: bool) -> (u8, Option<bool>) needs {
     Hub, Assets, Vault, Http, Renewals, Log, la.win.User, la.win.Mem, ui.WindowHost, ui.desktop.Host
     std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Process, std.tasks.Tasks
 } {
@@ -32,7 +41,13 @@ fn start(folder: str, at_startup: bool) -> u8 needs {
     // A file that can't be read is said in the window, and never written over.
     accounts.load() catch { Fault { .. } => () }
     let settings = Settings.load("$folder\\settings.json")
-    let program = (try std.sys.Process.self_path()).ok() ?? ""
+    // The version that was installed is older than its release said: installing it again would
+    // restart into the same program forever.
+    if installed_target(InstallPaths.of(program)) is .Some(target) && is_newer(target, VERSION) && settings.mislabeled_release != .Some(target.clone()) {
+        Log.record(.UpdateFailed, .VersionMismatch)
+        settings.mislabeled_release = .Some(target)
+        settings.save("$folder\\settings.json") catch { Fault { .. } => () }
+    }
     let state = la.view.State { accounts: accounts.list.clone(), load_failed: accounts.load_failed, settings: settings.clone(), now: now_ms() }
     let prefs = "$folder\\interface.json"
     la.app.Prefs.load(prefs).apply(mut state)
@@ -43,14 +58,14 @@ fn start(folder: str, at_startup: bool) -> u8 needs {
     if chosen.is_none() { state.draft.language = lang; state.dialogs.push(.Welcome) }
     if !Log.healthy() { state.toast(.Info, state.say("toast.noLogging"), state.say("toast.noLoggingText")) }
     let hidden = at_startup && settings.start_minimized
-    let core = Mutex.new(Core { accounts, settings, settings_path: "$folder\\settings.json", program })
-    let code: u8 = 0
+    let core = Mutex.new(Core { accounts, settings, settings_path: "$folder\\settings.json", program: program.clone() })
+    let result: (u8, Option<bool>) = (0, .None)
     scope {
         let clock = fork { keep_time(core) }
         let one = fork { work(core) }
         let two = fork { work(core) }
         let three = fork { work(core) }
-        code = window(mut state, prefs, hidden)
+        result = window(mut state, prefs, if hidden { .Hidden } else if minimized { .Minimized } else { .Shown })
         Hub.stop()
         Renewals.stop()
         std.tasks.Task.join_ok(move clock)
@@ -59,7 +74,7 @@ fn start(folder: str, at_startup: bool) -> u8 needs {
         std.tasks.Task.join_ok(move three)
     }
     let _ = Mutex.into_inner(move core)
-    code
+    result
 }
 
 /// Puts the fonts where Windows can open them, and names them for the window.
@@ -95,8 +110,11 @@ fn own_window() -> u64 needs { la.win.User, la.win.Mem, std.sys.Process } {
     }
 }
 
-/// Shows the window until the app is closed. Answers the exit code.
-fn window(mut state: la.view.State, prefs: str, hidden: bool) -> u8 needs {
+@derive(Copy, Eq)
+enum Opening { Shown, Minimized, Hidden }
+
+/// Shows the window until the app is closed.
+fn window(mut state: la.view.State, prefs: str, opening: Opening) -> (u8, Option<bool>) needs {
     Hub, Assets, Log, la.win.User, la.win.Mem, ui.WindowHost, ui.desktop.Host, std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Process
 } {
     let r = ui.app.Runner.open<u64, la.view.Msg>()
@@ -130,7 +148,7 @@ fn window(mut state: la.view.State, prefs: str, hidden: bool) -> u8 needs {
         state.now = now_ms()
         if desk.window == 0 {
             desk.window = own_window()
-            if desk.window == 0 { return 1 }
+            if desk.window == 0 { return (1, .None) }
             la.win.take_frame(desk.window)
             desk.scale = state.settings.ui_scale
             la.win.set_scale(desk.window, desk.scale, (LEAST.0.to_f64(), LEAST.1.to_f64()), .Some((WIDE.0.to_f64(), WIDE.1.to_f64())))
@@ -138,6 +156,7 @@ fn window(mut state: la.view.State, prefs: str, hidden: bool) -> u8 needs {
             tray = la.win.tray(desk.window, true)
             Hub.window_is(desk.window)
             Hub.ask(.ReadSettings { open: false })
+            Hub.ask(.Opened)
         }
         let before = state.toast_ids
         let changed = false
@@ -189,7 +208,7 @@ fn window(mut state: la.view.State, prefs: str, hidden: bool) -> u8 needs {
         if zoomed != state.maximized { state.maximized = zoomed; changed = true }
         state.tick()
         if state.toast_ids != before { changed = true }
-        if !ready { ready = true; if !hidden { heard = heard | la.win.HEARD_OPEN } }
+        if !ready { ready = true; if opening == .Shown { heard = heard | la.win.HEARD_OPEN }; if opening == .Minimized { desk.shown = true; let _ = la.win.User.show(desk.window, 7) } }
         if heard & (la.win.HEARD_OPEN | la.win.HEARD_SECOND) != 0 {
             desk.shown = true
             changed = true
@@ -204,5 +223,5 @@ fn window(mut state: la.view.State, prefs: str, hidden: bool) -> u8 needs {
         let _ = la.win.User.show(desk.window, 0)
         Hub.window_is(0)
     }
-    0
+    (0, desk.restart)
 }

@@ -46,6 +46,13 @@ fn carry_out(core: Mutex<Core>, move job: Job) needs { Hub, la.win.User, la.win.
         }
         .Import { path } => import_from(core, path)
         .Export { path } => export_to(core, path)
+        .CheckUpdate { asked } => check_update(core, asked)
+        .InstallUpdate => install_update(core)
+        .RestartUpdate { minimized } => restart_update(core, minimized)
+        .Opened => {
+            let program = core.with { mut c => c.program.clone() }
+            mark_healthy(InstallPaths.of(program)) catch { std.sys.IoError { kind, .. } => Log.record(.UpdateFailed, Reason.of_io(kind)) }
+        }
     }
 }
 
@@ -268,6 +275,102 @@ pub fn keep_time(core: Mutex<Core>) needs { Hub, la.win.User, la.win.Mem, Log, s
         let wall = now_ms()
         let due = core.with { mut c => !c.refreshing && !c.accounts.list.is_empty() && c.settings.next_refresh_at() is .Some(at) && wall >= at }
         if due { Hub.ask(.Refresh { mode: .Auto }) }
+        let check = core.with { mut c => c.settings.auto_update && !c.updating && c.update.phase != .Ready && c.update.phase != .Restarting && now >= c.check_at }
+        if check { Hub.ask(.CheckUpdate { asked: false }) }
     }
     wipe_password(core, 0)
+}
+
+const CHECK_EVERY_MS: u64 = 21_600_000
+/// After a check that failed, such as before the PC is online.
+const CHECK_AGAIN_MS: u64 = 900_000
+
+fn show_update(core: Mutex<Core>, asked: bool) needs { Hub } { let status = core.with { mut c => c.update.clone() }; Hub.tell(.Update { status, asked }) }
+
+fn set_phase(core: Mutex<Core>, phase: la.view.UpdatePhase) needs { Hub } { core.with { mut c => c.update.phase = phase }; show_update(core, false) }
+
+/// Looks for a newer version, and offers it. Nothing is downloaded yet.
+fn check_update(core: Mutex<Core>, asked: bool) needs { Hub, Http, Log, std.sys.Clock } {
+    let free = core.with { mut c =>
+        if c.updating || c.update.phase == .Ready || c.update.phase == .Restarting { return false }
+        c.updating = true
+        true
+    }
+    if !free { show_update(core, asked); return }
+    set_phase(core, .Checking)
+    let found: Result<Option<Release>, Reason> = try { Result<Option<Release>, Reason>.Ok(latest_release()?) } catch { Fault { reason } => .Err(reason) }
+    let now = std.sys.Clock.now() / 1_000_000
+    match move found {
+        .Ok(latest) => core.with { mut c =>
+            c.updating = false
+            c.check_at = now + CHECK_EVERY_MS
+            c.download = .None
+            c.update = la.view.UpdateView { phase: .UpToDate }
+            if latest is .Some(release) {
+                let newer = is_newer(release.version, VERSION)
+                // A release that turned out to be an older program is only offered as a link.
+                let installable = newer && release.executable.is_some() && c.settings.mislabeled_release != .Some(release.version.clone())
+                c.update = la.view.UpdateView { phase: if newer { .Available } else { .UpToDate }, version: release.version.clone(), url: release.url.clone(), installable }
+                if installable { c.download = release.executable.clone() }
+            }
+        }
+        .Err(reason) => {
+            Log.record(.UpdateCheckFailed, reason)
+            core.with { mut c => c.updating = false; c.check_at = now + CHECK_AGAIN_MS; c.update.phase = .Idle }
+            if asked { Hub.tell(.Failed { title: "toast.updateFailed", code: "" }) }
+        }
+    }
+    show_update(core, asked)
+}
+
+/// Downloads the version on offer and puts it in place.
+fn install_update(core: Mutex<Core>) needs { Hub, Http, Log, std.sys.Fs, std.sys.Clock } {
+    let wanted: Option<(Download, str)> = core.with { mut c =>
+        if c.updating || c.update.phase != .Available && c.update.phase != .Failed || !c.update.installable { return .None }
+        let .Some(download) = c.download.clone() else { return .None }
+        c.updating = true
+        c.update.phase = .Downloading
+        c.update.received = 0
+        c.update.total = download.size
+        .Some((download, c.program.clone()))
+    }
+    let .Some((download, program)) = wanted else { Hub.tell(.Failed { title: "toast.updateInstallFailed", code: "update_not_ready" }); return }
+    show_update(core, false)
+    let paths = InstallPaths.of(program)
+    let failed: Option<(Event, Reason)> = try { fetch_update(core, download, paths)?; .None } catch {
+        Fault { reason } => .Some((if reason == .Checksum { Event.UpdateVerificationFailed } else { Event.UpdateFailed }, reason))
+        std.sys.IoError { kind, .. } => .Some((Event.UpdateFailed, Reason.of_io(kind)))
+    }
+    if failed is .Some((event, reason)) {
+        Log.record(event, reason)
+        // Keep the download if the program itself could not be put back.
+        if (try std.sys.Fs.exists(paths.exe)).ok() == .Some(true) { try { std.sys.Fs.remove(paths.staged)? } catch { std.sys.IoError { .. } => () } }
+    } else { Log.record(.UpdateInstalled, .None) }
+    core.with { mut c => c.updating = false }
+    set_phase(core, if failed.is_some() { .Failed } else { .Ready })
+}
+
+fn fetch_update(core: Mutex<Core>, download: Download, paths: InstallPaths) needs { Hub, Http, Log, std.sys.Fs, std.sys.Clock } fails { Fault, std.sys.IoError } {
+    // Fails now rather than after the download when the folder can't be written.
+    std.sys.Fs.write(paths.staged, [])?
+    let whole: Vec<u8> = []
+    while whole.len() < download.size {
+        if Hub.stopping() { fail Fault.of(.Cancelled) }
+        let received = download_part(download, mut whole)?
+        core.with { mut c => c.update.received = received }
+        show_update(core, false)
+    }
+    std.sys.Fs.write(paths.staged, whole)?
+    Log.record(.UpdateDownloaded, .None)
+    // The bytes on disk are the ones that will run.
+    if sha256_hex(std.sys.Fs.read(paths.staged)?) != download.sha256 { fail Fault.of(.Checksum) }
+    let version = core.with { mut c => c.update.version.clone() }
+    swap(paths, version)?
+}
+
+fn restart_update(core: Mutex<Core>, minimized: bool) needs { Hub } {
+    let ready = core.with { mut c => c.update.phase == .Ready }
+    if !ready { Hub.tell(.Failed { title: "toast.updateInstallFailed", code: "update_not_ready" }); return }
+    set_phase(core, .Restarting)
+    Hub.tell(.Restart { minimized })
 }

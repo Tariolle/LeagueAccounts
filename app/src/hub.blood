@@ -17,6 +17,12 @@ pub enum Job {
     SaveLanguage { lang: Lang }
     Import { path: str }
     Export { path: str }
+    /// `asked`: from Settings, so say when it fails.
+    CheckUpdate { asked: bool }
+    InstallUpdate
+    RestartUpdate { minimized: bool }
+    /// The window is open: this version works.
+    Opened
 }
 
 pub enum News {
@@ -41,6 +47,9 @@ pub enum News {
     LanguageSaved { settings: Settings, lang: Lang }
     Imported { added: u64, skipped: u64 }
     Exported
+    Update { status: la.view.UpdateView, asked: bool }
+    /// Close, then start the new version.
+    Restart { minimized: bool }
     /// Something failed outside of a form.
     Failed { title: str, code: str }
 }
@@ -53,6 +62,13 @@ pub struct Core {
     pub program: str
     /// Every rank is being read.
     pub refreshing: bool = false
+    pub update: la.view.UpdateView = la.view.UpdateView {}
+    /// The program of the version on offer.
+    pub download: Option<Download> = .None
+    /// An update is being looked for or installed.
+    pub updating: bool = false
+    /// When to look for one again, on the clock that never goes back.
+    pub check_at: u64 = 0
     /// The password last copied, until it is wiped.
     pub copied: Option<(str, u64)> = .None
 }
