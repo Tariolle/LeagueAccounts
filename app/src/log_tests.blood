@@ -11,6 +11,13 @@ test "a log line holds only fixed words" {
     }
 }
 
+test "the log tells when the client has loaded the button" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        provide { Log.File("/logs", log_session(12, 34), MAX_LOG_BYTES) } { Log.record(.ClientButtonLoaded, .None) }
+        assert std.sys.Fs.read_text("/logs/leagueaccounts-00000000000000000012-34-000000.log")?.contains(" INFO event=client_button_loaded reason=none ")
+    }
+}
+
 test "logs split at their size limit and only the newest are kept" {
     provide { std.sys.MemFs, std.sys.Clock.Test } {
         std.sys.Fs.make_dir_all("/logs")?

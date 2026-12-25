@@ -107,7 +107,7 @@ priv fn Event.code(e: Event) -> str {
         .ClientButtonBroken => "client_button_broken"
         .ClientButtonRefused => "client_button_refused"
         .ClientButtonFailed => "client_button_failed"
-        .ClientButtonLoaded => "INFO"
+        .ClientButtonLoaded => "client_button_loaded"
     }
 }
 

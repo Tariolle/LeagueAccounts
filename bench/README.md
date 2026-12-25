@@ -19,7 +19,7 @@ Ryzen 7 7840HS, Radeon 780M and RTX 4070 Laptop, 15.3 GB of memory, Windows 11. 
 | Work at rest, window hidden ³ | 332 | **4.8** |
 | Work at rest, countdown on screen ³ | 348 | **11.9** |
 
-¹ The time until the interface is drawn is left out: the measurement could not tell it from what was behind the window. Before `7161676`, Blood took 2.95 s, two of them waiting for an event that never came. About half a second still passes between the app being ready and its window showing, only with a graphics card.\
+¹ The time until the interface is drawn is left out: the measurement could not tell it from what was behind the window. Before `7161676`, Blood took 2.95 s, two of them waiting for an event that never came. Most of what was left went into copying the pictures to the graphics card one by one. Commit `2db9311` copies them together: on the same laptop its window appears in 0.51 s (middle of three starts, by the times that a build made for this wrote down itself), of which 0.17 s is Windows starting the graphics card. The other figures were not measured again.\
 ² Private working set, all processes together.\
 ³ Million processor cycles per second. Windows' percentages are too coarse for this little work.
 

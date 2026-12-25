@@ -31,20 +31,6 @@ jobs:
       - name: Build and test
         shell: pwsh
         run: ./scripts/build.ps1 -Test
-      - name: Build that times its opening
-        shell: pwsh
-        run: |
-          $work = "$env:TEMP/leagueaccounts-build"
-          python scripts/trace.py "$work/ws"
-          $null = New-Item trace -ItemType Directory
-          $out = "$PWD/trace/LeagueAccounts.exe"; $root = $PWD
-          Set-Location "$work/ws"
-          blood build la.main -o $out
-          & "$work/pack.exe" $out "$root/app/assets" "$root/app/icon.ico"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: LeagueAccounts-trace
-          path: trace/LeagueAccounts.exe
       # The two scripts that run inside Riot's own clients.
       - name: Test the clients' scripts
         shell: pwsh
