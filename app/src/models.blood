@@ -1,0 +1,237 @@
+/// The accounts file's records. Field names and defaults match the versions written in Rust, so
+/// either version reads the other's file.
+namespace la
+
+/// One League account tracked by the application.
+@derive(std.Json, Eq)
+pub struct Account {
+    pub account_id: str
+    pub name: str
+    /// Set only when both OP.GG profiles report that the saved Riot ID is missing.
+    pub riot_id_not_found: bool = false
+    /// The region's saved value, such as `euw`. (`region` is a keyword in Blood.)
+    @std.Json(rename: "region")
+    pub server: str
+    pub region_display: str
+    /// Never written to the accounts file (see `Account.to_file`): it lives in Windows Credential
+    /// Manager and is only held here while the app runs.
+    @std.Json(omit_empty: true)
+    pub password: str = ""
+    pub description: str = ""
+    pub tier: str = "Unranked"
+    pub division: str = ""
+    pub lp: str = ""
+    pub level: str = ""
+    pub reached_last_season: str = "N/A"
+    pub finished_last_season: str = "N/A"
+    /// Teamfight Tactics standing of the same Riot account.
+    pub tft: TftRank = TftRank {}
+    /// League's source freshness; TFT has its own independent fetch state.
+    pub rank_provenance: Option<RankProvenance> = .None
+    pub tft_provenance: Option<RankProvenance> = .None
+    /// Product locale the game should start in, whatever the region. `.None` leaves Riot's choice.
+    @std.Json(omit_empty: true)
+    pub locale: Option<str> = .None
+    /// Skip Riot's "update your profile" step at sign-in, which blocks VN accounts.
+    pub skip_profile_update: bool = false
+    /// League suspension Riot reported at the last sign-in through the app.
+    @std.Json(omit_empty: true)
+    pub ban: Option<Ban> = .None
+    /// Whether Riot reported a verified phone number, which Clash needs. `.None`: not checked yet.
+    @std.Json(omit_empty: true)
+    pub phone_verified: Option<bool> = .None
+    /// Rank decay the League client last reported for this account.
+    @std.Json(omit_empty: true)
+    pub decay: Option<Decay> = .None
+}
+
+/// Identifies an account: the same Riot username can exist in two regions.
+@derive(Eq, Hash)
+pub struct AccountKey {
+    pub account_id: str
+    pub server: str
+}
+
+pub fn Account.key(a: Account) -> AccountKey {
+    AccountKey { account_id: a.account_id.clone(), server: a.server.clone() }
+}
+
+/// The account as the file stores it: without its password.
+pub fn Account.to_file(a: Account) -> Account { Account { password: "", ..a.clone() } }
+
+/// A League suspension read from Riot's account information.
+@derive(Copy, Eq, std.Json)
+pub struct Ban {
+    /// Unix milliseconds when the suspension ends; `.None` when permanent.
+    pub until: Option<u64> = .None
+}
+
+pub fn Ban.active(b: Ban, now_ms: u64) -> bool {
+    match b.until { .Some(until) => until > now_ms, .None => true }
+}
+
+/// When the signed-in League client reported a queue's banked days.
+@derive(Copy, Eq, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct DecayObservation {
+    /// Unix milliseconds the countdown starts from: when the client first reported these banked
+    /// days, or a ranked game since.
+    pub read_at: u64
+    /// When the client last reported these banked days; 0 in older saves.
+    pub seen_at: u64 = 0
+    /// Ranked Solo/Duo and Flex games played at the time of this reading.
+    pub games: Option<u32> = .None
+}
+
+pub fn DecayObservation.games_played_before(o: DecayObservation, later: DecayObservation) -> bool {
+    if o.games is .Some(before) && later.games is .Some(after) { before != after } else { false }
+}
+
+/// Banked days before each ranked queue starts losing LP to inactivity.
+@derive(Copy, Eq, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct Decay {
+    /// The observation both queues share, or Solo/Duo's when they were last read separately.
+    @std.Json(flatten: true)
+    pub observation: DecayObservation
+    pub solo: Option<u32> = .None
+    pub flex: Option<u32> = .None
+    /// How many days the Flex rank can keep losing LP before it surely drops below Diamond.
+    /// Nothing but the client reports a Flex rank, so the count isn't trusted after that.
+    pub flex_decay_limit: Option<u32> = .None
+    /// Flex's own observation when it differs from Solo/Duo's.
+    @std.Json(omit_empty: true)
+    pub flex_observation: Option<DecayObservation> = .None
+}
+
+pub fn Decay.flex_seen(d: Decay) -> DecayObservation { d.flex_observation ?? d.observation }
+
+/// Ranked TFT standing: the current set and the previous set's final rank.
+@derive(Eq, std.Json)
+pub struct TftRank {
+    pub tier: str = "Unranked"
+    pub division: str = ""
+    pub lp: str = ""
+    pub last_set: str = "N/A"
+}
+
+pub fn TftRank.error() -> TftRank { TftRank { tier: "Error", last_set: "..." } }
+
+@derive(Copy, Eq, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum Freshness { Fresh, Stale, Unknown }
+
+@derive(Copy, Eq, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum RankFetchError {
+    ProfileNotFound
+    RateLimited
+    ProviderUnavailable
+    ParsingFailed
+    Forbidden
+    Timeout
+    RenewalFailed
+}
+
+@derive(Eq, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct RankProvenance {
+    pub source: str = ""
+    /// Unix milliseconds; never fetch time in place of the source's own update time.
+    pub fetched_at: Option<u64> = .None
+    pub source_updated_at: Option<u64> = .None
+    pub freshness: Freshness = .Unknown
+    /// Unix milliseconds after which a fresh source turns stale.
+    pub fresh_until: Option<u64> = .None
+    pub renewal_attempted: bool = false
+    pub renewal_succeeded: bool = false
+    pub error: Option<RankFetchError> = .None
+}
+
+/// Values returned by the rank provider.
+@derive(Eq)
+pub struct RankInfo {
+    /// `.None` when a lookup cannot verify the Riot ID, for example after a timeout.
+    pub riot_id_not_found: Option<bool> = .None
+    pub tier: str = ""
+    pub division: str = ""
+    pub lp: str = ""
+    pub level: str = ""
+    pub reached_last_season: str = ""
+    pub finished_last_season: str = ""
+    /// `.None` when the TFT profile could not be fetched.
+    pub tft: Option<TftRank> = .None
+    pub provenance: Option<RankProvenance> = .None
+    pub tft_provenance: Option<RankProvenance> = .None
+}
+
+pub fn RankInfo.unranked() -> RankInfo {
+    RankInfo {
+        tier: "Unranked"
+        reached_last_season: "Unranked"
+        finished_last_season: "Unranked"
+        tft: .Some(TftRank {})
+    }
+}
+
+pub fn RankInfo.error() -> RankInfo {
+    RankInfo { tier: "Error", reached_last_season: "...", finished_last_season: "..." }
+}
+
+fn text_or(text: str, fallback: str) -> str {
+    if text.is_empty() { fallback.clone() } else { text.clone() }
+}
+
+/// Copies a fetch result into the account. League and TFT advance independently: a result whose
+/// source time is older than the saved one leaves that part alone, without discarding the other.
+pub fn RankInfo.apply_to(r: RankInfo, mut account: Account) {
+    // Accounts saved before provenance existed have a level from a past fetch.
+    let fetched_before = account.rank_provenance.is_some() || !account.level.is_empty()
+    let tft_fetched_before = fetched_before || account.tft_provenance.is_some()
+    if !source_is_older(r.provenance, account.rank_provenance) {
+        if r.riot_id_not_found is .Some(missing) { account.riot_id_not_found = missing }
+        // A failed request must not replace the last known standing with Unranked.
+        if r.tier != "Error" || r.riot_id_not_found == .Some(true) {
+            account.tier = text_or(r.tier, "Unranked")
+            account.division = r.division.clone()
+            account.lp = r.lp.clone()
+            account.level = r.level.clone()
+            account.reached_last_season = text_or(r.reached_last_season, "N/A")
+            account.finished_last_season = text_or(r.finished_last_season, "N/A")
+        } else if !fetched_before && (account.tier.is_empty() || account.tier == "Unranked") {
+            // No successful fetch yet: show an error rather than an invented standing.
+            account.tier = "Error"
+        }
+        account.rank_provenance = if r.tier == "Error" && r.provenance.is_none() {
+            .Some(provider_unavailable(account.rank_provenance))
+        } else {
+            r.provenance.clone()
+        }
+    }
+    if !source_is_older(r.tft_provenance, account.tft_provenance) {
+        if r.tft is .Some(tft) {
+            account.tft = tft.clone()
+        } else if !tft_fetched_before && account.tft.tier == "Unranked" {
+            account.tft = TftRank.error()
+        }
+        account.tft_provenance = if r.tft.is_none() && r.tft_provenance.is_none() {
+            .Some(provider_unavailable(account.tft_provenance))
+        } else {
+            r.tft_provenance.clone()
+        }
+    }
+}
+
+priv fn provider_unavailable(saved: Option<RankProvenance>) -> RankProvenance {
+    let base = saved.clone() ?? RankProvenance {}
+    RankProvenance { error: .Some(.ProviderUnavailable), freshness: .Stale, ..base }
+}
+
+/// True only when both sides publish an update time and the incoming one is earlier. Unknown
+/// times keep the rules above.
+priv fn source_is_older(incoming: Option<RankProvenance>, existing: Option<RankProvenance>) -> bool {
+    if incoming is .Some(new) && existing is .Some(old) {
+        if new.source_updated_at is .Some(a) && old.source_updated_at is .Some(b) { return a < b }
+    }
+    false
+}

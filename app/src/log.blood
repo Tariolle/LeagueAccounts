@@ -1,0 +1,482 @@
+/// Support logs built from an allowlist: only an `Event` and a `Reason` can reach the file.
+///
+/// Never add a free-form message, account field, error text, path or URL here. The file is made to
+/// be shared when asking for help.
+namespace la
+
+/// Fixed diagnostic events. No variant may carry user-controlled data.
+@derive(Copy, Eq)
+pub enum Event {
+    SessionStarted
+    SessionEnded
+    AppRunFailed
+    DataDirectoryFailed
+    AccountsLoadFailed
+    AccountsSaveFailed
+    AccountsSaveStopped
+    ImportFailed
+    ExportFailed
+    CredentialReadFailed
+    CredentialWriteFailed
+    CredentialDeleteFailed
+    RankClientFailed
+    RankFetchFailed
+    TftFetchFailed
+    SettingsSaveFailed
+    AutoRefreshStarted
+    RankRefreshStarted
+    RankRefreshCompleted
+    RankWorkerPanicked
+    ShortcutInstallFailed
+    ClipboardFailed
+    LoginStarted
+    LoginProgress
+    LoginWaiting
+    LoginCompleted
+    LoginFailed
+    AuthFailed
+    LoginCancelled
+    RiotRestoreFailed
+    /// Which step of the Riot renderer login failed, before `LoginFailed`.
+    RendererStepFailed
+    LogFolderOpenFailed
+    UpdateCheckFailed
+    UpdateDownloaded
+    UpdateVerificationFailed
+    UpdateInstalled
+    UpdateFailed
+    UpdateRestarted
+    Panic
+    HostsPatched
+    HostsRestored
+    // The button inside the League client.
+    ClientButtonOff
+    ClientButtonOn
+    ClientButtonBroken
+    ClientButtonRefused
+    ClientButtonFailed
+    /// The client is running with it.
+    ClientButtonLoaded
+}
+
+priv fn Event.code(e: Event) -> str {
+    match e {
+        .SessionStarted => "session_started"
+        .SessionEnded => "session_ended"
+        .AppRunFailed => "app_run_failed"
+        .DataDirectoryFailed => "data_directory_failed"
+        .AccountsLoadFailed => "accounts_load_failed"
+        .AccountsSaveFailed => "accounts_save_failed"
+        .AccountsSaveStopped => "accounts_save_stopped"
+        .ImportFailed => "import_failed"
+        .ExportFailed => "export_failed"
+        .CredentialReadFailed => "credential_read_failed"
+        .CredentialWriteFailed => "credential_write_failed"
+        .CredentialDeleteFailed => "credential_delete_failed"
+        .RankClientFailed => "rank_client_failed"
+        .RankFetchFailed => "rank_fetch_failed"
+        .TftFetchFailed => "tft_fetch_failed"
+        .SettingsSaveFailed => "settings_save_failed"
+        .AutoRefreshStarted => "auto_refresh_started"
+        .RankRefreshStarted => "rank_refresh_started"
+        .RankRefreshCompleted => "rank_refresh_completed"
+        .RankWorkerPanicked => "rank_worker_panicked"
+        .ShortcutInstallFailed => "shortcut_install_failed"
+        .ClipboardFailed => "clipboard_failed"
+        .LoginStarted => "login_started"
+        .LoginProgress => "login_progress"
+        .LoginWaiting => "login_waiting"
+        .LoginCompleted => "login_completed"
+        .LoginFailed => "login_failed"
+        .AuthFailed => "auth_failed"
+        .LoginCancelled => "login_cancelled"
+        .RiotRestoreFailed => "riot_restore_failed"
+        .RendererStepFailed => "renderer_step_failed"
+        .LogFolderOpenFailed => "log_folder_open_failed"
+        .UpdateCheckFailed => "update_check_failed"
+        .UpdateDownloaded => "update_downloaded"
+        .UpdateVerificationFailed => "update_verification_failed"
+        .UpdateInstalled => "update_installed"
+        .UpdateFailed => "update_failed"
+        .UpdateRestarted => "update_restarted"
+        .Panic => "panic"
+        .HostsPatched => "hosts_patched"
+        .HostsRestored => "hosts_restored"
+        .ClientButtonOff => "client_button_off"
+        .ClientButtonOn => "client_button_on"
+        .ClientButtonBroken => "client_button_broken"
+        .ClientButtonRefused => "client_button_refused"
+        .ClientButtonFailed => "client_button_failed"
+        .ClientButtonLoaded => "client_button_loaded"
+    }
+}
+
+priv fn Event.level(e: Event) -> str {
+    match e {
+        .SessionStarted
+        | .SessionEnded
+        | .LoginStarted
+        | .LoginProgress
+        | .LoginWaiting
+        | .LoginCompleted
+        | .LoginCancelled
+        | .RankRefreshStarted
+        | .RankRefreshCompleted
+        | .AutoRefreshStarted
+        | .UpdateDownloaded
+        | .UpdateInstalled
+        | .UpdateRestarted
+        | .ClientButtonOff
+        | .ClientButtonOn
+        | .ClientButtonRefused
+        | .ClientButtonLoaded => "INFO"
+        _ => "ERROR"
+    }
+}
+
+/// Safe categories, deliberately without raw messages or arbitrary codes.
+@derive(Copy, Eq)
+pub enum Reason {
+    RendererFailed
+    Retrying
+    // Renderer login steps, recorded with `Event::RendererStepFailed`.
+    RendererLockfile
+    RendererClientInfo
+    RendererSpawn
+    RendererExited
+    RendererTargetTimeout
+    RendererConnect
+    RendererInject
+    RendererFormCheck
+    RendererFormTimeout
+    RendererFill
+    RendererAutomationDetected
+    RendererFormNotReady
+    RendererScriptMissing
+    RendererBindingMissing
+    RendererBindingInvalid
+    RendererHandlersMissing
+    RendererValuesNotKept
+    RendererSubmit
+    RendererApiLost
+    RendererStatus
+    AuthRejected
+    AuthFailure
+    AuthServiceUnavailable
+    AuthOtherError
+    AuthRequestTimeout
+    AuthRequestException
+    AuthFormErrorBeforeRequest
+    AuthLoginUnknownBeforeRequest
+    AuthCaptchaError
+    AuthCaptchaExpired
+    AuthFormErrorAfterResponse
+    AuthFormErrorAfterSuccess
+    AuthFormErrorAfterMfa
+    CaptchaRejected
+    RiotClient
+    PreviousWindow
+    CloseLeague
+    OpenClient
+    AuthUnavailable
+    AuthStarting
+    AuthInteraction
+    AuthIdentityPending
+    SessionPending
+    SessionActionRequired
+    HostsPatchFailed
+    LoginFormReady
+    GameIdentityPending
+    GameProcessPending
+    LaunchPending
+    LaunchRejected
+    RegionChange
+    SignOut
+    Focus
+    Type
+    SignIn
+    LaunchGame
+    Updating
+    UpdateFailed
+    Done
+    SignedIn
+    Typed
+    AlreadySignedIn
+    ClientMissing
+    LaunchFailed
+    RiotElevated
+    RiotCloseFailed
+    SignOutFailed
+    SessionEnded
+    RegionFailed
+    TypingFailed
+    Cancelled
+    LeagueRunning
+    CloseFailed
+    GameLaunchFailed
+    AccountMismatch
+    AccountBanned
+    WorkerPanicked
+    None
+    PermissionDenied
+    NotFound
+    AlreadyExists
+    InvalidData
+    SaveFolder
+    SaveCreate
+    SaveWrite
+    SaveSync
+    SaveClose
+    SaveRename
+    Storage
+    CredentialStore
+    Timeout
+    Connection
+    Request
+    HttpUnauthorized
+    HttpForbidden
+    HttpNotFound
+    HttpRateLimited
+    HttpServer
+    HttpOther
+    ResponseBody
+    ProfileMissing
+    Checksum
+    VersionMismatch
+    HostsPatched
+    HostsRestored
+    LocaleApplied
+    LocaleRejected
+    LocaleUnavailable
+    Other
+}
+
+pub fn Reason.code(r: Reason) -> str {
+    match r {
+        .RendererFailed => "renderer_failed"
+        .Retrying => "retrying"
+        .RendererLockfile => "renderer_lockfile"
+        .RendererClientInfo => "renderer_client_info"
+        .RendererSpawn => "renderer_spawn"
+        .RendererExited => "renderer_exited"
+        .RendererTargetTimeout => "renderer_target_timeout"
+        .RendererConnect => "renderer_connect"
+        .RendererInject => "renderer_inject"
+        .RendererFormCheck => "renderer_form_check"
+        .RendererFormTimeout => "renderer_form_timeout"
+        .RendererFill => "renderer_fill"
+        .RendererAutomationDetected => "renderer_automation_detected"
+        .RendererFormNotReady => "renderer_form_not_ready"
+        .RendererScriptMissing => "renderer_script_missing"
+        .RendererBindingMissing => "renderer_binding_missing"
+        .RendererBindingInvalid => "renderer_binding_invalid"
+        .RendererHandlersMissing => "renderer_handlers_missing"
+        .RendererValuesNotKept => "renderer_values_not_kept"
+        .RendererSubmit => "renderer_submit"
+        .RendererApiLost => "renderer_api_lost"
+        .RendererStatus => "renderer_status"
+        .AuthRejected => "auth_rejected"
+        .AuthFailure => "auth_failure"
+        .AuthServiceUnavailable => "service_unavailable"
+        .AuthOtherError => "other_error"
+        .AuthRequestTimeout => "request_timeout"
+        .AuthRequestException => "request_exception"
+        .AuthFormErrorBeforeRequest => "form_error_before_request"
+        .AuthLoginUnknownBeforeRequest => "login_unknown_before_request"
+        .AuthCaptchaError => "captcha_error"
+        .AuthCaptchaExpired => "captcha_expired"
+        .AuthFormErrorAfterResponse => "form_error_after_response"
+        .AuthFormErrorAfterSuccess => "form_error_after_success"
+        .AuthFormErrorAfterMfa => "form_error_after_mfa"
+        .CaptchaRejected => "captcha_rejected"
+        .RiotClient => "riot_client"
+        .PreviousWindow => "previous_window"
+        .CloseLeague => "close_league"
+        .OpenClient => "open_client"
+        .AuthUnavailable => "auth_unavailable"
+        .AuthStarting => "auth_starting"
+        .AuthInteraction => "auth_interaction"
+        .AuthIdentityPending => "auth_identity_pending"
+        .SessionPending => "session_pending"
+        .SessionActionRequired => "session_action_required"
+        .HostsPatchFailed => "hosts_patch_failed"
+        .LoginFormReady => "login_form_ready"
+        .GameIdentityPending => "game_identity_pending"
+        .GameProcessPending => "game_process_pending"
+        .LaunchPending => "launch_pending"
+        .LaunchRejected => "launch_rejected"
+        .RegionChange => "region_change"
+        .SignOut => "sign_out"
+        .Focus => "focus"
+        .Type => "type"
+        .SignIn => "sign_in"
+        .LaunchGame => "launch_game"
+        .Updating => "updating"
+        .UpdateFailed => "update_failed"
+        .Done => "done"
+        .SignedIn => "signed_in"
+        .Typed => "typed"
+        .AlreadySignedIn => "already_signed_in"
+        .ClientMissing => "client_missing"
+        .LaunchFailed => "launch_failed"
+        .RiotElevated => "riot_elevated"
+        .RiotCloseFailed => "riot_close_failed"
+        .SignOutFailed => "sign_out_failed"
+        .SessionEnded => "session_ended"
+        .RegionFailed => "region_failed"
+        .TypingFailed => "typing_failed"
+        .Cancelled => "cancelled"
+        .LeagueRunning => "league_running"
+        .CloseFailed => "close_failed"
+        .GameLaunchFailed => "game_launch_failed"
+        .AccountMismatch => "account_mismatch"
+        .AccountBanned => "account_banned"
+        .WorkerPanicked => "worker_panicked"
+        .None => "none"
+        .PermissionDenied => "permission_denied"
+        .NotFound => "not_found"
+        .AlreadyExists => "already_exists"
+        .InvalidData => "invalid_data"
+        .SaveFolder => "save_folder"
+        .SaveCreate => "save_create"
+        .SaveWrite => "save_write"
+        .SaveSync => "save_sync"
+        .SaveClose => "save_close"
+        .SaveRename => "save_rename"
+        .Storage => "storage"
+        .CredentialStore => "credential_store"
+        .Timeout => "timeout"
+        .Connection => "connection"
+        .Request => "request"
+        .HttpUnauthorized => "http_unauthorized"
+        .HttpForbidden => "http_forbidden"
+        .HttpNotFound => "http_not_found"
+        .HttpRateLimited => "http_rate_limited"
+        .HttpServer => "http_server"
+        .HttpOther => "http_other"
+        .ResponseBody => "response_body"
+        .ProfileMissing => "profile_missing"
+        .Checksum => "checksum"
+        .VersionMismatch => "version_mismatch"
+        .HostsPatched => "hosts_patched"
+        .HostsRestored => "hosts_restored"
+        .LocaleApplied => "locale_applied"
+        .LocaleRejected => "locale_rejected"
+        .LocaleUnavailable => "locale_unavailable"
+        .Other => "other"
+    }
+}
+
+pub fn Reason.of_io(kind: std.sys.IoKind) -> Reason {
+    match kind {
+        .Denied => .PermissionDenied
+        .NotFound => .NotFound
+        .Exists => .AlreadyExists
+        .Invalid => .InvalidData
+        .TimedOut => .Timeout
+        _ => .Storage
+    }
+}
+
+/// How an operation of the app fails: with a category, never with text that could hold a secret.
+@derive(Copy, Eq)
+pub struct Fault { pub reason: Reason }
+
+pub fn Fault.of(reason: Reason) -> Fault { Fault { reason } }
+
+/// Where the app records what happened.
+pub shareable service Log {
+    fn record(event: Event, reason: Reason);
+    /// Whether the last line reached the file.
+    fn healthy() -> bool;
+    /// The folder the app offers to open; empty when there is none.
+    fn folder() -> str;
+}
+
+/// Tests, and an app whose log folder can't be created.
+pub layer Log.Null: Log {
+    fn record(_event: Event, _reason: Reason) {}
+    fn healthy() -> bool { false }
+    fn folder() -> str { "" }
+}
+
+pub const MAX_LOG_BYTES: u64 = 1_048_576
+const MAX_LOG_FILES: u64 = 20
+
+priv struct LogState {
+    folder: str
+    session: str
+    segment: u64
+    bytes: u64
+    max_bytes: u64
+    healthy: bool
+}
+
+/// One file per start of the app, split at `max_bytes`; the newest 20 are kept.
+pub layer Log.File(move folder: str, move session: str, max_bytes: u64): Log needs { std.sys.Fs, std.sys.Clock } {
+    let state: Shared<Mutex<LogState>> = open_log(folder, session, max_bytes)
+    fn record(event: Event, reason: Reason) {
+        let line = log_line(event, reason)
+        Shared.with_mutex(state) { mut s => s.append(line) }
+    }
+    fn healthy() -> bool { Shared.with_mutex(state) { mut s => s.healthy } }
+    fn folder() -> str { Shared.with_mutex(state) { mut s => s.folder.clone() } }
+}
+
+/// A session name such as `leagueaccounts-00000001766666666666-4242`.
+pub fn log_session(now_ms: u64, process: u64) -> str {
+    "leagueaccounts-${zero_pad(now_ms, 20)}-$process"
+}
+
+priv fn open_log(folder: str, session: str, max_bytes: u64) -> Shared<Mutex<LogState>> needs { std.sys.Fs } {
+    let healthy = try { std.sys.Fs.make_dir_all(folder)?; true } catch { std.sys.IoError { .. } => false }
+    prune_logs(folder)
+    Shared.new_mutex(LogState { folder: folder.clone(), session: session.clone(), segment: 0, bytes: 0, max_bytes, healthy })
+}
+
+priv fn log_line(event: Event, reason: Reason) -> str needs { std.sys.Clock } {
+    "unix_ms=${now_ms()} ${event.level()} event=${event.code()} reason=${reason.code()} app_version=$VERSION os=windows arch=x86_64\n"
+}
+
+priv fn LogState.append(mut s: LogState, line: str) needs { std.sys.Fs } {
+    if s.bytes > 0 && s.bytes + line.len() > s.max_bytes {
+        s.segment += 1
+        s.bytes = 0
+        prune_logs(s.folder)
+    }
+    let path = std.path.join(s.folder, "${s.session}-${zero_pad(s.segment, 6)}.log")
+    s.healthy = try { append_text(path, line)?; true } catch { std.sys.IoError { .. } => false }
+    s.bytes += line.len()
+}
+
+priv fn append_text(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let file = std.sys.Fs.open(path, .Append)?
+    defer std.sys.Fs.close_quiet(move file)
+    std.sys.Fs.write_all(file, text)?
+}
+
+/// Only the app's own numeric names; never an unrelated file.
+fn is_log_filename(name: str) -> bool {
+    if !name.starts_with("leagueaccounts-") || !name.ends_with(".log") { return false }
+    if name.len() < 19 { return false }
+    let middle = name[15..name.len() - 4].clone()
+    let parts = middle.split("-")
+    parts.len() == 3 && parts.all { part => !part.is_empty() && is_digits(part) }
+}
+
+pub fn is_digits(text: str) -> bool {
+    for i in 0..text.len() { if !std.text.is_ascii_digit(text.byte(i)) { return false } }
+    true
+}
+
+priv fn prune_logs(folder: str) needs { std.sys.Fs } {
+    let entries = try { std.sys.Fs.list(folder)? } catch { std.sys.IoError { .. } => [] }
+    let names: Vec<str> = []
+    for entry in entries { if is_log_filename(entry.name) { names.push(entry.name.clone()) } }
+    names.sort()
+    if names.len() <= MAX_LOG_FILES { return }
+    for name in names[..names.len() - MAX_LOG_FILES] {
+        // Another copy of the app may hold its file open.
+        try { std.sys.Fs.remove(std.path.join(folder, name))? } catch { std.sys.IoError { .. } => () }
+    }
+}

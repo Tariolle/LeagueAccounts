@@ -1,0 +1,89 @@
+/// A door for other programs on this computer: a port of 127.0.0.1 that takes one short HTTP
+/// request at a time.
+namespace la.win
+
+pub shareable extern service DoorApi {
+    fn start(version: u16, data: u64) -> i32 = "WSAStartup";
+    fn socket(family: i32, kind: i32, protocol: i32) -> u64 = "socket";
+    fn bind(socket: u64, address: u64, size: i32) -> i32 = "bind";
+    fn listen(socket: u64, waiting: i32) -> i32 = "listen";
+    fn accept(socket: u64, address: u64, size: u64) -> u64 = "accept";
+    fn receive(socket: u64, buffer: u64, size: i32, flags: i32) -> i32 = "recv";
+    fn send(socket: u64, data: u64, size: i32, flags: i32) -> i32 = "send";
+    fn set_option(socket: u64, level: i32, option: i32, value: u64, size: i32) -> i32 = "setsockopt";
+    fn finish(socket: u64, how: i32) -> i32 = "shutdown";
+    fn close(socket: u64) -> i32 = "closesocket";
+}
+
+const NO_SOCKET: u64 = 0xFFFF_FFFF_FFFF_FFFF
+const SOCKET_OPTIONS: i32 = 0xFFFF
+const RECEIVE_TIMEOUT: i32 = 0x1006
+const SEND_TIMEOUT: i32 = 0x1005
+
+/// Listens on the first of these ports that is free. Answers the door and its port.
+pub fn open_door(ports: [u64]) -> Option<(u64, u64)> needs { DoorApi, Mem } {
+    let pad = Pad.new(1024)
+    defer Pad.close(move pad)
+    if DoorApi.start(0x202, pad.reserve(408)) != 0 { return .None }
+    for port in ports {
+        let door = DoorApi.socket(2, 1, 6)
+        if door == NO_SOCKET { return .None }
+        let address = pad.reserve(16)
+        // The port and 127.0.0.1 are in network order.
+        pad.put_u32(address, (2 | (port & 0xFF) << 24 | (port >> 8) << 16).to_u32())
+        pad.put_u32(address + 4, 0x0100_007F)
+        if DoorApi.bind(door, address, 16) == 0 && DoorApi.listen(door, 16) == 0 { return .Some((door, port)) }
+        let _ = DoorApi.close(door)
+    }
+    .None
+}
+
+/// Waits for a visitor. `.None` once the door is closed.
+pub fn visitor(door: u64) -> Option<u64> needs { DoorApi } {
+    let came = DoorApi.accept(door, 0, 0)
+    if came == NO_SOCKET { .None } else { .Some(came) }
+}
+
+pub fn close_door(door: u64) needs { DoorApi } { let _ = DoorApi.close(door) }
+
+/// The visitor's request, or `.None` for anything malformed or slower than `ms`.
+pub fn hear_visitor(visitor: u64, ms: u64) -> Option<(str, str)> needs { DoorApi, Mem, std.sys.Clock } {
+    let pad = Pad.new(2300)
+    defer Pad.close(move pad)
+    let (limit, buffer) = (pad.reserve(8), pad.reserve(2048))
+    pad.put_u32(limit, ms.to_u32())
+    let _ = DoorApi.set_option(visitor, SOCKET_OPTIONS, SEND_TIMEOUT, limit, 4)
+    let until = std.sys.Clock.now() / 1_000_000 + ms
+    let data: Vec<u8> = []
+    loop {
+        match la.arrival(data) {
+            .Whole { head, body } => return .Some((head, body))
+            .Broken => return .None
+            .Wait => {}
+        }
+        let now = std.sys.Clock.now() / 1_000_000
+        if now >= until { return .None }
+        pad.put_u32(limit, (until - now).to_u32())
+        let _ = DoorApi.set_option(visitor, SOCKET_OPTIONS, RECEIVE_TIMEOUT, limit, 4)
+        let got = DoorApi.receive(visitor, buffer, 2048, 0)
+        if got <= 0 { return .None }
+        data.push_bytes(read_bytes(buffer, got.to_u64()))
+    }
+}
+
+/// Answers, and says goodbye.
+pub fn answer_visitor(visitor: u64, text: str) needs { DoorApi, Mem } {
+    if !text.is_empty() {
+        let pad = Pad.new(text.len() + 16)
+        let at = pad.bytes(std.bytes.of_str(text))
+        let sent: u64 = 0
+        while sent < text.len() {
+            let part = DoorApi.send(visitor, at + sent, (text.len() - sent).to_i32(), 0)
+            if part <= 0 { break }
+            sent += part.to_u64()
+        }
+        Pad.close(move pad)
+        let _ = DoorApi.finish(visitor, 1)
+    }
+    let _ = DoorApi.close(visitor)
+}

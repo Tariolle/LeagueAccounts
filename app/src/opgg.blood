@@ -1,0 +1,456 @@
+/// Reads OP.GG profile pages. Nothing here touches the network.
+namespace la
+
+/// What a League profile page says.
+pub struct Profile { pub rank: RankInfo, pub update: Option<ProfileUpdate> }
+
+/// OP.GG's own record of when a profile was updated and may be again.
+@derive(Eq)
+pub struct ProfileUpdate {
+    pub puuid: str
+    pub updated_at: Option<u64> = .None
+    pub renewable_at: Option<u64> = .None
+}
+
+pub fn split_riot_id(name: str) -> (str, str) {
+    if (try std.text.rfind(name, "#")).ok() is .Some(at) {
+        (name[..at].trim(), name[at + 1..].trim())
+    } else {
+        (name.trim(), "")
+    }
+}
+
+/// The address of a profile; `game` is `lol` or `tft`.
+pub fn profile_url(game: str, server: str, riot_id: str) -> str {
+    let (name, tag) = split_riot_id(riot_id)
+    let url = "https://op.gg/$game/summoners/$server/${url_part(name)}"
+    if !tag.is_empty() { url.push("-${url_part(tag)}") }
+    url
+}
+
+/// Percent-encodes everything but letters, digits and `-_.~`.
+pub fn url_part(text: str) -> str {
+    let out = ""
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if std.text.is_ascii_alnum(b) || b == '-' || b == '_' || b == '.' || b == '~' {
+            out.push_byte(b)
+        } else {
+            out.push("%${std.text.fmt_hex_u64_upper(b.to_u64(), 2)}")
+        }
+    }
+    out
+}
+
+/// The page's text with HTML entities and the quotes of its embedded data unescaped.
+fn page_payload(body: str) -> str { unescape_html(body).replace("\\\"", "\"") }
+
+fn unescape_html(text: str) -> str {
+    let out = std.text.with_capacity(text.len())
+    let from: u64 = 0
+    while (try text.find_from("&", from)).ok() is .Some(at) {
+        out.push(text[from..at])
+        let end = (try text.find_from(";", at)).ok() ?? text.len()
+        let c: Option<u32> = if end - at > 1 && end - at <= 10 { entity(text[at + 1..end]) } else { .None }
+        if c is .Some(c) {
+            out.push_scalar(c)
+            from = end + 1
+        } else {
+            out.push("&")
+            from = at + 1
+        }
+    }
+    out.push(text[from..])
+    out
+}
+
+priv fn entity(name: str) -> Option<u32> {
+    match name {
+        "quot" => .Some('"')
+        "amp" => .Some('&')
+        "lt" => .Some('<')
+        "gt" => .Some('>')
+        "apos" => .Some('\'')
+        "nbsp" => .Some(160)
+        _ => {
+            if !name.starts_with("#") { return .None }
+            let hex = name.starts_with("#x") || name.starts_with("#X")
+            let code: u64 = 0
+            let digits = if hex { name[2..].clone() } else { name[1..].clone() }
+            if digits.is_empty() { return .None }
+            for i in 0..digits.len() {
+                let digit = hex_value(digits.byte(i))?
+                if !hex && digit > 9 { return .None }
+                code = code * (if hex { 16 } else { 10 }) + digit
+            }
+            if code == 0 || code > 0x10FFFF || code >= 0xD800 && code < 0xE000 { return .None }
+            .Some(code.to_u32())
+        }
+    }
+}
+
+fn hex_value(b: u8) -> Option<u64> {
+    if b >= '0' && b <= '9' { return .Some((b - '0').to_u64()) }
+    if b >= 'a' && b <= 'f' { return .Some((b - 'a').to_u64() + 10) }
+    if b >= 'A' && b <= 'F' { return .Some((b - 'A').to_u64() + 10) }
+    .None
+}
+
+/// The JSON value that starts at `at`, whatever follows it.
+fn json_at(text: str, at: u64) -> Option<std.json.Value> {
+    let from = at
+    (try std.json.Value.from_json_at(text, mut from, 0)).ok()
+}
+
+/// Where the value of `"key"` starts, looking from `from`.
+fn key_value(text: str, key: str, from: u64) -> Option<u64> {
+    let quoted = "\"$key\""
+    let at = from
+    while (try text.find_from(quoted, at)).ok() is .Some(found) {
+        let i = skip_space(text, found + quoted.len())
+        if i < text.len() && text.byte(i) == ':' { return .Some(skip_space(text, i + 1)) }
+        at = found + quoted.len()
+    }
+    .None
+}
+
+fn skip_space(text: str, from: u64) -> u64 {
+    let i = from
+    while i < text.len() && std.text.is_ascii_space(text.byte(i)) { i += 1 }
+    i
+}
+
+fn field_str(v: std.json.Value, key: str) -> Option<str> {
+    if v.get_view(key) is .Some(inner) { inner.as_str() } else { .None }
+}
+
+/// Reads a League profile page. A page without a standing the app understands fails, so the caller
+/// keeps the last known one instead of inventing `Unranked`.
+pub fn parse_profile(body: str) -> Profile fails { Fault } {
+    let payload = page_payload(body)
+    if !payload.contains("profile_icons/profileIcon") { fail Fault.of(.ProfileMissing) }
+    let summary = meta_description(body)
+    let rank = parse_standing(summary, payload)?
+    rank.level = parse_level(summary, payload)
+    let (reached, finished) = parse_last_season(payload)
+    rank.reached_last_season = reached
+    rank.finished_last_season = finished
+    rank.riot_id_not_found = .Some(false)
+    Profile { rank, update: parse_update(payload) }
+}
+
+/// The content of the page's `<meta name="description">`, or empty.
+fn meta_description(body: str) -> str {
+    let from: u64 = 0
+    while (try body.find_from("<meta", from)).ok() is .Some(at) {
+        let end = tag_end(body, at)
+        let tag = body[at..end].clone()
+        if attribute(tag, "name") == "description" { return unescape_html(attribute(tag, "content")) }
+        from = end
+    }
+    ""
+}
+
+/// The offset past the `>` that closes the tag at `at`; one inside quotes doesn't count.
+priv fn tag_end(body: str, at: u64) -> u64 {
+    let quote: u8 = 0
+    for i in at..body.len() {
+        let b = body.byte(i)
+        if quote != 0 {
+            if b == quote { quote = 0 }
+        } else if b == '"' || b == '\'' {
+            quote = b
+        } else if b == '>' {
+            return i + 1
+        }
+    }
+    body.len()
+}
+
+priv fn attribute(tag: str, name: str) -> str {
+    let from: u64 = 0
+    while (try tag.find_from("$name=", from)).ok() is .Some(at) {
+        let start = at + name.len() + 1
+        from = start
+        if at == 0 || !std.text.is_ascii_space(tag.byte(at - 1)) || start >= tag.len() { continue }
+        let quote = tag.byte(start)
+        if quote != '"' && quote != '\'' { continue }
+        let end = std.text.find_byte_in(tag, start + 1, tag.len(), quote)
+        return tag[start + 1..end].clone()
+    }
+    ""
+}
+
+/// Three outcomes, kept apart: a tier, a profile that says it is unranked, and a page the app
+/// can't read. The profile icon alone only proves that the profile exists.
+fn parse_standing(summary: str, payload: str) -> RankInfo fails { Fault } {
+    if parse_rank_text(summary) is .Some(s) { return RankInfo { tier: s.tier.clone(), division: s.division.clone(), lp: s.lp.clone() } }
+    // OP.GG prints the level instead of a tier for unranked profiles. Never use another player's
+    // or a past standing for them.
+    if says_unranked(summary) { return RankInfo { tier: "Unranked" } }
+    let last: Option<Standing> = .None
+    let from: u64 = 0
+    while key_value(payload, "tier_info", from) is .Some(at) {
+        from = at
+        let .Some(v) = json_at(payload, at) else { continue }
+        let .Some(tier) = field_str(v, "tier") else { continue }
+        let label = field_str(v, "label") ?? ""
+        let lp = if v.get_view("lp") is .Some(n) { number_text(n) } else { "" }
+        last = .Some(normalize_rank(tier, label_division(label), lp))
+    }
+    let .Some(s) = last else { fail Fault.of(.ProfileMissing) }
+    RankInfo { tier: s.tier.clone(), division: s.division.clone(), lp: s.lp.clone() }
+}
+
+@derive(Eq)
+struct Standing { tier: str, division: str, lp: str }
+
+const RANKED_TIERS: [str; 10] = [
+    "Challenger", "Grandmaster", "Master", "Diamond", "Emerald",
+    "Platinum", "Gold", "Silver", "Bronze", "Iron",
+]
+const DIVISIONS: [str; 8] = ["IV", "III", "II", "I", "1", "2", "3", "4"]
+
+priv fn matches_word(text: str, at: u64, word: str) -> bool {
+    at + word.len() <= text.len() && std.bytes.eq_ignore_ascii_case(std.bytes.of_str(text), at, at + word.len(), word)
+}
+
+priv fn is_word(text: str, at: u64) -> bool {
+    at < text.len() && (std.text.is_ascii_alnum(text.byte(at)) || text.byte(at) == '_' || text.byte(at) >= 128)
+}
+
+/// Finds `Diamond 2 57LP` in a page summary.
+fn parse_rank_text(text: str) -> Option<Standing> {
+    for start in 0..text.len() {
+        if start > 0 && is_word(text, start - 1) { continue }
+        for tier in RANKED_TIERS {
+            if !matches_word(text, start, tier) { continue }
+            let after = start + tier.len()
+            let at = skip_space(text, after)
+            for division in DIVISIONS {
+                if matches_word(text, at, division) {
+                    if lp_text(text, at + division.len()) is .Some(lp) { return .Some(normalize_rank(tier, division, lp)) }
+                }
+            }
+            if lp_text(text, after) is .Some(lp) { return .Some(normalize_rank(tier, "", lp)) }
+        }
+    }
+    .None
+}
+
+/// Reads ` 1,952LP` at `at`.
+priv fn lp_text(text: str, at: u64) -> Option<str> {
+    let start = skip_space(text, at)
+    if start == at { return .None }
+    let end = start
+    while end < text.len() && (std.text.is_ascii_digit(text.byte(end)) || text.byte(end) == ',') { end += 1 }
+    let unit = skip_space(text, end)
+    if end == start || !matches_word(text, unit, "LP") || is_word(text, unit + 2) { return .None }
+    .Some(text[start..end].clone())
+}
+
+/// Unranked summaries carry the word itself, or the account's level where a ranked one has the
+/// tier. An unfamiliar summary proves nothing.
+fn says_unranked(summary: str) -> bool {
+    for i in 0..summary.len() {
+        if i > 0 && is_word(summary, i - 1) { continue }
+        if matches_word(summary, i, "Unranked") && !is_word(summary, i + 8) { return true }
+        if level_at(summary, i) is .Some(_) { return true }
+    }
+    false
+}
+
+/// Reads `Lv. 83` or `Level 83` at `at`.
+priv fn level_at(text: str, at: u64) -> Option<str> {
+    let end = if matches_word(text, at, "level") { at + 5 }
+        else if matches_word(text, at, "lv.") { at + 3 }
+        else if matches_word(text, at, "lv") { at + 2 }
+        else { return .None }
+    digits_at(text, skip_space(text, end))
+}
+
+priv fn digits_at(text: str, at: u64) -> Option<str> {
+    let end = at
+    while end < text.len() && std.text.is_ascii_digit(text.byte(end)) { end += 1 }
+    if end == at { .None } else { .Some(text[at..end].clone()) }
+}
+
+fn parse_level(summary: str, payload: str) -> str {
+    for i in 0..summary.len() {
+        if summary.byte(i) == 'L' && matches_word(summary, i, "Lv.") && (i == 0 || !is_word(summary, i - 1)) {
+            if level_at(summary, i) is .Some(level) { return level }
+        }
+    }
+    let icon: str = "profile_icons/profileIcon"
+    let .Some(at) = (try payload.find(icon)).ok() else { return "" }
+    // The level badge follows the icon, as HTML or as React data.
+    let from = at + icon.len()
+    while (try payload.find_from("<span", from)).ok() is .Some(tag) {
+        if tag > at + 1300 { break }
+        let end = tag_end(payload, tag)
+        if digits_at(payload, end) is .Some(level) && payload[end + level.len()..].starts_with("</span>") { return level }
+        from = end
+    }
+    from = at
+    while (try payload.find_from("\"children\":", from)).ok() is .Some(key) {
+        if key > at + 1700 { break }
+        if digits_at(payload, key + 11) is .Some(level) { return level }
+        from = key + 11
+    }
+    ""
+}
+
+/// The best and the final rank of the newest past season that has any.
+fn parse_last_season(payload: str) -> (str, str) {
+    let from: u64 = 0
+    while key_value(payload, "rank_entries", from) is .Some(at) {
+        from = at
+        let .Some(entries) = json_at(payload, at) else { continue }
+        let high = season_rank(entries, "high_rank_info")
+        let finished = season_rank(entries, "rank_info")
+        if high.is_empty() && finished.is_empty() { continue }
+        return (text_or(high, finished), text_or(finished, high))
+    }
+    ("Unranked", "Unranked")
+}
+
+priv fn season_rank(entries: std.json.Value, key: str) -> str {
+    let .Some(entry) = entries.get_view(key) else { return "" }
+    let lp = if entry.get_view("lp") is .Some(v) { v.as_str() ?? number_text(v) } else { "" }
+    history_rank(field_str(entry, "tier") ?? "", lp.replace(",", "").trim())
+}
+
+priv fn number_text(v: std.json.Value) -> str { if v.is_number() { v.encode() } else { "" } }
+
+/// `platinum 4` and `25` as `Platinum IV 25LP`.
+fn history_rank(tier_text: str, lp: str) -> str {
+    let text = tier_text.trim()
+    if text.is_empty() { return "" }
+    for tier in RANKED_TIERS {
+        if !matches_word(text, 0, tier) { continue }
+        let at = skip_space(text, tier.len())
+        let division = ""
+        for d in DIVISIONS { if division.is_empty() && matches_word(text, at, d) { division = d.clone() } }
+        let s = normalize_rank(tier, division, lp)
+        let out = s.tier.clone()
+        if !s.division.is_empty() { out.push(" ${s.division}") }
+        if !lp.is_empty() { out.push(" ${lp}LP") }
+        return out
+    }
+    title_case(text, " ")
+}
+
+priv fn title_case(text: str, between: str) -> str {
+    let words: Vec<str> = []
+    for word in text.split_whitespace() {
+        let first = std.text.next_grapheme(word, 0)
+        let head = word[..first].clone()
+        let tail = word[first..].clone()
+        words.push("${std.text.upper(head)}${std.text.ascii_lower_str(tail)}")
+    }
+    std.text.join(words, between)
+}
+
+fn normalize_rank(tier: str, division: str, lp: str) -> Standing {
+    let name = title_case(tier.replace("_", " "), "")
+    if std.text.eq_ignore_ascii_case(name, "grandmaster") { name = "Grandmaster" }
+    let apex = name == "Challenger" || name == "Grandmaster" || name == "Master"
+    let d = std.text.ascii_upper_str(division.trim())
+    Standing {
+        division: if apex { "" } else { match d { "1" => "I", "2" => "II", "3" => "III", "4" => "IV", _ => d.clone() } }
+        tier: name
+        lp: lp.replace(",", "").trim()
+    }
+}
+
+/// `4` from `GOLD 4`.
+fn label_division(label: str) -> str {
+    let words = label.split_whitespace()
+    for i in 1..std.num.max(words.len(), 1) {
+        let w = words[i].clone()
+        if w == "1" || w == "2" || w == "3" || w == "4" { return w }
+    }
+    ""
+}
+
+/// Reads a TFT profile page.
+pub fn parse_tft_page(body: str) -> TftRank fails { Fault } {
+    let payload = page_payload(body)
+    if !payload.contains("profile_icons/profileIcon") { fail Fault.of(.ProfileMissing) }
+    parse_tft(payload)?
+}
+
+/// The page holds the current set as its first `"entry":{..}`, and each earlier one as
+/// `{"setName":"TFTSet17","entry":{..}}`, newest first.
+fn parse_tft(payload: str) -> TftRank fails { Fault } {
+    let current: Option<std.json.Value> = .None
+    let past: Option<std.json.Value> = .None
+    let malformed = false
+    let seen = false
+    let from: u64 = 0
+    while key_value(payload, "entry", from) is .Some(at) {
+        seen = true
+        let name = set_name_before(payload, from, at)
+        from = at
+        let .Some(v) = json_at(payload, at) else { malformed = true; continue }
+        if v.is_null() { continue }
+        if !v.is_object() { malformed = true; continue }
+        if current is .Some(now) {
+            if name.is_empty() { continue }
+            // The history may repeat the current set.
+            if ranked_field(now, "tftSetCoreName") == .Some(name) { continue }
+            past = .Some(v)
+            break
+        }
+        if name.is_empty() { current = .Some(v) }
+    }
+    // No entry, or an empty one, is a player without ranked TFT. A cut or missing entry proves
+    // nothing.
+    if current.is_none() && (malformed || !seen) { fail Fault.of(.ProfileMissing) }
+    let rank = TftRank { last_set: "Unranked" }
+    if current is .Some(entry) && entry.get_view("RANKED_TFT") is .Some(ranked) && !ranked.is_null() {
+        let .Some(tier) = field_str(ranked, "tier") else { fail Fault.of(.ProfileMissing) }
+        let lp = if ranked.get_view("leaguePoints") is .Some(n) { number_text(n) } else { "" }
+        let s = normalize_rank(tier, field_str(ranked, "rank") ?? "", lp)
+        rank.tier = s.tier.clone()
+        rank.division = s.division.clone()
+        rank.lp = s.lp.clone()
+    }
+    if past is .Some(entry) && ranked_field(entry, "tier") is .Some(tier) {
+        let s = normalize_rank(tier, ranked_field(entry, "rank") ?? "", "")
+        rank.last_set = if s.division.is_empty() { s.tier.clone() } else { "${s.tier} ${s.division}" }
+    }
+    rank
+}
+
+priv fn ranked_field(entry: std.json.Value, key: str) -> Option<str> {
+    if entry.get_view("RANKED_TFT") is .Some(ranked) { field_str(ranked, key) } else { .None }
+}
+
+/// The `setName` written right before the entry whose value starts at `at`, or empty.
+priv fn set_name_before(payload: str, from: u64, at: u64) -> str {
+    let low = payload.floor_char_boundary(if at > from + 100 { at - 100 } else { from })
+    let before = payload[low..at].clone()
+    let .Some(key) = (try std.text.rfind(before, "\"setName\"")).ok() else { return "" }
+    let .Some(start) = key_value(before, "setName", key) else { return "" }
+    let .Some(name) = json_at(before, start) else { return "" }
+    let text = name.as_str() ?? ""
+    let rest = before[start + text.len() + 2..].trim()
+    if rest.starts_with(",") && rest[1..].trim().starts_with("\"entry\"") { text } else { "" }
+}
+
+/// OP.GG's update times, from the object around `initRenewableAt`.
+fn parse_update(payload: str) -> Option<ProfileUpdate> {
+    let marker = (try payload.find("\"initRenewableAt\"")).ok()?
+    let start = (try std.text.rfind(payload[..marker], "{")).ok()?
+    let data = json_at(payload, start)?
+    let puuid = field_str(data, "puuid")?
+    .Some(ProfileUpdate { puuid, updated_at: time_field(data, "initUpdatedAt"), renewable_at: time_field(data, "initRenewableAt") })
+}
+
+/// A date field as Unix milliseconds.
+fn time_field(v: std.json.Value, key: str) -> Option<u64> {
+    let text = field_str(v, key)?
+    let t = (try std.time.parse_rfc3339(text)).ok()?
+    if t.ns < 0 { .None } else { .Some(t.ns.to_u64() / 1_000_000) }
+}

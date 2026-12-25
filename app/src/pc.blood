@@ -1,0 +1,73 @@
+/// What the app asks of the computer around Riot's programs.
+namespace la
+
+pub shareable service Pc {
+    /// A folder Windows names by a variable, such as `ProgramData`.
+    fn folder(name: str) -> str;
+    fn running() -> Vec<la.win.Running>;
+    fn path_of(process: u32) -> Option<str>;
+    fn args_of(process: u32) -> Option<Vec<str>>;
+    /// Whether it can't be closed from here, as when it runs as administrator.
+    fn protected(process: u32) -> bool;
+    /// Ends processes and what they started. Without `force` they are only asked to close.
+    fn end_all(choice: Vec<str>, force: bool);
+    /// Starts a program that outlives the app.
+    fn start(program: str, args: Vec<str>) fails { la.win.WinError };
+    /// Starts one that never does.
+    fn start_owned(program: str, args: Vec<str>) -> la.win.Started fails { la.win.WinError };
+    fn ended(program: la.win.Started) -> bool;
+    fn end(program: la.win.Started) -> bool;
+    fn free_port() -> Option<u64>;
+    fn hide(programs: Vec<u32>);
+    /// Types a login into the window used before this one, if it is the Riot Client at `service`.
+    fn type_login(service: str, name: str, password: str) -> bool;
+    /// Lets a read-only file be written. Answers whether it was read-only.
+    fn unlock(path: str) -> bool;
+    fn lock(path: str);
+    /// Opens a line to the debugger of a page on this computer.
+    fn page_open(port: u64, path: str) -> la.win.PageLine fails { la.win.HttpFault };
+    fn page_say(line: la.win.PageLine, text: str) -> bool;
+    fn page_hear(line: la.win.PageLine) -> Option<str>;
+    fn page_close(line: la.win.PageLine);
+}
+
+/// The variables that name a folder this app uses.
+const FOLDERS: [str; 4] = ["ProgramData", "LOCALAPPDATA", "APPDATA", "SystemRoot"]
+
+pub fn read_folders() -> Map<str, str> needs { std.sys.Env } {
+    let out: Map<str, str> = Map.new()
+    for name in FOLDERS { if std.sys.Env.var_non_empty(name) is .Some(path) { out.insert(name.clone(), path.clone()) } }
+    if out.lookup("ProgramData").is_none() { out.insert("ProgramData", "C:\\ProgramData") }
+    if out.lookup("SystemRoot").is_none() { out.insert("SystemRoot", "C:\\Windows") }
+    out
+}
+
+pub layer Pc.Windows(folders: Map<str, str>): Pc needs { la.win.Kernel, la.win.User, la.win.Mem, la.win.HttpApi, la.win.PageApi, std.sys.Clock } {
+    fn folder(name: str) -> str { folders.lookup(name) ?? "" }
+    fn running() -> Vec<la.win.Running> { la.win.processes() }
+    fn path_of(process: u32) -> Option<str> { la.win.process_path(process) }
+    fn args_of(process: u32) -> Option<Vec<str>> { la.win.process_args(process) }
+    fn protected(process: u32) -> bool { la.win.protected(process) }
+    fn end_all(choice: Vec<str>, force: bool) { task_kill(folders.lookup("SystemRoot") ?? "", choice, force) }
+    fn start(program: str, args: Vec<str>) fails { la.win.WinError } { la.win.start_free(program, args)? }
+    fn start_owned(program: str, args: Vec<str>) -> la.win.Started fails { la.win.WinError } { la.win.start_owned(program, args)? }
+    fn ended(program: la.win.Started) -> bool { program.ended() }
+    fn end(program: la.win.Started) -> bool { program.end() }
+    fn free_port() -> Option<u64> { la.win.free_port() }
+    fn hide(programs: Vec<u32>) { la.win.hide_windows(programs) }
+    fn type_login(service: str, name: str, password: str) -> bool { la.win.type_into_riot(service, name, password) }
+    fn unlock(path: str) -> bool { la.win.set_read_only(path, false) }
+    fn lock(path: str) { let _ = la.win.set_read_only(path, true) }
+    fn page_open(port: u64, path: str) -> la.win.PageLine fails { la.win.HttpFault } { la.win.PageLine.open(port, path, 15_000)? }
+    fn page_say(line: la.win.PageLine, text: str) -> bool { line.say(text) }
+    fn page_hear(line: la.win.PageLine) -> Option<str> { line.hear() }
+    fn page_close(line: la.win.PageLine) { line.close() }
+}
+
+/// Windows' own tool ends a whole family of processes, which Riot's programs need: their children
+/// would otherwise keep each other alive.
+priv fn task_kill(windows: str, choice: [str], force: bool) needs { la.win.Kernel, la.win.Mem } {
+    let args: Vec<str> = if force { ["/F", "/T"] } else { ["/T"] }
+    for c in choice { args.push(c.clone()) }
+    let _ = la.win.run_hidden("$windows\\System32\\taskkill.exe", args, 30_000)
+}

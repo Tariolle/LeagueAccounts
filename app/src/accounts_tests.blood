@@ -1,0 +1,278 @@
+namespace la
+
+/// Passwords kept in memory, which can refuse a write or a delete like Windows may.
+service VaultControl {
+    /// Refuses every write for this username.
+    fn refuse_write(username: str);
+    /// Stores the next write for this username, then reports a failure.
+    fn break_write(username: str);
+    fn refuse_delete(username: str);
+}
+
+struct VaultState {
+    entries: Map<str, Secret>
+    refuse_write: str
+    break_write: str
+    refuse_delete: str
+}
+
+fn empty_vault() -> Shared<Mutex<VaultState>> {
+    Shared.new_mutex(VaultState { entries: Map.new(), refuse_write: "", break_write: "", refuse_delete: "" })
+}
+
+fn vault_write(mut s: VaultState, target: str, username: str, password: str) -> bool {
+    if s.refuse_write == username { return false }
+    s.entries.insert(target.clone(), Secret { username: username.clone(), password: password.clone() })
+    if s.break_write != username { return true }
+    s.break_write = ""
+    false
+}
+
+fn vault_delete(mut s: VaultState, target: str) -> bool {
+    if s.refuse_delete != "" && target.starts_with(s.refuse_delete) { return false }
+    let _ = s.entries.remove(target)
+    true
+}
+
+layer Vault.Memory: Vault, VaultControl {
+    let state: Shared<Mutex<VaultState>> = empty_vault()
+    fn read(target: str) -> Option<Secret> { Shared.with_mutex(state) { mut s => s.entries.lookup(target) } }
+    fn write(target: str, username: str, password: str) fails { Fault } {
+        if !Shared.with_mutex(state, { mut s => vault_write(mut s, target, username, password) }) { fail Fault.of(.CredentialStore) }
+    }
+    fn delete(target: str) fails { Fault } {
+        if !Shared.with_mutex(state, { mut s => vault_delete(mut s, target) }) { fail Fault.of(.CredentialStore) }
+    }
+    fn refuse_write(username: str) { Shared.with_mutex(state) { mut s => s.refuse_write = username.clone() } }
+    fn break_write(username: str) { Shared.with_mutex(state) { mut s => s.break_write = username.clone() } }
+    fn refuse_delete(username: str) { Shared.with_mutex(state) { mut s => s.refuse_delete = username.clone() } }
+}
+
+fn sample(id: str) -> Account {
+    Account { account_id: id.clone(), name: "", server: "euw", region_display: "EUW", password: "dummy-password" }
+}
+
+fn euw(id: str) -> AccountKey { AccountKey { account_id: id.clone(), server: "euw" } }
+
+fn stored(username: str) -> str needs { Vault } fails { Fault } {
+    if Vault.read("$username@LeagueAccounts")? is .Some(s) { s.password.clone() } else { "" }
+}
+
+const FILE: str = "/data/league_accounts.json"
+
+fn renamed(name: str, password: str) -> AccountChanges { AccountChanges { name: name.clone(), password: password.clone() } }
+
+test "a missing file loads empty and stays writable" {
+    provide { std.sys.MemFs, Vault.Memory, Log.Null } {
+        let a = Accounts.at(FILE)
+        a.load()?
+        assert a.list.is_empty()
+        assert a.add([sample("new")])?.added.len() == 1
+        assert std.sys.Fs.exists(FILE)?
+        assert !std.sys.Fs.read_text(FILE)?.contains("dummy-password")
+        let again = Accounts.at(FILE)
+        again.load()?
+        assert again.list == a.list
+    }
+}
+
+test "a damaged file is kept beside itself and blocks every change" {
+    provide { std.sys.MemFs, Vault.Memory, Log.Null } {
+        let a = Accounts.at(FILE)
+        let _ = a.add([sample("kept")])?
+        let memory = a.list.clone()
+        std.sys.write_text("$FILE.corrupt", "earlier backup")?
+        let damaged = "[{\"account_id\": \"broken\""
+        std.sys.write_text(FILE, damaged)?
+        assert (try a.load()).is_err() && a.load_failed
+        assert a.list == memory
+        assert std.sys.Fs.read_text("$FILE.corrupt")? == "earlier backup"
+        assert std.sys.Fs.read_text("$FILE.corrupt.1")? == damaged
+        assert (try a.save()).is_err()
+        assert (try a.add([sample("new")])).is_err()
+        assert (try a.delete(euw("kept"))).is_err()
+        assert (try a.update(euw("kept"), renamed("Changed#EUW", "different"))).is_err()
+        assert stored("euw:kept")? == "dummy-password"
+        assert std.sys.Fs.read_text(FILE)? == damaged
+        std.sys.write_text(FILE, "[]")?
+        a.load()?
+        assert !a.load_failed && a.list.is_empty()
+        a.save()?
+    }
+}
+
+test "an edit changes the details and the password together" {
+    provide { std.sys.MemFs, Vault.Memory, Log.Null } {
+        let a = Accounts.at(FILE)
+        let _ = a.add([Account { name: "Old#EUW", tier: "Diamond", ..sample("user") }])?
+        let .Some(job) = a.begin_refresh(euw("user")) else { fail Fault.of(.NotFound) }
+        let changes = AccountChanges { name: "New#EUW", description: "note", locale: .Some("zh_MY"), skip_profile_update: true, password: "new-password" }
+        assert a.update(euw("user"), changes)?
+        assert a.list[0].name == "New#EUW" && a.list[0].tier == "Unranked"
+        assert a.list[0].password == "new-password" && stored("euw:user")? == "new-password"
+        assert !a.apply_rank(job, RankInfo { tier: "Gold" })
+        let saved = std.json.decode<Vec<Account>>(std.sys.Fs.read_text(FILE)?)?
+        assert saved[0].locale == .Some("zh_MY") && saved[0].password == ""
+        assert !a.update(euw("user"), renamed("New#EUW", ""))?
+        assert stored("euw:user")? == "new-password"
+    }
+}
+
+test "a failed edit leaves the file, the list and the password alone" {
+    provide { std.sys.MemFs, Vault.Memory, Log.Null } {
+        let a = Accounts.at(FILE)
+        let _ = a.add([Account { name: "Old#EUW", ..sample("user") }])?
+        let before = a.list.clone()
+        let file = std.sys.Fs.read_text(FILE)?
+        // A backend that changed the entry before reporting a failure is undone too.
+        VaultControl.break_write("euw:user")
+        assert (try a.update(euw("user"), renamed("Renamed#EUW", "new-password"))).is_err()
+        assert stored("euw:user")? == "dummy-password"
+        a.path = "/blocked"
+        std.sys.Fs.make_dir_all("/blocked/inside")?
+        assert (try a.update(euw("user"), renamed("Renamed#EUW", "new-password"))).is_err()
+        assert stored("euw:user")? == "dummy-password"
+        assert a.list == before && std.sys.Fs.read_text(FILE)? == file
+    }
+}
+
+test "a batch skips duplicates and refused passwords, by position" {
+    provide { std.sys.MemFs, Vault.Memory, Log.Null } {
+        let a = Accounts.at(FILE)
+        let _ = a.add([sample("existing")])?
+        VaultControl.refuse_write("euw:broken")
+        let result = a.add([sample("EXISTING"), sample("new"), sample("NEW"), sample("broken"), Account { server: "kr", ..sample("new") }])?
+        assert result.skipped == [0, 2, 3] && result.added.len() == 2 && a.list.len() == 3
+        assert stored("euw:new")? == "dummy-password" && stored("euw:NEW")? == "" && stored("kr:new")? != ""
+    }
+}
+
+test "a batch that can't be saved restores earlier passwords" {
+    provide { std.sys.MemFs, Vault.Memory, Log.Null } {
+        std.sys.Fs.make_dir_all("/blocked/inside")?
+        let a = Accounts.at("/blocked")
+        Vault.write("euw:old@LeagueAccounts", "euw:old", "original")?
+        assert (try a.add([sample("old"), sample("new")])).is_err()
+        assert a.list.is_empty() && stored("euw:old")? == "original" && stored("euw:new")? == ""
+    }
+}
+
+test "a refused deletion keeps the account" {
+    provide { std.sys.MemFs, Vault.Memory, Log.Null } {
+        let a = Accounts.at(FILE)
+        let _ = a.add([sample("user")])?
+        VaultControl.refuse_delete("euw:user")
+        assert (try a.delete(euw("user"))).is_err() && a.list.len() == 1
+        VaultControl.refuse_delete("")
+        a.delete(euw("user"))?
+        assert a.list.is_empty() && stored("euw:user")? == ""
+        assert std.json.decode<Vec<Account>>(std.sys.Fs.read_text(FILE)?)?.is_empty()
+    }
+}
+
+test "only the newest ticket for the same Riot ID changes a rank" {
+    provide { std.sys.MemFs, Vault.Memory, Log.Null } {
+        let a = Accounts.at(FILE)
+        let _ = a.add([sample("user")])?
+        let gold = RankInfo { tier: "Gold" }
+        let .Some(first) = a.begin_refresh(euw("user")) else { fail Fault.of(.NotFound) }
+        let .Some(second) = a.begin_refresh(euw("user")) else { fail Fault.of(.NotFound) }
+        assert !a.apply_rank(first, gold) && a.apply_rank(second, gold)
+        a.delete(euw("user"))?
+        let _ = a.add([sample("user")])?
+        assert !a.apply_rank(second, gold)
+    }
+}
+
+test "a backup keeps settings, passwords and rank details" {
+    provide { std.sys.MemFs, Vault.Memory, Log.Null } {
+        let a = Accounts.at(FILE)
+        let seen: Option<RankProvenance> = .Some(RankProvenance { source: "OP.GG", source_updated_at: .Some(42) })
+        let _ = a.add([Account { locale: .Some("zh_CN"), skip_profile_update: true, rank_provenance: seen.clone(), ..sample("exported") }])?
+        let text = a.to_backup()?
+        assert text.contains("dummy-password")
+        let b = Accounts.at("/data/restored.json")
+        assert b.import_backup(text)? == (1, 0)
+        assert b.list == a.list
+        assert b.import_backup("[{\"account_id\":\"old\",\"region\":\" EUNE \",\"locale\":\"\"},{\"account_id\":\" \"}]")? == (1, 1)
+        let .Some(old) = b.get(AccountKey { account_id: "old", server: "eune" }) else { fail Fault.of(.NotFound) }
+        assert old.locale == .None && old.region_display == "EUNE" && old.tier == "Unranked"
+    }
+}
+
+test "a backup with an unknown region or language changes nothing" {
+    provide { std.sys.MemFs, Vault.Memory, Log.Null } {
+        let a = Accounts.at(FILE)
+        let regions: Vec<str> = ["NA1", "euw\\n", "\\neuw", "euw\\t", "\\u0000EUW"]
+        for r in regions {
+            let r_error = try { let _ = a.import_backup("[{\"account_id\":\"bad\",\"region\":\"$r\"}]")?; false } catch { BadItem.Region { index } => index == 0, _ => false }
+            assert r_error
+        }
+        let locales: Vec<str> = ["xx_YY", "zh_MY\\\"\\n  injected: true", "en_US\\n", "\\ten_US"]
+        for l in locales {
+            let l_error = try { let _ = a.import_backup("[{\"account_id\":\"bad\",\"region\":\"euw\",\"locale\":\"$l\"}]")?; false } catch { BadItem.Locale { index } => index == 0, _ => false }
+            assert l_error
+        }
+        assert a.list.is_empty() && !std.sys.Fs.exists(FILE)?
+    }
+}
+
+test "a matching old shared password moves to the account's own entry" {
+    provide { Vault.Memory, Log.Null } {
+        Vault.write(SERVICE, "euw:user", "legacy")?
+        assert load_password("euw:other")? == .None
+        assert load_password("euw:user")? == .Some("legacy")
+        assert stored("euw:user")? == "legacy" && Vault.read(SERVICE)? == .None
+        Vault.write(SERVICE, "euw:other", "theirs")?
+        delete_password("euw:user")?
+        assert Vault.read(SERVICE)?.is_some()
+    }
+}
+
+test "a file that can't be written is remembered as unsaved, and saved later" {
+    provide { std.sys.MemFs, Vault.Memory, Log.Null } {
+        let accounts = Accounts.at("/data/accounts.json")
+        accounts.load()?
+        let _ = accounts.add([sample("one")])?
+        std.sys.Fs.remove("/data/accounts.json")?
+        // A folder in its place: nothing can be written over it.
+        std.sys.Fs.make_dir_all("/data/accounts.json/busy")?
+        let done = try { accounts.save()?; true } catch { Fault { .. } => false }
+        assert !done && accounts.unsaved
+        std.sys.Fs.remove_tree("/data/accounts.json")?
+        accounts.save()?
+        assert !accounts.unsaved
+        let again = Accounts.at("/data/accounts.json")
+        again.load()?
+        assert again.list.len() == 1
+    }
+}
+
+test "a file's folder is found in Windows paths too" {
+    assert folder_of("C:\\Users\\a b\\LeagueAccounts\\x.json") == "C:\\Users\\a b\\LeagueAccounts"
+    assert folder_of("/data/x.json") == "/data"
+}
+
+test "accounts and settings are saved to the disk and read back" {
+    provide { std.sys.Host } { provide { Vault.Memory, Log.Null } {
+        let windows = std.os.target() is .Windows
+        let base = std.sys.Env.var_non_empty(if windows { "TEMP" } else { "TMPDIR" }) ?? "/tmp"
+        let slash = if windows { "\\" } else { "/" }
+        let root = "$base${slash}la test é ${std.sys.Process.pid()}"
+        let folder = "$root${slash}League Accounts"
+        defer { let _ = try std.sys.Fs.remove_tree(root) }
+        let accounts = Accounts.at("$folder${slash}league_accounts.json")
+        accounts.load()?
+        let _ = accounts.add([sample("one")])?
+        // Again, over a file that is there.
+        let _ = accounts.add([sample("two")])?
+        accounts.save()?
+        let again = Accounts.at("$folder${slash}league_accounts.json")
+        again.load()?
+        assert again.list.len() == 2
+        for minutes in [45u64, 50] {
+            Settings { interval_minutes: minutes }.save("$folder${slash}settings.json")?
+            assert Settings.load("$folder${slash}settings.json").interval_minutes == minutes
+        }
+    } }
+}

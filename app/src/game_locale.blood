@@ -1,0 +1,105 @@
+/// The game's language in Riot's own settings file.
+///
+/// The Riot Client starts the game with the `locale` of `<product>.live.product_settings.yaml`. It
+/// writes that file itself, and puts the region's language back when the wanted one is missing
+/// from `available_locales`. So both are changed, one line each, leaving all others as they are.
+namespace la
+
+pub fn product_settings_path(product: str) -> str needs { Pc } {
+    "${Pc.folder("ProgramData")}\\Riot Games\\Metadata\\$product.live\\$product.live.product_settings.yaml"
+}
+
+fn lines_of(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in text.replace("\r\n", "\n").split("\n") { out.push(line.clone()) }
+    // The end of the last line isn't a line.
+    if !out.is_empty() && out[out.len() - 1].is_empty() { let _ = try out.remove(out.len() - 1) }
+    out
+}
+
+/// Line and value of `settings.locale`, not of the `default_locale` above it.
+fn locale_line(lines: [str]) -> Option<(u64, str)> {
+    let inside = false
+    for i in 0..lines.len() {
+        let line = lines[i].clone()
+        if !inside { if line.starts_with("settings:") { inside = true }; continue }
+        if !line.starts_with(" ") && !line.trim().is_empty() { return .None }
+        let trimmed = line.trim()
+        if !trimmed.starts_with("locale:") { continue }
+        let value = trimmed[7..].trim()
+        if value.len() < 2 || !value.starts_with("\"") || !value.ends_with("\"") { return .None }
+        return .Some((i, value[1..value.len() - 1].clone()))
+    }
+    .None
+}
+
+/// The value of a `    - "xx_YY"` line.
+fn list_value(line: str) -> Option<str> {
+    let trimmed = line.trim()
+    if !trimmed.starts_with("- ") { return .None }
+    .Some(trimmed[2..].trim().replace("\"", ""))
+}
+
+/// The file's text with `locale` set and allowed. `.None` when the file isn't as expected.
+pub fn with_locale(text: str, locale: str) -> Option<str> {
+    if !is_known_locale(locale) { return .None }
+    let lines = lines_of(text)
+    let (at, current) = locale_line(lines)?
+    if current != locale {
+        let indent = (try lines[at].find("locale:")).ok()?
+        lines[at] = "${lines[at][..indent]}locale: \"$locale\""
+    }
+    let list: Option<u64> = .None
+    for i in 0..lines.len() { if list.is_none() && lines[i].trim() == "available_locales:" { list = .Some(i + 1) } }
+    let from = list?
+    let place = from
+    let listed = false
+    for i in from..lines.len() {
+        let .Some(value) = list_value(lines[i]) else { break }
+        if value == locale { listed = true }
+        // The client keeps the list sorted.
+        if value < locale { place = i + 1 }
+    }
+    if !listed { let _ = try lines.insert(place, "    - \"$locale\"") }
+    let end = if text.contains("\r\n") { "\r\n" } else { "\n" }
+    let out = ""
+    for i in 0..lines.len() { if i > 0 { out.push(end) }; out.push(lines[i]) }
+    if text.ends_with("\n") { out.push(end) }
+    .Some(out)
+}
+
+/// Sets the language the game starts in. True once the file says so.
+pub fn write_game_locale(product: str, locale: str) -> bool needs { Pc, std.sys.Fs } {
+    let path = product_settings_path(product)
+    let .Some(text) = (try std.sys.Fs.read_text(path)).ok() else { return false }
+    let .Some(next) = with_locale(text, locale) else { return false }
+    if next == text { return true }
+    let was_locked = Pc.unlock(path)
+    let written = try { std.sys.Fs.write(path, bytes_of(next))?; true } catch { std.sys.IoError { .. } => false }
+    if was_locked { Pc.lock(path) }
+    written && (try std.sys.Fs.read_text(path)).ok() == .Some(next)
+}
+
+fn sample_settings() -> str {
+    "locale_data:\n    available_locales:\n    - \"zh_MY\"\n    - \"zh_TW\"\n    default_locale: \"zh_TW\"\nsettings:\n    create_shortcut: false\n    locale: \"zh_TW\"\n    shortcut_name: \"League of Legends.lnk\"\n"
+}
+
+test "the game's language is set and allowed, and nothing else changes" {
+    assert locale_line(lines_of(sample_settings())) == .Some((7, "zh_TW"))
+    let expected = sample_settings().replace("    - \"zh_MY\"", "    - \"zh_CN\"\n    - \"zh_MY\"").replace("    locale: \"zh_TW\"", "    locale: \"zh_CN\"")
+    assert with_locale(sample_settings(), "zh_CN") == .Some(expected)
+    assert with_locale(sample_settings(), "zh_MY") == .Some(sample_settings().replace("    locale: \"zh_TW\"", "    locale: \"zh_MY\""))
+    let last = sample_settings().replace("    - \"zh_TW\"\n", "")
+    assert with_locale(last, "zh_TW") == .Some(sample_settings())
+}
+
+test "an empty language and Windows line endings are written cleanly" {
+    let empty = sample_settings().replace("    locale: \"zh_TW\"", "    locale: \"\"").replace("\n", "\r\n")
+    assert with_locale(empty, "zh_MY") == .Some(sample_settings().replace("    locale: \"zh_TW\"", "    locale: \"zh_MY\"").replace("\n", "\r\n"))
+}
+
+test "a settings file of another shape, or an unknown language, is left alone" {
+    assert with_locale("settings:\n    locale: \"zh_TW\"\n", "zh_CN").is_none()
+    assert with_locale("locale_data:\n    default_locale: \"zh_TW\"\n", "zh_CN").is_none()
+    for bad in ["xx_YY", "zh_MY\"\n  injected: true", "en_US\n", "\nen_US", "en_US\t"] { assert with_locale(sample_settings(), bad).is_none() }
+}

@@ -1,0 +1,63 @@
+namespace la
+
+fn dated(time: Option<u64>) -> Option<RankProvenance> {
+    .Some(RankProvenance { source: "OP.GG", source_updated_at: time })
+}
+
+fn fetched_account(lol_time: Option<u64>, tft_time: Option<u64>) -> Account {
+    Account {
+        account_id: "a", name: "", server: "euw", region_display: "EUW"
+        tier: "Diamond", division: "I", lp: "10", level: "200"
+        reached_last_season: "Diamond", finished_last_season: "Diamond"
+        tft: TftRank { tier: "Diamond", division: "I", lp: "20", last_set: "Set 10" }
+        rank_provenance: dated(lol_time), tft_provenance: dated(tft_time)
+    }
+}
+
+fn gold(lol_time: Option<u64>, tft_time: Option<u64>) -> RankInfo {
+    RankInfo {
+        tier: "Gold", provenance: dated(lol_time)
+        tft: .Some(TftRank { tier: "Gold" }), tft_provenance: dated(tft_time)
+    }
+}
+
+fn updated(p: Option<RankProvenance>) -> Option<u64> { if p is .Some(v) { v.source_updated_at } else { .None } }
+fn failed(p: Option<RankProvenance>) -> Option<RankFetchError> { if p is .Some(v) { v.error } else { .None } }
+
+test "a newer League source updates while an older TFT one is ignored" {
+    let account = fetched_account(.Some(1_000), .Some(2_000))
+    gold(.Some(2_000), .Some(1_000)).apply_to(mut account)
+    assert account.tier == "Gold"
+    assert updated(account.rank_provenance) == .Some(2_000)
+    assert account.tft.tier == "Diamond"
+    assert updated(account.tft_provenance) == .Some(2_000)
+}
+
+test "an older League source is ignored while a newer TFT one updates" {
+    let account = fetched_account(.Some(2_000), .Some(1_000))
+    gold(.Some(1_000), .Some(2_000)).apply_to(mut account)
+    assert account.tier == "Diamond"
+    assert updated(account.rank_provenance) == .Some(2_000)
+    assert account.tft.tier == "Gold"
+    assert updated(account.tft_provenance) == .Some(2_000)
+}
+
+test "a failed fetch keeps the last known standing" {
+    let account = fetched_account(.Some(2_000), .Some(2_000))
+    RankInfo.error().apply_to(mut account)
+    assert account.tier == "Diamond" && account.tft.tier == "Diamond"
+    assert failed(account.rank_provenance) == .Some(.ProviderUnavailable)
+    assert failed(account.tft_provenance) == .Some(.ProviderUnavailable)
+}
+
+test "an account saved by the Rust version is read and written back the same" {
+    let saved = r#"{"account_id":"u","name":"N#T","riot_id_not_found":false,"region":"euw","region_display":"EUW","description":"","tier":"Gold","division":"I","lp":"3","level":"9","reached_last_season":"N/A","finished_last_season":"N/A","tft":{"tier":"Unranked","division":"","lp":"","last_set":"N/A"},"rank_provenance":{"source":"OP.GG","fetchedAt":5,"sourceUpdatedAt":null,"freshness":"stale","freshUntil":null,"renewalAttempted":true,"renewalSucceeded":false,"error":"rate_limited"},"tft_provenance":null,"skip_profile_update":true,"ban":{"until":null},"phone_verified":true,"decay":{"readAt":1,"seenAt":2,"games":3,"solo":4,"flex":null,"flexDecayLimit":null}}"#
+    let account = std.json.decode<Account>(saved)?
+    assert account.decay is .Some(_)
+    assert std.json.encode(account) == saved
+}
+
+test "the password never reaches the file" {
+    let account = Account { account_id: "u", name: "", server: "euw", region_display: "EUW", password: "secret" }
+    assert !std.json.encode(account.to_file()).contains("secret")
+}

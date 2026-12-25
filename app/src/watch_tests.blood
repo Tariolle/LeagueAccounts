@@ -1,0 +1,69 @@
+namespace la
+
+fn seen(read_at: u64, seen_at: u64, games: Option<u32>) -> DecayObservation { DecayObservation { read_at, seen_at, games } }
+fn kept(read_at: u64, seen_at: u64, solo: Option<u32>, flex: Option<u32>) -> Decay { Decay { observation: seen(read_at, seen_at, .Some(40)), solo, flex } }
+fn reading(now: u64, solo: QueueDecay, flex: QueueDecay) -> Option<DecayRead> { .Some(DecayRead { observation: seen(now, now, .Some(40)), solo, flex, flex_limit: .None }) }
+const DAY: u64 = 86_400_000
+
+test "decay belongs to the one account signed in" {
+    let list = [sample("main"), sample("Smurf"), sample("twice"), Account { server: "na", ..sample("twice") }]
+    assert signed_in_account(list, "smurf") == .Some(1)
+    assert signed_in_account(list, "MAIN") == .Some(0)
+    assert signed_in_account(list, "someone-else") == .None
+    assert signed_in_account(list, "twice") == .None
+}
+
+test "phone verification is shared by every region of a login" {
+    let list: Vec<Account> = [sample("Twice"), sample("other"), Account { server: "na", ..sample("twice") }]
+    let changed = set_phone_verified(mut list, "twice", true)
+    assert changed == [list[0].key(), list[2].key()]
+    assert list[1].phone_verified == .None
+    assert set_phone_verified(mut list, "TWICE", true).is_empty()
+    list[0].phone_verified = .Some(false)
+    assert set_phone_verified(mut list, "twice", false) == [list[2].key()]
+    assert set_phone_verified(mut list, "someone-else", true).is_empty()
+}
+
+test "a change in banked days restarts the countdown" {
+    let stored = Option<Decay>.Some(kept(1000, 1000, .Some(9), .None))
+    assert next_decay(stored, reading(2000, .Banked { days: 8 }, .NoDecay)) == .Some(kept(2000, 2000, .Some(8), .None))
+    let both = next_decay(stored, reading(2000, .Banked { days: 9 }, .Banked { days: 14 }))
+    assert both == .Some(Decay { flex_observation: .Some(seen(2000, 2000, .Some(40))), ..kept(1000, 1000, .Some(9), .Some(14)) })
+    // Reaching Diamond starts a reading; dropping below it clears one.
+    assert next_decay(.None, reading(2000, .Banked { days: 28 }, .NoDecay)) == .Some(kept(2000, 2000, .Some(28), .None))
+    assert next_decay(stored, reading(2000, .NoDecay, .NoDecay)) == .None
+    assert next_decay(stored, .None) == .None
+}
+
+test "unchanged days keep the countdown's start until a game is played" {
+    let stored = Option<Decay>.Some(kept(1000, 1000, .Some(9), .None))
+    assert next_decay(stored, reading(61_000, .Banked { days: 9 }, .NoDecay)) == stored
+    assert next_decay(stored, reading(1000 + SEEN_MS, .Banked { days: 9 }, .NoDecay)) == .Some(kept(1000, 1000 + SEEN_MS, .Some(9), .None))
+    assert next_decay(stored, reading(1000 + 3 * DAY, .Banked { days: 9 }, .NoDecay)) == .Some(kept(1000, 1000 + 3 * DAY, .Some(9), .None))
+    // A game banked back the night's day: same count, new start.
+    let played = DecayRead { observation: seen(1000 + DAY, 1000 + DAY, .Some(41)), solo: .Banked { days: 9 }, flex: .NoDecay, flex_limit: .None }
+    assert next_decay(stored, .Some(played)) == .Some(Decay { observation: played.observation, solo: .Some(9) })
+    // Readings from before these fields existed: an unknown count isn't a game.
+    let old = Option<Decay>.Some(Decay { observation: seen(1000, 0, .None), solo: .Some(9) })
+    assert next_decay(old, reading(1000 + 3 * DAY, .Banked { days: 9 }, .NoDecay)) == .Some(kept(1000, 1000 + 3 * DAY, .Some(9), .None))
+}
+
+test "partial readings change only the queue with a count" {
+    let stored = Decay { flex_decay_limit: .Some(5), ..kept(1000, 1000, .Some(9), .Some(1)) }
+    let now = 1000 + DAY
+    let .Some(next) = next_decay(.Some(stored), reading(now, .Banked { days: 9 }, .Unavailable)) else { assert false; return }
+    assert next.solo == .Some(9) && next.observation.read_at == 1000 && next.observation.seen_at == now
+    assert next.flex == .Some(1) && next.flex_decay_limit == .Some(5) && next.flex_seen() == stored.observation
+    let .Some(last) = next_decay(.Some(next), reading(now + DAY, .Unavailable, .Banked { days: 7 })) else { assert false; return }
+    assert last.observation.read_at == 1000 && last.observation.seen_at == now
+    assert last.flex == .Some(7) && last.flex_seen() == seen(now + DAY, now + DAY, .Some(40))
+}
+
+test "queues without a tier clear a reading only once that lasts" {
+    let n = NoTier {}
+    assert !n.confirmed("main", 1000)
+    assert !n.confirmed("MAIN", 1000 + NO_TIER_MS / 2)
+    assert n.confirmed("main", 1000 + NO_TIER_MS)
+    assert !n.confirmed("smurf", 1000 + NO_TIER_MS)
+    assert n.confirmed("smurf", 1000 + 2 * NO_TIER_MS)
+}

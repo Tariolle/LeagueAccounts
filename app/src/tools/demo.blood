@@ -1,0 +1,52 @@
+/// The sample accounts of the browser demo.
+namespace la.tools.demo
+
+fn split(text: str) -> Vec<str> { let out: Vec<str> = []; for part in text.split("|") { out.push(part.clone()) }; out }
+
+const ACCOUNTS: [str; 11] = [
+    "mainacc01|Hextech Fox#EUW|EUW|412|main|Diamond|II|57|Diamond IV 12LP|Master||142|Diamond I"
+    "smurfy_tr|Kebab Enjoyer#TR1|TR|187|smurf|Emerald|IV|23|Platinum I|Gold|III|64|Gold IV"
+    "duoqueen|Piltover Queen#NA1|NA|301||Challenger||1124|Challenger 1302LP|Unranked|||Unranked"
+    "aramonly|Snowball King#EUW|EUW|95|ARAM|Unranked|||Unranked|Platinum|I|88|Silver I"
+    "ironwill|Iron Will#EUNE|EUNE|38||Silver|I|12|Bronze II|Iron|II|40|Unranked"
+    "goldenboy|Golden Boy#KR1|KR|256|Lee Sin OTP|Gold|III|76|Platinum IV|Emerald|II|5|Platinum II"
+    "gm_lux|Lux Main#EUW|EUW|520||Grandmaster||512|Master 210LP|Diamond|IV|0|Emerald I"
+    "bronzie|Bronze Spirit#TR1|TR|61||Bronze|I|99|Iron I|Bronze|IV|17|Unranked"
+    "scholarly|Arcane Scholar#EUNE|EUNE|380|TFT main|Master||210|Diamond I|Challenger||1040|Grandmaster"
+    "tidalwave|Tidal Wave#BR1|BR|143|duo with Leo|Platinum|II|48|Gold I|Grandmaster||520|Master"
+    "firstrecall|First Recall#KR1|KR|30|fresh account|Iron|IV|7|Unranked|Silver|II|36|Bronze I"
+]
+
+pub fn accounts(now: u64) -> Vec<la.Account> {
+    let out: Vec<la.Account> = []
+    let day: u64 = 86_400_000
+    for text in ACCOUNTS {
+        let f = split(text)
+        let read = la.DecayObservation { read_at: now - 2 * day, seen_at: now - 2 * day }
+        let older = la.DecayObservation { read_at: now - 3 * day, seen_at: now - 3 * day }
+        let decay: Option<la.Decay> = match f[0] {
+            "mainacc01" => .Some(la.Decay { observation: read, solo: .Some(11) })
+            "gm_lux" => .Some(la.Decay { observation: read, solo: .Some(4), flex: .Some(14), flex_observation: .Some(older) })
+            "scholarly" => .Some(la.Decay { observation: read, solo: .Some(1) })
+            _ => .None
+        }
+        out.push(la.Account {
+            account_id: f[0].clone(), name: f[1].clone(), server: std.text.ascii_lower_str(f[2]), region_display: f[2].clone()
+            level: f[3].clone(), description: f[4].clone(), tier: f[5].clone(), division: f[6].clone(), lp: f[7].clone()
+            reached_last_season: f[8].clone(), tft: la.TftRank { tier: f[9].clone(), division: f[10].clone(), lp: f[11].clone(), last_set: f[12].clone() }
+            rank_provenance: .Some(la.RankProvenance { source: "OP.GG", fetched_at: .Some(now - 60_000), source_updated_at: .Some(now - 300_000), freshness: .Fresh, fresh_until: .Some(now + 600_000) })
+            ban: if f[0] == "smurfy_tr" { .Some(la.Ban { until: .Some(now + 157 * 3_600_000 - 1000) }) } else { .None }
+            phone_verified: if f[0] == "mainacc01" || f[0] == "duoqueen" { .Some(true) } else { .None }
+            decay
+        })
+    }
+    out
+}
+
+/// The window as it opens, with those accounts.
+pub fn state(now: u64) -> la.view.State {
+    la.view.State {
+        accounts: accounts(now), now
+        settings: la.Settings { last_full_refresh: now - 7 * 60_000 - 3000, ui_language: "en" }
+    }
+}

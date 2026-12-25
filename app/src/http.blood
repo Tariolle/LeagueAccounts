@@ -1,0 +1,69 @@
+/// Requests to websites and to Riot's local programs.
+namespace la
+
+@derive(Copy, Eq)
+pub enum Method { Get, Post, Put, Patch, Delete }
+
+pub fn Method.name(m: Method) -> str {
+    match m { .Get => "GET", .Post => "POST", .Put => "PUT", .Patch => "PATCH", .Delete => "DELETE" }
+}
+
+pub struct Request {
+    pub method: Method = .Get
+    pub url: str
+    pub headers: Vec<(str, str)> = []
+    pub body: Vec<u8> = []
+    pub timeout_ms: u64 = 20_000
+    /// Refuses a longer answer.
+    pub max_bytes: u64 = 33_554_432
+}
+
+pub struct Response {
+    pub status: u64
+    pub body: Vec<u8> = []
+    /// The `Retry-After` header, or empty.
+    pub retry_after: str = ""
+}
+
+pub fn Response.text(r: Response) -> str { std.text.from_utf8_lossy(r.body) }
+
+/// Sends requests. Any status is an answer; only a request without one fails, with `Timeout`,
+/// `Connection`, `Request` or `ResponseBody`.
+pub shareable service Http {
+    fn send(request: Request) -> Response fails { Fault };
+}
+
+/// Fails unless the status says success.
+pub fn Response.check(r: Response) fails { Fault } {
+    if r.status >= 200 && r.status < 300 { return }
+    fail Fault.of(match r.status {
+        401 => .HttpUnauthorized
+        403 => .HttpForbidden
+        404 => .HttpNotFound
+        429 => .HttpRateLimited
+        s if s >= 500 && s < 600 => .HttpServer
+        _ => .HttpOther
+    })
+}
+
+/// Requests through Windows. Websites get the browser name OP.GG expects; Riot's programs on this
+/// computer are asked directly, past any proxy.
+pub layer Http.Windows: Http needs { la.win.Mem, la.win.HttpApi, std.sys.Clock } {
+    let web: la.win.HttpSession = la.win.HttpSession.open(BROWSER, false)
+    let local: la.win.HttpSession = la.win.HttpSession.open("LeagueAccounts", true)
+    defer la.win.HttpSession.close(web)
+    defer la.win.HttpSession.close(local)
+    fn send(request: Request) -> Response fails { Fault } {
+        let headers = ""
+        for (name, value) in request.headers { headers.push("$name: $value\r\n") }
+        let here = request.url.starts_with("https://127.0.0.1:") || request.url.starts_with("http://127.0.0.1:")
+        let session = if here { local } else { web }
+        let answer = session.send(request.method.name(), request.url, headers, request.body, request.timeout_ms, request.max_bytes) catch {
+            la.win.HttpFault.Timeout => fail Fault.of(.Timeout)
+            la.win.HttpFault.Connection => fail Fault.of(.Connection)
+            la.win.HttpFault.Request => fail Fault.of(.Request)
+            la.win.HttpFault.Body => fail Fault.of(.ResponseBody)
+        }
+        Response { status: answer.status.to_u64(), body: answer.body.clone(), retry_after: answer.retry_after.clone() }
+    }
+}

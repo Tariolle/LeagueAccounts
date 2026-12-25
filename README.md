@@ -30,7 +30,7 @@ One-click login, live ranks and ban countdowns, with passwords kept in Windows C
 2. Place it in a user-writable folder (e.g. `Documents\LeagueAccounts`, not `Program Files`, so self-updates work) and run it.
 3. If SmartScreen warns *"Windows protected your PC"*, click **More info → Run anyway** (the binary is unsigned).
 
-Requires Windows 10 or 11 with [WebView2](https://developer.microsoft.com/microsoft-edge/webview2/) (preinstalled on current Windows). Updates are offered at launch and can be toggled in **Settings → Updates**.
+Requires Windows 10 or 11 with DirectX 12. Updates are offered at launch and can be toggled in **Settings → Updates**.
 
 <table>
   <tr>

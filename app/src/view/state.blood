@@ -1,0 +1,782 @@
+/// What the window shows and how it answers the user. Nothing here touches Windows or the
+/// network: those jobs go to `State.work`, which the program carries out.
+namespace la.view
+
+@derive(Copy, Eq)
+pub enum Sort { Rank, Name, Level, Server }
+
+/// A drop-down list, or the menu of an account.
+@derive(Eq)
+pub enum Pop {
+    Servers
+    Friend
+    Division
+    SortBy
+    FormServer
+    FormLocale
+    Language
+    Scale
+    Menu { key: la.AccountKey }
+}
+
+pub struct Popup { pub what: Pop, pub at: ui.Rect, pub over: bool = false }
+
+pub struct Tip { pub id: ui.Id, pub text: str, pub at: ui.Rect, pub since: u64, pub shown: bool = false }
+
+@derive(Copy, Eq)
+pub enum ToastKind { Success, Error, Info }
+
+pub struct Toast { pub id: u64, pub kind: ToastKind, pub title: str, pub body: str, pub ends: u64, pub count: u64 = 1 }
+
+@derive(Eq)
+pub enum Dialog {
+    Welcome
+    Edit { key: la.AccountKey }
+    Delete { key: la.AccountKey }
+    Banned { key: la.AccountKey }
+    CloseLeague { key: la.AccountKey, in_game: bool, launch_banned: bool }
+    Settings
+    Shortcuts
+    Export
+    HomeFix { previous: str }
+    /// `offer`: proposed at launch, where declining is remembered.
+    PluginOffer { offer: bool }
+    PluginBroken
+}
+
+/// The text boxes of the dialogs.
+@derive(Copy, Eq)
+pub enum Field { Search, AccountId, Name, Password, Description, Many, Minutes }
+
+@derive(Copy, Eq)
+pub enum Flag { SkipProfile, Reveal, AutoRefresh, Minimized, Startup, HideAfterLogin, SwitchOnQuit, LaunchGame, AutoUpdate }
+
+/// The fields of the account being added or edited.
+pub struct Form {
+    pub account_id: str = ""
+    pub name: str = ""
+    pub server: str = "EUW"
+    pub password: str = ""
+    pub description: str = ""
+    pub locale: str = ""
+    pub skip_profile: bool = false
+    pub reveal: bool = false
+    pub many: str = ""
+    pub error: str = ""
+    pub missing: bool = false
+    pub busy: bool = false
+}
+
+/// Settings being edited, until they are saved.
+pub struct Draft {
+    pub settings: la.Settings = la.Settings {}
+    pub startup: bool = false
+    pub language: la.Lang = .En
+    pub minutes: str = "30"
+    pub error: str = ""
+    pub busy: bool = false
+    pub note: Option<(ToastKind, str)> = .None
+}
+
+@derive(Copy, Eq)
+pub enum PluginStatus { Off, On, Broken }
+
+@derive(Copy, Eq)
+pub enum Step { CloseLeague, OpenClient, SignOut, SignIn, Verification, Focus, Type, LaunchGame, Updating, Retrying, Done }
+
+@derive(Copy, Eq)
+pub enum Progress { Waiting, Active, Done, Failed }
+
+@derive(Copy, Eq)
+pub enum Ending { Success, Info, Error }
+
+/// The sign-in screen.
+pub struct Login {
+    pub key: la.AccountKey
+    pub via_riot: bool
+    pub steps: Vec<(Step, Progress)>
+    pub title: str
+    pub message: str = ""
+    pub ending: Option<Ending> = .None
+    pub retry: bool = false
+    pub updating: bool = false
+    pub retrying: bool = false
+    pub cancelling: bool = false
+    pub percent: Option<u64> = .None
+    pub remaining_ms: u64 = 0
+}
+
+@derive(Copy, Eq)
+pub enum UpdatePhase { Idle, Checking, UpToDate, Available, Failed, Downloading, Ready, Restarting }
+
+@derive(Eq)
+pub struct UpdateView {
+    pub phase: UpdatePhase = .Idle
+    pub version: str = ""
+    pub url: str = ""
+    pub received: u64 = 0
+    pub total: u64 = 0
+    pub installable: bool = false
+}
+
+@derive(Copy, Eq)
+pub enum WindowAct { Minimize, Maximize, Close }
+
+/// What the program must do for the window, outside of it.
+@derive(Eq)
+pub enum Work {
+    /// Brings the main window back.
+    ShowApp
+    PanelLogin { key: la.AccountKey }
+    Window { act: WindowAct }
+    SavePrefs
+    Refresh { force: bool }
+    RetryLoad
+    Copy { text: str, note: str }
+    CopyAccountId { key: la.AccountKey }
+    CopyPassword { key: la.AccountKey }
+    OpenProfile { key: la.AccountKey, tft: bool }
+    OpenUrl { url: str }
+    OpenLogs
+    Add
+    AddMany
+    SaveEdit { key: la.AccountKey }
+    Delete { key: la.AccountKey }
+    CheckLeague { key: la.AccountKey, launch_banned: bool }
+    Login { key: la.AccountKey, close_league: bool, launch_banned: bool }
+    CancelLogin
+    HideWindow
+    LoadSettings
+    SaveSettings
+    SaveLanguage { lang: la.Lang }
+    Import
+    Export
+    PasteMany
+    EnablePlugin
+    RemovePlugin
+    PluginDeclined
+    CheckUpdate
+    InstallUpdate
+    RestartUpdate
+}
+
+pub enum Msg {
+    Nothing
+    Tick
+    Resized
+    SetMode { mode: la.Mode }
+    SetList { list: bool }
+    Type { field: Field, text: str }
+    /// The keyboard entered or left a text box.
+    Typing { field: Option<Field> }
+    Tier { tier: u64 }
+    ClearFilters
+    Open { what: Pop, at: ui.Rect }
+    ClosePopup
+    Pick { index: u64 }
+    Select { key: la.AccountKey }
+    Unselect
+    Move { by: i64, rows: bool }
+    TipOn { id: ui.Id, text: str, at: ui.Rect }
+    TipOff
+    Start { key: la.AccountKey }
+    StartSelected
+    CopySelected { password: bool }
+    CopyRiotId { key: la.AccountKey }
+    Edit { key: la.AccountKey }
+    AskDelete
+    Refresh { force: bool }
+    Retry
+    OpenSettings
+    OpenAdd
+    AddTab { many: bool }
+    Flip { flag: Flag }
+    Method { method: la.LoginMethod }
+    Minutes { minutes: u64 }
+    Submit
+    Alternative
+    Cancel
+    Do { work: Work }
+    OpenDialog { dialog: Dialog }
+    CloseToast { id: u64 }
+    HoldToast { id: u64 }
+    CloseUpdate
+    Panel { act: PanelAct }
+    CancelLogin
+    CloseLogin
+    RetryLogin
+    KeepLocale
+}
+
+pub struct State {
+    pub words: la.Words = la.Words.new()
+    pub art: Art = Art.new()
+    pub accounts: Vec<la.Account> = []
+    pub load_failed: bool = false
+    pub load_retried: bool = false
+    pub save_failed: bool = false
+    pub mode: la.Mode = .Lol
+    pub list: bool = false
+    pub sort: Sort = .Rank
+    pub search: str = ""
+    pub server: str = ""
+    /// The friend's tier in `la.TIERS`; `.None` shows everybody.
+    pub friend: Option<u64> = .None
+    pub friend_division: u64 = 0
+    pub tier: Option<u64> = .None
+    pub selected: Option<la.AccountKey> = .None
+    /// Accounts whose rank is being read.
+    pub pending: Set<la.AccountKey> = Set.new()
+    pub popup: Option<Popup> = .None
+    pub typing: Option<Field> = .None
+    pub tip: Option<Tip> = .None
+    pub dialogs: Vec<Dialog> = []
+    /// The panel that adds accounts, and whether it shows its second tab.
+    pub adding: Option<bool> = .None
+    pub form: Form = Form {}
+    pub draft: Draft = Draft {}
+    pub settings: la.Settings = la.Settings {}
+    pub startup: bool = false
+    pub plugin: PluginStatus = .Off
+    pub riot_found: bool = true
+    pub login: Option<Login> = .None
+    pub panel: Panel = Panel {}
+    pub toasts: Vec<Toast> = []
+    pub toast_ids: u64 = 0
+    pub update: UpdateView = UpdateView {}
+    pub update_closed: Set<str> = Set.new()
+    /// Whether Settings shows what checking for an update found.
+    pub update_shown: bool = false
+    pub refreshing: bool = false
+    pub refresh_done: u64 = 0
+    pub refresh_total: u64 = 0
+    pub now: u64 = 0
+    pub offset_s: i64 = 0
+    pub maximized: bool = false
+    pub width: f32 = 1440.0
+    pub last_server: str = "EUW"
+    pub last_locale: str = ""
+    pub work: Vec<Work> = []
+}
+
+pub fn State.say(s: State, key: str) -> str { s.words.say(key) }
+
+pub fn State.account(s: State, key: la.AccountKey) -> Option<la.Account> {
+    for a in s.accounts { if a.key() == key { return .Some(a.clone()) } }
+    .None
+}
+
+/// Puts an account in the list, in place of its earlier version.
+pub fn State.put(mut s: State, account: la.Account) {
+    let key = account.key()
+    for i in 0..s.accounts.len() { if s.accounts[i].key() == key { s.accounts[i] = account.clone(); return } }
+    s.accounts.push(account.clone())
+}
+
+/// `Name#TAG`, or the account ID for an account without one.
+pub fn label(a: la.Account) -> str { if a.name.is_empty() { a.account_id.clone() } else { a.name.clone() } }
+
+/// The name and the tag of a Riot ID.
+pub fn split_riot_id(name: str) -> (str, str) {
+    match (try name.rfind("#")).ok() {
+        .Some(at) => (name[..at].trim().clone(), name[at + 1..].trim().clone())
+        .None => (name.trim().clone(), "")
+    }
+}
+
+pub fn State.friend_rank(s: State) -> Option<la.Rank> {
+    if s.mode == .Tft { return .None }
+    let tier = s.friend?
+    .Some(la.Rank { tier: la.TIERS[tier].clone(), division: if tier == 2 { "" } else { DIVISIONS[s.friend_division].clone() }, lp: "" })
+}
+
+pub const DIVISIONS: [str; 4] = ["I", "II", "III", "IV"]
+/// The friend's tiers offered, by their place in `la.TIERS`: Master to Iron.
+pub const FRIEND_TIERS: [u64; 8] = [2, 3, 4, 5, 6, 7, 8, 9]
+
+fn known_server(display: str) -> str { if la.region_from_display(display).is_some() { display.clone() } else { "" } }
+
+fn level(a: la.Account) -> u64 { (try std.num.parse_u64(a.level.trim())).ok() ?? 0 }
+
+/// The accounts that pass the filters, in the order chosen.
+pub fn State.visible(s: State) -> Vec<la.Account> {
+    let query = std.text.lower(s.search.trim())
+    let friend = s.friend_rank()
+    let shown: Vec<la.Account> = []
+    for a in s.accounts {
+        if !query.is_empty() && !std.text.lower("${a.name} ${a.account_id} ${a.description}").contains(query) { continue }
+        if !s.server.is_empty() && a.region_display != s.server { continue }
+        if s.tier is .Some(tier) && a.rank(s.mode).index() != tier { continue }
+        if friend is .Some(f) && !la.may_duo(a.rank(.Lol), f, known_server(a.region_display)) { continue }
+        shown.push(a.clone())
+    }
+    let (sort, mode) = (s.sort, s.mode)
+    shown.sort_by { a, b =>
+        let names = std.text.lower(label(a)).cmp(std.text.lower(label(b)))
+        let first = match sort {
+            .Rank => {
+                let (x, y) = (a.rank(mode), b.rank(mode))
+                la.rank_sort_key(x.tier, x.division, x.lp).cmp(la.rank_sort_key(y.tier, y.division, y.lp))
+            }
+            .Name => names
+            .Level => level(b).cmp(level(a))
+            .Server => a.region_display.cmp(b.region_display)
+        }
+        if first == .Equal { names } else { first }
+    }
+    shown
+}
+
+/// The regions that have accounts, in the usual order.
+pub fn State.servers(s: State) -> Vec<str> {
+    let out: Vec<str> = []
+    for (display, _) in la.REGIONS {
+        for a in s.accounts { if a.region_display == display { out.push(display.clone()); break } }
+    }
+    out
+}
+
+/// How many accounts each tier has.
+pub fn State.tier_counts(s: State) -> Vec<u64> {
+    let counts: Vec<u64> = Vec.filled(la.TIERS.len(), 0)
+    for a in s.accounts { counts[a.rank(s.mode).index()] += 1 }
+    counts
+}
+
+pub fn State.toast(mut s: State, kind: ToastKind, title: str, body: str) {
+    let lasts: u64 = if kind == .Error { 5000 } else { 3200 }
+    for i in 0..s.toasts.len() {
+        if s.toasts[i].kind == kind && s.toasts[i].title == title && s.toasts[i].body == body {
+            s.toasts[i].count += 1
+            s.toasts[i].ends = s.now + lasts
+            return
+        }
+    }
+    s.toast_ids += 1
+    // Two at most: an error replaces routine news first.
+    if s.toasts.len() >= 2 {
+        let at: u64 = 0
+        for i in 0..s.toasts.len() { if s.toasts[i].kind != .Error { at = i; break } }
+        let _ = try s.toasts.remove(at)
+    }
+    s.toasts.push(Toast { id: s.toast_ids, kind, title: title.clone(), body: body.clone(), ends: s.now + lasts })
+}
+
+/// Says that something failed, with its cause when the user can act on it.
+pub fn State.toast_error(mut s: State, title_key: str, code: str) {
+    let reason = if code.is_empty() || code == "unknown" || code == "save_failed" { "" } else { s.words.error(code) }
+    s.toast(.Error, s.say(title_key), reason)
+}
+
+pub fn State.busy_over(s: State) -> bool { !s.dialogs.is_empty() || s.adding.is_some() || s.login.is_some() }
+
+/// The options of an open list, and which one is chosen.
+pub fn State.options(s: State, what: Pop) -> (Vec<str>, Option<u64>) {
+    let out: Vec<str> = []
+    let chosen: Option<u64> = .None
+    match what {
+        .Servers => {
+            out.push(s.say("toolbar.allRegions"))
+            chosen = .Some(0)
+            for server in s.servers() { if server == s.server { chosen = .Some(out.len()) }; out.push(server.clone()) }
+        }
+        .Friend => {
+            out.push(s.say("toolbar.all"))
+            chosen = .Some(0)
+            for tier in FRIEND_TIERS { if s.friend == .Some(tier) { chosen = .Some(out.len()) }; out.push(s.words.tier(la.TIERS[tier])) }
+        }
+        .Division => {
+            for d in DIVISIONS { out.push(d.clone()) }
+            chosen = .Some(s.friend_division)
+        }
+        .SortBy => {
+            for key in ["sort.rank", "sort.name", "sort.level", "sort.region"] { out.push(s.say(key)) }
+            chosen = .Some(match s.sort { .Rank => 0, .Name => 1, .Level => 2, .Server => 3 })
+        }
+        .FormServer => {
+            for (display, _) in la.REGIONS { if display == s.form.server { chosen = .Some(out.len()) }; out.push(display.clone()) }
+        }
+        .FormLocale => {
+            out.push(s.say("locale.auto"))
+            chosen = .Some(0)
+            for (code, name) in la.GAME_LOCALES {
+                if code == s.form.locale { chosen = .Some(out.len()) }
+                let note = if la.needs_homepage_patch(code) { " — ${s.say("locale.homeBroken")}" } else { "" }
+                out.push("$name$note")
+            }
+        }
+        .Language => {
+            for (lang, _, name) in la.LANGUAGES { if lang == s.draft.language { chosen = .Some(out.len()) }; out.push(name.clone()) }
+        }
+        .Scale => {
+            for size in s.scales() { if size == s.draft.settings.ui_scale { chosen = .Some(out.len()) }; out.push("$size%") }
+        }
+        .Menu { .. } => {}
+    }
+    (out, chosen)
+}
+
+/// The sizes offered, with the one in use when it is another.
+pub fn State.scales(s: State) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let own = s.draft.settings.ui_scale
+    let placed = false
+    for size in la.UI_SCALES {
+        if !placed && own <= size { if own < size { out.push(own) }; placed = true }
+        out.push(size)
+    }
+    if !placed { out.push(own) }
+    out
+}
+
+@derive(Copy, Eq)
+pub enum MenuItem { Profile, CopyUsername, CopyId, CopyPassword, Edit, Delete }
+
+pub fn menu_items(a: la.Account) -> Vec<MenuItem> {
+    let items: Vec<MenuItem> = []
+    if !a.name.is_empty() { items.push(.Profile) }
+    items.push(.CopyUsername); items.push(.CopyId); items.push(.CopyPassword); items.push(.Edit); items.push(.Delete)
+    items
+}
+
+fn State.pick(mut s: State, index: u64) {
+    let .Some(popup) = s.popup.clone() else { return }
+    s.popup = .None
+    match popup.what {
+        .Servers => { s.server = if index == 0 { "" } else { s.servers()[index - 1].clone() } }
+        .Friend => { s.friend = if index == 0 { .None } else { .Some(FRIEND_TIERS[index - 1]) } }
+        .Division => { s.friend_division = index }
+        .SortBy => {
+            s.sort = match index { 1 => .Name, 2 => .Level, 3 => .Server, _ => .Rank }
+            s.work.push(.SavePrefs)
+        }
+        .FormServer => {
+            s.form.server = la.REGIONS[index].0.clone()
+            if s.form.server != "VN" { s.form.skip_profile = false }
+        }
+        .FormLocale => {
+            let previous = s.form.locale.clone()
+            s.form.locale = if index == 0 { "" } else { la.GAME_LOCALES[index - 1].0.clone() }
+            if la.needs_homepage_patch(s.form.locale) { s.dialogs.push(.HomeFix { previous }) }
+        }
+        .Language => { s.draft.language = la.LANGUAGES[index].0 }
+        .Scale => { s.draft.settings.ui_scale = s.scales()[index] }
+        .Menu { key } => {
+            let .Some(a) = s.account(key) else { return }
+            match menu_items(a)[index] {
+                .Profile => s.work.push(.OpenProfile { key, tft: s.mode == .Tft })
+                .CopyUsername => s.work.push(.Copy { text: a.account_id.clone(), note: "toast.usernameCopied" })
+                .CopyId => s.work.push(.CopyAccountId { key })
+                .CopyPassword => s.work.push(.CopyPassword { key })
+                .Edit => s.edit(key)
+                .Delete => s.dialogs.push(.Delete { key })
+            }
+        }
+    }
+}
+
+fn State.edit(mut s: State, key: la.AccountKey) {
+    let .Some(a) = s.account(key) else { return }
+    s.form = Form {
+        account_id: a.account_id.clone(), name: a.name.clone(), server: a.region_display.clone()
+        description: a.description.clone(), locale: a.locale ?? "", skip_profile: a.skip_profile_update
+    }
+    s.dialogs.push(.Edit { key: key.clone() })
+}
+
+fn State.write(mut s: State, field: Field, text: str) {
+    match field {
+        .Search => { s.search = text.clone() }
+        .AccountId => { s.form.account_id = text.clone() }
+        .Name => { s.form.name = text.clone() }
+        .Password => { s.form.password = text.clone() }
+        .Description => { s.form.description = text.clone() }
+        .Many => { s.form.many = text.clone() }
+        .Minutes => {
+            let digits = ""
+            for c in text.chars() { if c >= '0' && c <= '9' && digits.len() < 4 { digits.push_char(c) } }
+            s.draft.minutes = digits
+        }
+    }
+}
+
+fn State.flip(mut s: State, flag: Flag) {
+    match flag {
+        .SkipProfile => { s.form.skip_profile = !s.form.skip_profile }
+        .Reveal => { s.form.reveal = !s.form.reveal }
+        .AutoRefresh => { s.draft.settings.auto_refresh = !s.draft.settings.auto_refresh }
+        .Minimized => { s.draft.settings.start_minimized = !s.draft.settings.start_minimized }
+        .Startup => { s.draft.startup = !s.draft.startup }
+        .HideAfterLogin => { s.draft.settings.hide_after_login = !s.draft.settings.hide_after_login }
+        .SwitchOnQuit => { s.draft.settings.switch_on_quit = !s.draft.settings.switch_on_quit }
+        .LaunchGame => { s.draft.settings.launch_game = !s.draft.settings.launch_game }
+        .AutoUpdate => { s.draft.settings.auto_update = !s.draft.settings.auto_update }
+    }
+}
+
+/// Starts signing in, after the questions it takes. `close_league` skips the one about an open
+/// client: the account was picked in the client itself.
+pub fn State.start(mut s: State, key: la.AccountKey, close_league: bool) {
+    if s.login.is_some() { return }
+    let .Some(a) = s.account(key) else { return }
+    s.selected = .Some(key.clone())
+    let via_riot = s.settings.login_method == .Riot
+    // A banned account can still sign in to the Riot Client; only the game refuses it.
+    if via_riot && s.settings.launch_game && a.ban is .Some(ban) && ban.active(s.now) {
+        s.dialogs.push(.Banned { key: key.clone() })
+        return
+    }
+    s.start_checked(key, close_league, false)
+}
+
+fn State.start_checked(mut s: State, key: la.AccountKey, close_league: bool, launch_banned: bool) {
+    if s.settings.login_method == .Riot && !close_league {
+        s.work.push(.CheckLeague { key: key.clone(), launch_banned })
+    } else { s.show_login(key, close_league, launch_banned) }
+}
+
+/// Opens the sign-in screen and signs in.
+pub fn State.show_login(mut s: State, key: la.AccountKey, close_league: bool, launch_banned: bool) {
+    let via_riot = s.settings.login_method == .Riot
+    let steps: Vec<(Step, Progress)> = []
+    if via_riot {
+        if close_league { steps.push((.CloseLeague, .Waiting)) }
+        steps.push((.OpenClient, .Waiting)); steps.push((.SignOut, .Waiting)); steps.push((.SignIn, .Waiting))
+        if s.settings.launch_game { steps.push((.LaunchGame, .Waiting)) }
+    } else { steps.push((.Focus, .Waiting)); steps.push((.Type, .Waiting)) }
+    s.popup = .None
+    s.tip = .None
+    s.login = .Some(Login { key: key.clone(), via_riot, steps, title: s.say("login.title") })
+    s.work.push(.Login { key: key.clone(), close_league, launch_banned })
+}
+
+/// Shows a step the sign-in reached. Steps passed over, such as signing out when nobody was
+/// signed in, count as done.
+pub fn Login.reach(mut l: Login, step: Step, words: la.Words) {
+    match step {
+        .Retrying => {
+            // Stays up during the new attempt, whose steps start over.
+            l.retrying = true; l.updating = false; l.percent = .None
+            l.message = words.say("login.step.retrying")
+        }
+        .Verification => { l.message = words.say("login.step.verification") }
+        .Done => {
+            l.updating = false
+            for i in 0..l.steps.len() { if l.steps[i].1 != .Failed { l.steps[i].1 = .Done } }
+        }
+        _ => {
+            // An update belongs to the launch row instead of having its own.
+            let target: Step = if step == .Updating { .LaunchGame } else { step }
+            l.message = if l.retrying { words.say("login.step.retrying") } else { "" }
+            let found: Option<u64> = .None
+            for i in 0..l.steps.len() { if l.steps[i].0 == target { found = .Some(i) } }
+            let .Some(at) = found else { return }
+            l.updating = step == .Updating
+            if step == .LaunchGame { l.percent = .None }
+            for i in 0..l.steps.len() {
+                if i < at && l.steps[i].1 != .Failed { l.steps[i].1 = .Done }
+                if i > at { l.steps[i].1 = .Waiting }
+            }
+            l.steps[at].1 = .Active
+        }
+    }
+}
+
+/// Ends the sign-in screen, which stays until it is closed.
+pub fn Login.end(mut l: Login, ending: Ending, title: str, message: str, retry: bool) {
+    l.percent = .None
+    l.updating = false
+    l.ending = .Some(ending)
+    l.title = title.clone()
+    l.message = message.clone()
+    l.retry = retry
+    for i in 0..l.steps.len() {
+        if ending == .Success { l.steps[i].1 = .Done }
+        if l.steps[i].1 == .Active {
+            if ending == .Error { l.steps[i].1 = .Failed }
+            if ending == .Info && l.steps[i].0 != .SignIn { l.steps[i].1 = .Done }
+        }
+    }
+}
+
+/// The highlighted button of the dialog on top, also reached with Enter.
+fn State.submit(mut s: State) {
+    if s.dialogs.is_empty() {
+        if s.adding is .Some(many) && !s.form.busy {
+            s.form.error = ""
+            if many {
+                if s.form.many.trim().is_empty() { return }
+                s.form.busy = true
+                s.work.push(.AddMany)
+            } else {
+                s.form.missing = s.form.account_id.trim().is_empty() || s.form.password.trim().is_empty()
+                if s.form.missing { return }
+                s.form.busy = true
+                s.last_server = s.form.server.clone()
+                s.last_locale = s.form.locale.clone()
+                s.work.push(.SavePrefs)
+                s.work.push(.Add)
+            }
+        }
+        return
+    }
+    match s.dialogs[s.dialogs.len() - 1].clone() {
+        .Welcome => { s.close_dialog(); s.work.push(.SaveLanguage { lang: s.draft.language }) }
+        .Edit { key } => if !s.form.busy { s.form.busy = true; s.form.error = ""; s.work.push(.SaveEdit { key }) }
+        .Delete { key } => { s.close_dialog(); s.work.push(.Delete { key }) }
+        .Banned { key } => { s.close_dialog(); s.start_checked(key, false, true) }
+        .CloseLeague { key, launch_banned, .. } => { s.close_dialog(); s.show_login(key, true, launch_banned) }
+        .Settings => if !s.draft.busy {
+            s.draft.busy = true
+            s.draft.error = ""
+            let minutes = (try std.num.parse_u64(s.draft.minutes)).ok() ?? 30
+            s.draft.settings.interval_minutes = std.num.clamp(minutes, la.MIN_INTERVAL, la.MAX_INTERVAL)
+            s.work.push(.SaveSettings)
+        }
+        .Shortcuts => s.close_dialog()
+        .Export => { s.close_dialog(); s.work.push(.Export) }
+        .HomeFix { .. } => { s.form.locale = "zh_MY"; s.close_dialog() }
+        .PluginOffer { .. } => { s.close_dialog(); s.work.push(.EnablePlugin) }
+        .PluginBroken => { s.close_dialog(); s.work.push(.RemovePlugin) }
+    }
+}
+
+fn State.close_dialog(mut s: State) { if !s.dialogs.is_empty() { let _ = try s.dialogs.remove(s.dialogs.len() - 1) }; s.popup = .None }
+
+/// Escape, the cross, or a click beside the dialog.
+fn State.cancel(mut s: State) {
+    if s.popup.is_some() { s.popup = .None; return }
+    if s.login is .Some(l) {
+        if l.ending.is_some() { s.login = .None } else { s.cancel_login() }
+        return
+    }
+    if s.dialogs.is_empty() {
+        if s.adding.is_some() { if !s.form.busy { s.adding = .None; s.form = Form {} } } else { s.selected = .None }
+        return
+    }
+    match s.dialogs[s.dialogs.len() - 1].clone() {
+        // Closed without choosing: keep the language shown instead of asking at every launch.
+        .Welcome => { s.close_dialog(); s.work.push(.SaveLanguage { lang: s.words.lang }) }
+        .Edit { .. } => if !s.form.busy { s.close_dialog(); s.form = Form {} }
+        .Settings => if !s.draft.busy { s.close_dialog(); s.update_shown = false }
+        .HomeFix { previous } => { s.form.locale = previous; s.close_dialog() }
+        .PluginOffer { offer } => { s.close_dialog(); if offer { s.work.push(.PluginDeclined) } }
+        _ => s.close_dialog()
+    }
+}
+
+fn State.cancel_login(mut s: State) {
+    if s.login is .Some(l) && !l.cancelling {
+        s.login = .Some(Login { cancelling: true, ..l.clone() })
+        s.work.push(.CancelLogin)
+    }
+}
+
+/// How many cards share a row at this width, and how wide each is.
+pub fn columns(width: f32, list: bool) -> (u64, f32) {
+    let room = width - 67.0
+    let (least, gap): (f32, f32) = if list { (std.num.max(590.0, (room - 10.0) / 2.0), 10.0) } else { (248.0, 12.0) }
+    let count = std.num.max(((room + gap) / (least + gap)).to_u64(), 1)
+    (count, (room - gap * (count - 1).to_f32()) / count.to_f32())
+}
+
+fn State.move_selection(mut s: State, by: i64, rows: bool) {
+    let shown = s.visible()
+    if shown.is_empty() { return }
+    let step = if rows { by * columns(s.width, s.list).0.to_i64() } else { by }
+    let at: Option<u64> = .None
+    for i in 0..shown.len() { if s.selected == .Some(shown[i].key()) { at = .Some(i) } }
+    let next = match at { .Some(i) => std.num.clamp(i.to_i64() + step, 0, shown.len().to_i64() - 1).to_u64(), .None => 0 }
+    s.selected = .Some(shown[next].key())
+}
+
+pub fn State.tick(mut s: State) {
+    let now = s.now
+    let kept: Vec<Toast> = []
+    for t in s.toasts { if t.ends > now { kept.push(t.clone()) } }
+    if kept.len() != s.toasts.len() { s.toasts = kept }
+    if s.tip is .Some(t) && !t.shown && now >= t.since + 450 { s.tip = .Some(Tip { shown: true, ..t.clone() }) }
+}
+
+pub fn State.update(mut s: State, move msg: Msg) {
+    match move msg {
+        .Nothing | .Tick | .Resized => {}
+        .SetMode { mode } => if s.mode != mode { s.mode = mode; s.tier = .None; s.popup = .None; s.work.push(.SavePrefs) }
+        .SetList { list } => { s.list = list; s.work.push(.SavePrefs) }
+        .Type { field, text } => s.write(field, text)
+        .Typing { field } => { s.typing = field }
+        .Tier { tier } => { s.tier = if s.tier == .Some(tier) { .None } else { .Some(tier) } }
+        .ClearFilters => { s.search = ""; s.server = ""; s.tier = .None; s.friend = .None }
+        .Open { what, at } => {
+            let same = if s.popup is .Some(p) { p.what == what } else { false }
+            s.popup = if same { .None } else { .Some(Popup { what, at }) }
+            s.tip = .None
+        }
+        .ClosePopup => { s.popup = .None }
+        .Pick { index } => s.pick(index)
+        .Select { key } => { s.selected = .Some(key) }
+        .Unselect => { s.selected = .None }
+        .Move { by, rows } => s.move_selection(by, rows)
+        .TipOn { id, text, at } => { s.tip = .Some(Tip { id, text, at, since: s.now }) }
+        .TipOff => { s.tip = .None }
+        .Start { key } => s.start(key, false)
+        .StartSelected => if s.selected is .Some(key) { s.start(key.clone(), false) }
+        .CopySelected { password } => if s.selected is .Some(key) {
+            let key = key.clone()
+            s.work.push(if password { .CopyPassword { key } } else { .CopyAccountId { key } })
+        }
+        .CopyRiotId { key } => if s.account(key) is .Some(a) { s.work.push(.Copy { text: label(a), note: "toast.riotIdCopied" }) }
+        .Edit { key } => { s.selected = .Some(key.clone()); s.edit(key) }
+        .AskDelete => if s.selected is .Some(key) { s.dialogs.push(.Delete { key: key.clone() }) }
+        .Refresh { force } => if !s.load_failed && !s.refreshing {
+            s.refreshing = true; s.refresh_done = 0; s.refresh_total = 0
+            s.work.push(.Refresh { force })
+        }
+        .Retry => s.work.push(.RetryLoad)
+        .OpenSettings => s.work.push(.LoadSettings)
+        .OpenAdd => if !s.load_failed && s.adding.is_none() {
+            s.form = Form { server: s.last_server.clone(), locale: s.last_locale.clone() }
+            s.adding = .Some(false)
+        }
+        .AddTab { many } => { s.adding = .Some(many); s.form.error = "" }
+        .Flip { flag } => s.flip(flag)
+        .Method { method } => { s.draft.settings.login_method = method }
+        .Minutes { minutes } => { s.draft.minutes = "$minutes" }
+        .Submit => s.submit()
+        .Alternative => if !s.dialogs.is_empty() && s.dialogs[s.dialogs.len() - 1] is .HomeFix { .. } {
+            s.form.locale = "zh_TW"
+            s.close_dialog()
+        }
+        .Cancel => s.cancel()
+        .Do { work } => s.work.push(move work)
+        .OpenDialog { dialog } => s.dialogs.push(move dialog)
+        .CloseToast { id } => {
+            for i in 0..s.toasts.len() { if s.toasts[i].id == id { let _ = try s.toasts.remove(i); break } }
+        }
+        .HoldToast { id } => {
+            for i in 0..s.toasts.len() { if s.toasts[i].id == id { s.toasts[i].ends = std.num.max(s.toasts[i].ends, s.now + 2000) } }
+        }
+        .CloseUpdate => { let _ = s.update_closed.insert(s.update.key()) }
+        .Panel { act } => s.panel_act(act)
+        .CancelLogin => s.cancel_login()
+        .CloseLogin => { s.login = .None }
+        .KeepLocale => s.close_dialog()
+        .RetryLogin => if s.login is .Some(l) {
+            let key = l.key.clone()
+            s.login = .None
+            s.start(key, false)
+        }
+    }
+}
+
+/// Which banner an update shows, so that closing one doesn't close the next.
+pub fn UpdateView.key(u: UpdateView) -> str {
+    let kind = match u.phase {
+        .Available => if u.installable { "offer" } else { "manual" }
+        .Failed => "manual"
+        .Downloading => "progress"
+        .Ready | .Restarting => "ready"
+        _ => return ""
+    }
+    "$kind:${u.version}"
+}

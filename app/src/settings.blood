@@ -1,0 +1,92 @@
+/// What the user chose in Settings, kept in `settings.json` in the shape the Rust versions wrote.
+namespace la
+
+pub const MIN_INTERVAL: u64 = 5
+pub const MAX_INTERVAL: u64 = 1440
+/// Interface sizes offered, in percent.
+pub const UI_SCALES: [u64; 8] = [80, 90, 100, 110, 125, 150, 175, 200]
+
+@derive(Copy, Eq, std.Json)
+@std.Json(rename_all: "camelCase")
+pub enum LoginMethod {
+    /// Open the Riot Client and sign in there.
+    Riot
+    /// Go back to the window used before this one and type.
+    Previous
+}
+
+@derive(Eq, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct Settings {
+    pub auto_refresh: bool = true
+    pub interval_minutes: u64 = 30
+    pub start_minimized: bool = false
+    pub login_method: LoginMethod = .Riot
+    /// Launch the game for the current mode after signing in.
+    pub launch_game: bool = true
+    /// Hide the window in the notification area after a login.
+    pub hide_after_login: bool = true
+    /// Offer the other accounts in the League client's "Quit?" dialog.
+    pub switch_on_quit: bool = true
+    /// The button in the League client, once installed.
+    @std.Json(omit_empty: true)
+    pub client_plugin: Option<ClientPlugin> = .None
+    /// That button was declined, so it is not offered again.
+    pub client_button_declined: bool = false
+    /// Look for new versions by itself.
+    pub auto_update: bool = true
+    /// The interface's size in percent.
+    pub ui_scale: u64 = 100
+    /// The language chosen. Empty until the first question is answered.
+    pub ui_language: str = ""
+    /// A release whose program said it was an older version. It is never installed by itself, so
+    /// the app can't update in a loop.
+    @std.Json(omit_empty: true)
+    pub mislabeled_release: Option<str> = .None
+    /// When every rank was last updated, in Unix milliseconds.
+    pub last_full_refresh: u64 = 0
+}
+
+/// Where the button was installed, and what it proves itself with.
+@derive(Eq, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct ClientPlugin {
+    pub plugins: str
+    pub token: str
+    /// Loaded by the core this app brought, not by the user's Pengu Loader.
+    pub own: bool = false
+}
+
+pub fn Settings.clamped(s: Settings) -> Settings {
+    Settings {
+        interval_minutes: std.num.clamp(s.interval_minutes, MIN_INTERVAL, MAX_INTERVAL)
+        ui_scale: std.num.clamp(s.ui_scale, UI_SCALES[0], UI_SCALES[UI_SCALES.len() - 1])
+        ..s.clone()
+    }
+}
+
+/// When the next automatic refresh is due.
+pub fn Settings.next_refresh_at(s: Settings) -> Option<u64> {
+    if s.auto_refresh { .Some(s.last_full_refresh + s.interval_minutes * 60_000) } else { .None }
+}
+
+/// The saved settings, or the defaults when there are none that can be read.
+pub fn Settings.load(path: str) -> Settings needs { std.sys.Fs } {
+    let .Some(text) = (try std.sys.Fs.read_text(path)).ok() else { return Settings {} }
+    // Before automatic updates this was called "check for updates".
+    let current = if text.contains("\"autoUpdate\"") { text.clone() } else { text.replace("\"checkUpdates\"", "\"autoUpdate\"") }
+    ((try std.json.decode<Settings>(current)).ok() ?? Settings {}).clamped()
+}
+
+pub fn Settings.save(s: Settings, path: str) needs { std.sys.Fs, Log } fails { Fault } {
+    let text = std.json.format_pretty(std.json.encode(s)) catch { _e => fail Fault.of(.InvalidData) }
+    try {
+        std.sys.Fs.make_dir_all(folder_of(path))?
+        std.sys.Fs.write_atomic(path, text)?
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            Log.record(.SettingsSaveFailed, Reason.of_io(kind))
+            fail Fault.of(Reason.of_io(kind))
+        }
+    }
+}

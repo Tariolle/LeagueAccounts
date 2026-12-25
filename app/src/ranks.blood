@@ -1,0 +1,108 @@
+/// Fetches an account's League and TFT ranks from OP.GG.
+namespace la
+
+pub const BROWSER: str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36"
+
+pub fn fetch_ranks(account: Account, mode: RefreshMode) -> RankInfo needs { Http, Renewals, std.sys.Clock, Log } {
+    if account.name.trim().is_empty() { return RankInfo.unranked() }
+    let info = fetch_league(profile_url("lol", account.server, account.name), account.server, mode)
+    try {
+        info.tft = .Some(fetch_tft(profile_url("tft", account.server, account.name))?)
+        info.riot_id_not_found = .Some(false)
+        info.tft_provenance = .Some(RankProvenance { source: "OP.GG", fetched_at: .Some(now_ms()) })
+    } catch {
+        Fault { reason } => {
+            Log.record(.TftFetchFailed, reason)
+            info.tft_provenance = .Some(failed_fetch(reason))
+            // A Riot ID is only missing when both pages say so.
+            if info.riot_id_not_found == .Some(true) && reason != .HttpNotFound { info.riot_id_not_found = .None }
+        }
+    }
+    info.provenance = still_describes(info.provenance, account.rank_provenance)
+    info.tft_provenance = still_describes(info.tft_provenance, account.tft_provenance)
+    info
+}
+
+/// After a failed request, the details still describe the rank that is kept.
+priv fn still_describes(next: Option<RankProvenance>, saved: Option<RankProvenance>) -> Option<RankProvenance> {
+    if next is .Some(n) && saved is .Some(s) && n.fetched_at.is_none() {
+        return .Some(RankProvenance {
+            fetched_at: s.fetched_at, source_updated_at: s.source_updated_at
+            freshness: .Stale, fresh_until: .None, ..n.clone()
+        })
+    }
+    next.clone()
+}
+
+priv fn failed_fetch(reason: Reason) -> RankProvenance { RankProvenance { source: "OP.GG", error: .Some(fetch_error(reason)) } }
+
+fn sourced(updated: Option<u64>, now: u64) -> RankProvenance {
+    let fresh = freshness(updated, now)
+    RankProvenance {
+        source: "OP.GG", fetched_at: .Some(now), source_updated_at: updated, freshness: fresh
+        fresh_until: if fresh == .Fresh && updated is .Some(at) { .Some(at + FRESH_FOR_MS) } else { .None }
+    }
+}
+
+priv fn get_page(url: str) -> str needs { Http, Renewals, std.sys.Clock } fails { Fault } { opgg_text(Request { url: url.clone() })? }
+
+priv fn fetch_tft(url: str) -> TftRank needs { Http, Renewals, std.sys.Clock } fails { Fault } { parse_tft_page(get_page(url)?)? }
+
+priv fn fetch_league(url: str, server: str, mode: RefreshMode) -> RankInfo needs { Http, Renewals, std.sys.Clock, Log } {
+    try { league_page(url, server, mode)? } catch {
+        Fault { reason } => {
+            Log.record(.RankFetchFailed, reason)
+            RankInfo {
+                riot_id_not_found: if reason == .HttpNotFound { .Some(true) } else { .None }
+                provenance: .Some(failed_fetch(reason)), ..RankInfo.error()
+            }
+        }
+    }
+}
+
+priv fn league_page(url: str, server: str, mode: RefreshMode) -> RankInfo needs { Http, Renewals, std.sys.Clock } fails { Fault } {
+    let body = get_page(url)?
+    let page = parse_profile(body)?
+    let details = sourced(if page.update is .Some(u) { u.updated_at } else { .None }, now_ms())
+    let rank = page.rank.clone()
+    if page.update is .Some(update) && !Renewals.stopping() && update.should_renew(mode, now_ms()) {
+        try {
+            let finished = renew_profile(url, server, body, update)?
+            details.renewal_attempted = true
+            // Closing: keep the page as it was read rather than fetch it again.
+            if !Renewals.stopping() {
+                let (next, next_details) = renewed_page(url, finished, rank, details)
+                rank = next
+                details = next_details
+            }
+        } catch {
+            RenewalFault { error, sent } => {
+                details.renewal_attempted = sent
+                if sent || !Renewals.stopping() { details.error = .Some(error) }
+            }
+        }
+    }
+    rank.provenance = .Some(details)
+    rank
+}
+
+/// The page after a renewal. It counts as renewed only if its own date says so: OP.GG also answers
+/// "finished" for a profile it didn't update.
+priv fn renewed_page(url: str, finished: u64, before: RankInfo, details: RankProvenance) -> (RankInfo, RankProvenance) needs { Http, Renewals, std.sys.Clock } {
+    let (rank, next) = try {
+        let page = parse_profile(get_page(url)?)?
+        let updated: Option<u64> = if page.update is .Some(u) { u.updated_at } else { .None }
+        let now = sourced(updated, now_ms())
+        now.renewal_attempted = true
+        now.renewal_succeeded = now.freshness == .Fresh && (updated ?? 0) >= finished
+        if !now.renewal_succeeded { now.error = .Some(.RenewalFailed) }
+        (page.rank.clone(), now)
+    } catch {
+        Fault { reason } => (before.clone(), RankProvenance { error: .Some(fetch_error(reason)), ..details.clone() })
+    }
+    if next.error.is_some() {
+        next.freshness = .Stale
+        next.fresh_until = .None
+    }
+    (rank, next)
+}

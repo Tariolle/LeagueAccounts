@@ -1,0 +1,511 @@
+/// Sign-ins against a simulated computer: a Riot Client, its login form and a League client,
+/// which answer as the real ones do. Nothing here starts a program or uses the network.
+namespace la
+
+const RIOT_SERVICE: str = "C:\\Riot Games\\Riot Client\\RiotClientServices.exe"
+const RIOT_WINDOW: str = "C:\\Riot Games\\Riot Client\\RiotClientElectron\\Riot Client.exe"
+const LEAGUE: str = "C:\\Riot Games\\League of Legends\\LeagueClient.exe"
+
+/// A patch between two moments, in seconds since the game's start was first looked at.
+struct PatchTime { from: u64, to: u64, state: str = "Updating", moves: bool = true, percent: u64 = 41 }
+
+struct World {
+    now: u64 = 1_000_000
+    service: bool = false
+    window: bool = false
+    /// The window this app started.
+    own: bool = false
+    /// Who the Riot Client is signed in as.
+    user: str = ""
+    session: str = "PendingProductContext"
+    /// Answers of the session that need the player, before it is ready.
+    player_steps: u64 = 0
+    can_sign_out: bool = true
+    /// Signing out seems to work, and doesn't.
+    sticky: bool = false
+    game: bool = false
+    in_match: bool = false
+    game_user: str = ""
+    /// The game's client answers as this account whoever signed in.
+    game_answers_as: str = ""
+    opens_after: u64 = 3
+    game_at: Option<u64> = .None
+    /// The next game started closes by itself after this many seconds, so often.
+    closes_after: u64 = 0
+    closes_times: u64 = 0
+    game_until: Option<u64> = .None
+    ends_session: bool = false
+    watch_from: Option<u64> = .None
+    patches: Vec<PatchTime> = []
+    /// Until this second Riot refuses to start the game, as it must be updated.
+    blocked_until: u64 = 0
+    launch_status: u64 = 200
+    launches: Vec<u64> = []
+    products: Vec<str> = []
+    server: str = "EUW"
+    region_stuck: bool = false
+    regions: Vec<str> = []
+    locale: str = "en_GB"
+    knows_locale: bool = true
+    info: str = "{\"lol\":{\"cpid\":\"EUW1\",\"active\":true},\"phone_number_verified\":true}"
+    protected: bool = false
+    never_closes: bool = false
+    /// What the form says after a login is sent.
+    form: str = "success"
+    form_user: str = ""
+    form_password: str = ""
+    good_password: str = "dummy-password"
+    checks: u64 = 0
+    replies: Vec<str> = []
+    steps: Vec<la.view.Step> = []
+    updates: Vec<Option<UpdateProgress>> = []
+    told: Vec<SignInInfo> = []
+    allow_banned: bool = false
+    cancelled: bool = false
+    cancel_at: Option<la.view.Step> = .None
+    cancel_on: str = ""
+    started: Vec<str> = []
+    ended: Vec<str> = []
+    asked: Vec<str> = []
+}
+
+service Lab {
+    fn change(how: fn(mut World));
+    fn look() -> World;
+}
+
+fn new_world(w: World) -> Shared<Mutex<World>> { Shared.new_mutex(w.clone()) }
+
+/// Lets what is due happen.
+fn World.settle(mut w: World) {
+    if w.game_at is .Some(at) && w.now >= at {
+        w.game_at = .None
+        w.game = true
+        w.game_user = if w.game_answers_as.is_empty() { w.user.clone() } else { w.game_answers_as.clone() }
+        if w.closes_times > 0 { w.closes_times -= 1; w.game_until = .Some(w.now + w.closes_after * 1000) }
+    }
+    if w.game_until is .Some(until) && w.now >= until {
+        w.game_until = .None
+        w.game = false
+        w.game_user = ""
+        if w.ends_session { w.user = "" }
+    }
+}
+
+fn World.second(mut w: World) -> u64 {
+    if w.watch_from.is_none() { w.watch_from = .Some(w.now) }
+    (w.now - (w.watch_from ?? w.now)) / 1000
+}
+
+fn World.programs(w: World) -> Vec<la.win.Running> {
+    let out: Vec<la.win.Running> = [la.win.Running { name: "explorer.exe", process: 2, parent: 1 }]
+    if w.service { out.push(la.win.Running { name: "riotclientservices.exe", process: 10, parent: 2 }) }
+    if w.window { out.push(la.win.Running { name: "riot client.exe", process: 11, parent: 10 }) }
+    if w.own { out.push(la.win.Running { name: "riot client.exe", process: 12, parent: 3 }) }
+    if w.game { out.push(la.win.Running { name: "leagueclient.exe", process: 20, parent: 10 }) }
+    if w.in_match { out.push(la.win.Running { name: "league of legends.exe", process: 21, parent: 20 }) }
+    out
+}
+
+fn World.close(mut w: World, choice: [str]) {
+    w.ended.push(joined(choice, " "))
+    if w.never_closes { return }
+    for c in choice {
+        match c {
+            "10" => { w.service = false }
+            "11" => { w.window = false }
+            "12" => { w.own = false }
+            "leagueclient.exe" => { w.game = false; w.game_user = "" }
+            "league of legends.exe" => { w.in_match = false }
+            _ => {}
+        }
+    }
+}
+
+fn World.open(mut w: World, program: str, args: Vec<str>) {
+    w.started.push("$program ${joined(args, " ")}")
+    if program == RIOT_WINDOW { w.window = true; return }
+    w.service = true
+    if !args.contains("--headless") { w.window = true }
+}
+
+fn quoted_json(text: str) -> str { std.json.encode(text) }
+
+fn World.answer(mut w: World, method: str, url: str, body: str) -> (u64, str) {
+    if url.contains("/json/list") {
+        let port = url.split("/")[2].clone()
+        return if w.own { (200, "[{\"type\":\"other\"},{\"type\":\"page\",\"title\":\"Riot Client\",\"webSocketDebuggerUrl\":\"ws://$port/devtools/page/A1\"}]") } else { (0, "") }
+    }
+    if url.starts_with("https://127.0.0.1:5002") {
+        if !w.game { return (0, "") }
+        if url.contains("/lol-login/v1/session") { return (200, "{\"state\":\"SUCCEEDED\",\"username\":${quoted_json(w.game_user)}}") }
+        if url.contains("current-summoner") { return (200, "{\"gameName\":\"Player One\",\"tagLine\":\"euw\"}") }
+        return (404, "{}")
+    }
+    if !url.starts_with("https://127.0.0.1:5001") || !w.service { return (0, "") }
+    let path = url[22..].clone()
+    if !w.cancel_on.is_empty() && path.contains(w.cancel_on) { w.cancelled = true }
+    if path == SESSION_PATH {
+        if method == "DELETE" { if !w.sticky { w.user = "" }; return (204, "") }
+        if w.user.is_empty() { return (200, "{\"loginState\":\"PendingLoginStrategy\",\"puuid\":\"\",\"actionRequired\":true}") }
+        let waits = w.player_steps > 0
+        if waits { w.player_steps -= 1 }
+        return (200, "{\"loginState\":\"${w.session}\",\"puuid\":\"player\",\"actionRequired\":$waits}")
+    }
+    if path == "/help" { return (200, if w.can_sign_out { "{\"functions\":{\"DeletePlayerSessionLifecycleV1Session\":{}}}" } else { "{\"functions\":{}}" }) }
+    if path.contains("/userinfo") {
+        if w.user.is_empty() { return (404, "{}") }
+        let info = "{\"username\":${quoted_json(w.user)},${w.info[1..]}"
+        return (200, "{\"userInfo\":${quoted_json(info)}}")
+    }
+    if path == "/riotclient/region-locale" {
+        if method == "PUT" { w.regions.push(body.clone()); if !w.region_stuck { w.server = "EUW" }; return (204, "") }
+        return (200, "{\"locale\":\"en_GB\",\"region\":\"${w.server}\"}")
+    }
+    if path.contains("region_data") { return (200, "{\"EUNE\":{\"rso_platform_id\":\"EUN1\"},\"EUW\":{\"rso_platform_id\":\"EUW1\"}}") }
+    if path.contains("/product-locales/") {
+        if method == "PUT" { if w.knows_locale { w.locale = json_read(body).as_str() ?? "" }; return (204, "") }
+        return (200, quoted_json(w.locale))
+    }
+    if path.contains("/patch-states/") {
+        let at = w.second()
+        for p in w.patches {
+            if at < p.from || at >= p.to { continue }
+            return (200, "{\"state\":\"${p.state}\",\"progress\":{\"overallProgress\":${p.percent}.5,\"totalTimeRemainingMs\":90500,\"totalBytesDone\":${if p.moves { at } else { 7 }}}}")
+        }
+        return (200, "{\"state\":\"UpToDate\",\"progress\":{\"overallProgress\":100}}")
+    }
+    if path.contains("/product-launcher/") {
+        let at = w.second()
+        w.launches.push(at)
+        w.products.push(path.split("/")[4].clone())
+        if w.launch_status != 200 { return (w.launch_status, "{}") }
+        for p in w.patches { if at >= p.from && at < p.to { return (424, "{}") } }
+        if at < w.blocked_until { return (424, "{}") }
+        if w.game_at.is_none() { w.game_at = .Some(w.now + w.opens_after * 1000) }
+        return (200, "{}")
+    }
+    if path == "/riotclient/machine-id" || path == "/product-session/v1/host-session/id" { return (200, "\"id-1\"") }
+    if path.contains("/authentication") { return (200, if w.checks > 0 && !w.form_user.is_empty() { "{\"type\":\"multifactor\"}" } else { "{\"type\":\"auth\"}" }) }
+    (404, "{}")
+}
+
+/// Runs a script of the login form, as Riot's window would.
+fn World.page(mut w: World, text: str) {
+    let ask = json_read(text)
+    let id = json_number(ask, ["id"]) ?? 0
+    if json_text(ask, ["method"]) == "Browser.close" { w.own = false; return }
+    let script = json_text(ask, ["params", "expression"])
+    let value = "null"
+    if script.contains(".ready()") { value = "true" }
+    if script.contains(".fill(") {
+        let at = ((try script.find("fill(")).ok() ?? 0) + 5
+        let given = json_read("[${script[at..script.len() - 1]}]")
+        let parts = json_items(given, [])
+        w.form_user = parts[0].as_str() ?? ""
+        w.form_password = parts[1].as_str() ?? ""
+        value = "true"
+    }
+    if script.contains(".submit()") { value = "true" }
+    if script.contains(".status()") {
+        if w.checks > 0 { w.checks -= 1; value = "\"verification\"" }
+        else if w.form != "success" { value = quoted_json(w.form) }
+        else if w.form_password == w.good_password { w.user = w.form_user.clone(); value = "\"success\"" }
+        else { value = "\"auth_failure\"" }
+    }
+    // Riot's window also reports things nobody asked for.
+    w.replies.push("{\"method\":\"Runtime.consoleAPICalled\",\"params\":{}}")
+    w.replies.push("{\"id\":$id,\"result\":{\"result\":{\"value\":$value}}}")
+}
+
+fn World.reach(mut w: World, step: la.view.Step) {
+    w.steps.push(step)
+    if w.cancel_at == .Some(step) { w.cancelled = true }
+}
+
+layer Computer(move start: World): Pc, Http, Attempt, Lab {
+    let state: Shared<Mutex<World>> = new_world(start)
+    fn change(how: fn(mut World)) { Shared.with_mutex(state) { mut w => how(mut w) } }
+    fn look() -> World { Shared.with_mutex(state) { mut w => w.clone() } }
+
+    fn folder(name: str) -> str { "C:\\$name" }
+    fn running() -> Vec<la.win.Running> { Shared.with_mutex(state) { mut w => w.programs() } }
+    fn path_of(process: u32) -> Option<str> {
+        match process { 10 => .Some(RIOT_SERVICE), 11 | 12 => .Some(RIOT_WINDOW), 20 => .Some(LEAGUE), _ => .None }
+    }
+    fn args_of(process: u32) -> Option<Vec<str>> { if process == 10 { .Some([RIOT_SERVICE.clone(), "--client-config-url=http://127.0.0.1:9", "--other"]) } else { .Some([]) } }
+    fn protected(_process: u32) -> bool { Shared.with_mutex(state) { mut w => w.protected } }
+    fn end_all(choice: Vec<str>, _force: bool) { Shared.with_mutex(state) { mut w => w.close(choice) } }
+    fn start(program: str, args: Vec<str>) fails { la.win.WinError } { Shared.with_mutex(state) { mut w => w.open(program, args) } }
+    fn start_owned(program: str, args: Vec<str>) -> la.win.Started fails { la.win.WinError } {
+        Shared.with_mutex(state) { mut w => w.started.push("own $program ${joined(args, " ")}"); w.own = true }
+        la.win.Started { handle: 1, job: 1 }
+    }
+    fn ended(_program: la.win.Started) -> bool { Shared.with_mutex(state) { mut w => !w.own } }
+    fn end(_program: la.win.Started) -> bool { Shared.with_mutex(state) { mut w => w.own = false }; true }
+    fn free_port() -> Option<u64> { .Some(5003) }
+    fn hide(_programs: Vec<u32>) { Shared.with_mutex(state) { mut w => w.asked.push("hide") } }
+    fn type_login(_service: str, name: str, password: str) -> bool { Shared.with_mutex(state) { mut w => w.asked.push("type $name"); password == w.good_password } }
+    fn unlock(_path: str) -> bool { false }
+    fn lock(_path: str) { () }
+    fn page_open(_port: u64, _path: str) -> la.win.PageLine fails { la.win.HttpFault } { la.win.PageLine { session: 0, connection: 0, request: 0, socket: 1 } }
+    fn page_say(_line: la.win.PageLine, text: str) -> bool { Shared.with_mutex(state) { mut w => w.page(text) }; true }
+    fn page_hear(_line: la.win.PageLine) -> Option<str> { Shared.with_mutex(state) { mut w => let next: Option<str> = try w.replies.remove(0); next } }
+    fn page_close(_line: la.win.PageLine) { () }
+
+    fn send(request: Request) -> Response fails { Fault } {
+        let (status, body) = Shared.with_mutex(state) { mut w => w.answer(request.method.name(), request.url, std.text.from_utf8_lossy(request.body)) }
+        if status == 0 { fail Fault.of(.Connection) }
+        Response { status, body: bytes_of(body) }
+    }
+
+    fn step(step: la.view.Step) { Shared.with_mutex(state) { mut w => w.reach(step) } }
+    fn update(progress: Option<UpdateProgress>) { Shared.with_mutex(state) { mut w => w.updates.push(progress) } }
+    fn account(info: SignInInfo) -> bool { Shared.with_mutex(state) { mut w => w.told.push(info); w.allow_banned } }
+    fn cancelled() -> bool { Shared.with_mutex(state) { mut w => w.cancelled } }
+    fn wait(ms: u64) { Shared.with_mutex(state) { mut w => w.now += ms; w.settle() } }
+    fn clock() -> u64 { Shared.with_mutex(state) { mut w => w.now += 1; w.now } }
+}
+
+layer Assets.None: Assets { fn read(_name: str) -> Vec<u8> fails { Missing } { let none: Vec<u8> = []; none } }
+
+fn joined(parts: [str], by: str) -> str {
+    let out = ""
+    for i in 0..parts.len() { if i > 0 { out.push(by) }; out.push(parts[i]) }
+    out
+}
+
+fn put(path: str, text: str) needs { std.sys.Fs } {
+    let end = (try path.rfind(if path.contains("\\") { "\\" } else { "/" })).ok() ?? 0
+    try { std.sys.Fs.make_dir_all(path[..end].clone())?; std.sys.Fs.write(path, bytes_of(text))? } catch { _ => assert false }
+}
+
+fn set_up_files() needs { std.sys.Fs } {
+    put("C:\\ProgramData\\Riot Games\\RiotClientInstalls.json", "{\"rc_default\":\"C:/Riot Games/Riot Client/RiotClientServices.exe\"}")
+    put("C:/Riot Games/Riot Client/RiotClientServices.exe", "")
+    put("C:\\LOCALAPPDATA\\Riot Games\\Riot Client\\Config\\lockfile", "Riot Client:10:5001:local:https")
+    put("C:\\Riot Games\\League of Legends\\lockfile", "LeagueClient:20:5002:local:https")
+}
+
+fn as_player() -> LoginOptions { LoginOptions { name: "Player", password: "dummy-password", game: .Some(.League) } }
+
+/// Signs in on this computer. Answers how it ended, and the computer afterwards.
+fn attempt(w: World, o: LoginOptions) -> (Result<LoginOutcome, LoginError>, World) {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Log.Null, Assets.None, Computer(w.clone()) } {
+        set_up_files()
+        let result: Result<LoginOutcome, LoginError> = try { Result<LoginOutcome, LoginError>.Ok(sign_in_to(o)?) } catch { Stopped { why } => .Err(why) }
+        (result, Lab.look())
+    }
+}
+
+fn went(w: World, steps: [la.view.Step]) -> bool { w.steps == steps }
+
+test "a closed Riot Client is opened, signed in and starts the game" {
+    let (result, w) = attempt(World {}, as_player())
+    assert result == .Ok(.SignedIn)
+    assert went(w, [.OpenClient, .SignIn, .LaunchGame, .LaunchGame, .Done])
+    assert w.user == "Player" && w.game && w.game_user == "Player"
+    assert !w.own && w.asked == ["hide"]
+    assert w.told == [SignInInfo { phone_verified: .Some(true) }]
+    // Riot's service came back with the server its chat goes through, and nothing else.
+    assert w.started[1].ends_with("RiotClientServices.exe --headless --client-config-url=http://127.0.0.1:9")
+    assert w.started.len() == 3 && w.started[2].starts_with("own $RIOT_WINDOW --app-port=5001 ")
+    assert w.launches.len() == 1 && w.products == ["league_of_legends"]
+}
+
+test "without a game, Riot's own window comes back" {
+    let (result, w) = attempt(World {}, LoginOptions { game: .None, ..as_player() })
+    assert result == .Ok(.SignedIn)
+    assert !w.own && w.service && w.window && w.launches.is_empty()
+    assert w.started[3].starts_with("$RIOT_WINDOW --app-port=5001 ")
+    assert !w.started[3].contains("remote-debugging")
+}
+
+test "another account is signed out first" {
+    let (result, w) = attempt(World { service: true, window: true, user: "other" }, as_player())
+    assert result == .Ok(.SignedIn)
+    assert went(w, [.OpenClient, .SignOut, .SignIn, .LaunchGame, .LaunchGame, .Done])
+    assert w.user == "Player"
+}
+
+test "an account that is already signed in only starts its game" {
+    let (result, w) = attempt(World { service: true, window: true, user: "PLAYER" }, as_player())
+    assert result == .Ok(.AlreadySignedIn)
+    assert went(w, [.OpenClient, .LaunchGame, .LaunchGame, .Done])
+    assert w.form_user.is_empty() && w.game && w.ended.is_empty()
+}
+
+test "a game of this account that is open is kept" {
+    let (result, w) = attempt(World { service: true, window: true, user: "player", game: true, game_user: "player" }, as_player())
+    assert result == .Ok(.AlreadySignedIn)
+    assert w.launches.is_empty() && w.ended.is_empty()
+}
+
+test "another account's game is closed only when that was agreed to" {
+    let open = World { service: true, window: true, user: "other", game: true, game_user: "other", in_match: true }
+    let (refused, kept) = attempt(open, as_player())
+    assert refused == .Err(.LeagueRunning)
+    assert kept.game && kept.user == "other" && kept.steps.is_empty() && kept.ended.is_empty()
+    let (result, w) = attempt(open, LoginOptions { close_running: true, ..as_player() })
+    assert result == .Ok(.SignedIn)
+    assert w.steps[0] == .CloseLeague && w.game_user == "Player" && !w.in_match
+    // A client that doesn't close stops the login before anyone is signed out.
+    let (stuck, same) = attempt(World { never_closes: true, ..open.clone() }, LoginOptions { close_running: true, ..as_player() })
+    assert stuck == .Err(.CloseFailed)
+    assert same.user == "other"
+}
+
+test "a refused password ends the login at once, and brings Riot's window back" {
+    let (result, w) = attempt(World { good_password: "another" }, as_player())
+    assert result == .Err(.AuthRejected)
+    assert !w.own && w.window && w.launches.is_empty()
+    let tried: u64 = 0
+    for s in w.steps { if s == .SignIn { tried += 1 } }
+    assert tried == 1
+    for (says, why) in [("rate_limited", LoginError.RateLimited), ("captcha_rejected", .CaptchaRejected), ("captcha_expired", .CaptchaRejected), ("service_unavailable", .AuthRejected), ("something_new", .RendererFailed)] {
+        let (other, _) = attempt(World { form: says.clone() }, as_player())
+        assert other == .Err(why)
+    }
+}
+
+test "a check by Riot is shown, and the login goes on after it" {
+    let (result, w) = attempt(World { checks: 5 }, as_player())
+    assert result == .Ok(.SignedIn)
+    assert went(w, [.OpenClient, .SignIn, .Verification, .LaunchGame, .LaunchGame, .Done])
+}
+
+test "a session that needs the player shows Riot once before the start" {
+    let (result, w) = attempt(World { service: true, window: true, user: "player", player_steps: 4 }, as_player())
+    assert result == .Ok(.AlreadySignedIn)
+    assert went(w, [.OpenClient, .Verification, .LaunchGame, .LaunchGame, .Done])
+    let (late, _) = attempt(World { service: true, window: true, user: "player", session: "PendingEulaData" }, as_player())
+    assert late == .Err(.Timeout)
+}
+
+test "a suspended account is told about, and starts no game unless that was agreed to" {
+    let banned = World { info: "{\"ban\":{\"restrictions\":[{\"type\":\"PERMANENT_BAN\",\"scope\":\"lol\"}]}}" }
+    let ban = Ban { until: .None }
+    let (result, w) = attempt(banned, as_player())
+    assert result == .Err(.Banned { ban })
+    assert w.launches.is_empty() && w.told == [SignInInfo { ban: .Some(ban) }] && w.window
+    let (allowed, _) = attempt(World { allow_banned: true, ..banned.clone() }, as_player())
+    assert allowed == .Ok(.SignedIn)
+    let (quiet, _) = attempt(banned, LoginOptions { game: .None, ..as_player() })
+    assert quiet == .Ok(.SignedIn)
+}
+
+test "cancelling stops at once and leaves the Riot Client usable" {
+    for step in [la.view.Step.OpenClient, .SignIn, .LaunchGame] {
+        let (result, w) = attempt(World { cancel_at: .Some(step) }, as_player())
+        assert result == .Err(.Cancelled)
+        assert !w.own && !w.game
+        if step == .SignIn { assert w.form_user.is_empty() }
+    }
+    // Cancelled while asking Riot whether it can sign out: the other account stays.
+    let (result, w) = attempt(World { service: true, window: true, user: "other", cancel_on: "/help" }, as_player())
+    assert result == .Err(.Cancelled)
+    assert w.user == "other"
+}
+
+test "a Riot Client run as administrator is left as it is" {
+    let (result, w) = attempt(World { service: true, window: true, user: "other", protected: true }, as_player())
+    assert result == .Err(.RiotElevated)
+    assert w.user == "other" && w.ended.is_empty()
+}
+
+test "a sign-out that doesn't happen is tried again, three times in all" {
+    let (result, w) = attempt(World { service: true, window: true, user: "other", sticky: true }, as_player())
+    assert result == .Err(.SignOutFailed)
+    let again: u64 = 0
+    for s in w.steps { if s == .Retrying { again += 1 } }
+    assert again == 2
+    let (unable, _) = attempt(World { service: true, window: true, user: "other", can_sign_out: false }, as_player())
+    assert unable == .Err(.SignOutFailed)
+}
+
+test "the game starts in the account's region and language" {
+    let (result, w) = attempt(World { server: "EUNE" }, LoginOptions { locale: .Some("fr_FR"), ..as_player() })
+    assert result == .Ok(.SignedIn)
+    assert w.regions == ["{\"region\":\"EUW\",\"locale\":\"en_GB\"}"]
+    assert w.locale == "fr_FR"
+    let (stuck, _) = attempt(World { server: "EUNE", region_stuck: true }, as_player())
+    assert stuck == .Err(.RegionFailed)
+    // A language Riot refuses doesn't keep the game from starting.
+    let (odd, _) = attempt(World { knows_locale: false }, LoginOptions { locale: .Some("zh_CN"), ..as_player() })
+    assert odd == .Ok(.SignedIn)
+}
+
+test "TFT falls back to the League client" {
+    let (result, w) = attempt(World { service: true, window: true, user: "player", launch_status: 500 }, LoginOptions { game: .Some(.Tft), ..as_player() })
+    assert result == .Err(.GameLaunchFailed)
+    assert w.products[0] == "teamfighttactics" && w.products[w.products.len() - 1] == "league_of_legends"
+}
+
+fn signed_in(patches: Vec<PatchTime>) -> World { World { service: true, window: true, user: "player", patches: patches.clone() } }
+
+test "an update before the game is shown with its progress" {
+    let (result, w) = attempt(signed_in([PatchTime { from: 0, to: 30 }]), as_player())
+    assert result == .Ok(.AlreadySignedIn)
+    assert w.steps.contains(.Updating)
+    assert w.updates.contains(.Some(UpdateProgress { permille: .Some(415), remaining_ms: .Some(90_000) }))
+    assert w.updates[w.updates.len() - 1] == .None
+    // Nothing is asked for while it runs.
+    for at in w.launches { assert at >= 30 }
+}
+
+test "a second update keeps its progress on screen and leaves the game its whole time" {
+    let (result, w) = attempt(signed_in([PatchTime { from: 0, to: 4 }, PatchTime { from: 6, to: 80, percent: 17 }]), as_player())
+    assert result == .Ok(.AlreadySignedIn)
+    assert w.updates.contains(.Some(UpdateProgress { permille: .Some(175), remaining_ms: .Some(90_000) }))
+    let (late, _) = attempt(World { opens_after: 25, ..signed_in([PatchTime { from: 0, to: 3 }, PatchTime { from: 22, to: 40 }]) }, as_player())
+    assert late == .Ok(.AlreadySignedIn)
+}
+
+test "a repair waits to be asked for, and a long one doesn't use up the time to start" {
+    let (result, w) = attempt(signed_in([PatchTime { from: 0, to: 1, state: "NeedsRepair" }, PatchTime { from: 1, to: 51, state: "Repairing" }, PatchTime { from: 51, to: 52, state: "OutOfDate" }, PatchTime { from: 52, to: 76 }]), as_player())
+    assert result == .Ok(.AlreadySignedIn)
+    assert w.launches.contains(0)
+    for at in w.launches { assert at == 0 || at == 51 || at >= 76 }
+}
+
+test "a game that runs isn't held back by the next update" {
+    let (result, w) = attempt(World { opens_after: 2, ..signed_in([PatchTime { from: 2, to: 9999, state: "OutOfDate", moves: false }]) }, as_player())
+    assert result == .Ok(.AlreadySignedIn)
+    assert w.now < 1_000_000 + 60_000
+}
+
+test "an update without news has an end" {
+    let (stuck, w) = attempt(signed_in([PatchTime { from: 0, to: 99_999, moves: false }]), as_player())
+    assert stuck == .Err(.GameLaunchFailed)
+    assert w.launches.is_empty()
+    let (silent, s) = attempt(World { blocked_until: 99_999, ..signed_in([]) }, as_player())
+    assert silent == .Err(.GameLaunchFailed)
+    assert s.updates[0] == .Some(UpdateProgress {}) && s.updates[s.updates.len() - 1] == .None
+}
+
+test "a game that closes while starting is asked for again" {
+    let (result, w) = attempt(World { closes_after: 0, closes_times: 1, ..signed_in([]) }, as_player())
+    assert result == .Ok(.AlreadySignedIn)
+    assert w.launches.len() <= 2
+    // The game that opens is another account's: never taken for this one's.
+    let (wrong, _) = attempt(World { game_answers_as: "someone", ..signed_in([]) }, as_player())
+    assert wrong == .Err(.AccountMismatch)
+}
+
+test "the previous window is typed into only with the right method" {
+    for (password, ends) in [("dummy-password", true), ("wrong", false)] {
+        provide { std.sys.MemFs, Computer(World {}) } {
+            let done = try { type_login("player", password)?; true } catch { Stopped { why } => { assert why == .TypingFailed; false } }
+            assert done == ends
+            assert Lab.look().asked == ["type player"]
+        }
+    }
+}
+
+test "who plays is known only when both clients agree" {
+    let now = GameStatus { client_open: true, riot_user: .Some("selected"), game_user: .Some("previous") }
+    assert !now.is("selected")
+    assert GameStatus { game_user: .Some("SELECTED"), ..now.clone() }.is("selected")
+    assert !GameStatus { game_user: .None, ..now.clone() }.is("selected")
+    assert GameStatus { client_open: false, game_user: .None, ..now.clone() }.is("selected")
+}

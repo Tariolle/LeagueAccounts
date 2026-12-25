@@ -1,0 +1,254 @@
+/// What opens over the page: lists, menus, tooltips and notices.
+namespace la.view
+
+/// Everything over the page, from the lowest to the highest.
+pub fn layers(mut v: ui.View<Msg>, s: State, size: ui.Size) {
+    if s.login is .Some(l) { login_screen(mut v, s, l, size) } else {
+        if s.dialogs.is_empty() && s.adding.is_none() { notices(mut v, s, size, false) }
+        if s.adding is .Some(many) { drawer(mut v, s, many, size) }
+        if s.adding.is_some() && s.dialogs.is_empty() { notices(mut v, s, size, true) }
+        for i in 0..s.dialogs.len() { dialog(mut v, s, i, s.dialogs[i], size) }
+    }
+    if s.popup is .Some(p) { popup(mut v, s, p, size) }
+    if s.tip is .Some(t) && t.shown { tip(mut v, s, t, size) }
+}
+
+// These helpers open their boxes by hand: a closure that reaches its caller's variables from inside
+// another one can't be handed on by a function that takes closures itself.
+
+/// A click-proof layer across the window, `top` points below its top.
+pub fn cover(mut v: ui.View<Msg>, key: str, top: f32, shade: ui.Color, move away: Msg, body: |mut ui.View<Msg>| -> ()) {
+    let over = v.style(ui.Style { overlay: true, blocks_input: true, pad: ui.Insets { left: 0.0, top, right: 0.0, bottom: 0.0 } })
+    let layer = v.open_stack(key, ui.Box { w: .Fill, h: .Fill, style: over })
+    v.button_box("shade", "", .Fill, .Fill, v.style(ui.Style { bg: .Some(shade), hover_bg: .Some(shade), pressed_bg: .Some(shade), color: .Some(ui.Color.clear()) }), move away)
+    body(mut v)
+    v.end(move layer)
+}
+
+/// Puts a box at a place of the window.
+fn at(mut v: ui.View<Msg>, key: str, x: f32, y: f32, body: |mut ui.View<Msg>| -> ()) {
+    let place = v.open_col(key, ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: std.num.max(x, 0.0), top: std.num.max(y, 0.0), right: 0.0, bottom: 0.0 } })
+    body(mut v)
+    v.end(move place)
+}
+
+fn popup(mut v: ui.View<Msg>, s: State, p: Popup, size: ui.Size) {
+    let menu: Option<la.Account> = if p.what is .Menu { key } { s.account(key) } else { .None }
+    let (names, chosen) = s.options(p.what)
+    cover(mut v, "popup", 0.0, ui.Color.clear(), .ClosePopup, |mut v| {
+        if menu is .Some(a) { account_menu(mut v, s, a, p.at, size) } else { options(mut v, s, names, chosen, p.at, size) }
+    })
+}
+
+fn option_rows(mut v: ui.View<Msg>, s: State, names: [str], chosen: Option<u64>, w: f32, tall: f32) {
+    let edge = v.style(ui.Style { gradient: vertical(UMBER, 0x695625), pad: ui.Insets.all(1.0), fade_enter: true })
+    v.col("edge", ui.Box { w: .Fixed { pt: w }, h: .Hug, style: edge }, |mut v| {
+        v.scroll("list", ui.Box { w: .Fill, h: .Fixed { pt: tall }, style: v.style(ui.Style { bg: .Some(rgb(VOID)) }) }, |mut v| {
+            for i in 0..names.len() {
+                let id = v.id_at("option", i)
+                let lit = v.hover_within(id)
+                let row = v.style(ui.Style { bg: .Some(rgb(if lit { SLATE } else { VOID })) })
+                v.stack_at("option", i, ui.Box { w: .Fill, h: .Fixed { pt: 35.0 }, style: row }, |mut v| {
+                    rule(mut v, "line", rgb(0x1F2123))
+                    v.row("text", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets { left: 7.0, top: 0.0, right: 13.0, bottom: 0.0 } }, |mut v| {
+                        line(mut v, "name", fitted(mut v, names[i], 12.0, BODY, w - if chosen == .Some(i) { 40.0 } else { 18.0 }), 12.0, BODY, rgb(if lit { CREAM } else { TAN }))
+                        v.space()
+                        if chosen == .Some(i) { picture(mut v, s, "check", picture_name("controls/dropdown-check.png", 14), 14.0, 11.0) }
+                    })
+                    v.button_box("hit", "", .Fill, .Fill, bare(mut v), .Pick { index: i })
+                })
+            }
+        })
+    })
+}
+
+/// The list of a drop-down box, under it or over it, whichever has room.
+fn options(mut v: ui.View<Msg>, s: State, names: [str], chosen: Option<u64>, from: ui.Rect, size: ui.Size) {
+    let natural = names.len().to_f32() * 35.0
+    let (below, above) = (size.h - from.y - from.h - 16.0, from.y - 16.0)
+    let down = below >= std.num.min(natural, 186.0) || above < 186.0
+    let tall = std.num.max(std.num.min(natural, if down { below } else { above }), 120.0)
+    let tall = std.num.min(tall, natural)
+    let y = if down { from.y + from.h } else { from.y - tall - 2.0 }
+    at(mut v, "place", from.x, y, |mut v| option_rows(mut v, s, names, chosen, from.w, tall))
+}
+
+/// The style of a button that shows nothing itself.
+pub fn bare(mut v: ui.View<Msg>) -> ui.StyleId { v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }
+
+fn menu_face(item: MenuItem, tft: bool) -> (str, str) {
+    match item {
+        .Profile => ("external-link-mask", if tft { "menu.opggTft" } else { "menu.opgg" })
+        .CopyUsername => ("icon_copy", "menu.copyUsername")
+        .CopyId => ("icon_copy", "card.copyId")
+        .CopyPassword => ("lock", "card.copyPassword")
+        .Edit => ("icon_edit", "menu.edit")
+        .Delete => ("icon_delete", "menu.delete")
+    }
+}
+
+fn menu_rows(mut v: ui.View<Msg>, s: State, items: [MenuItem], w: f32) {
+    v.col("menu", ui.Box { w: .Fixed { pt: w }, h: .Hug, style: v.style(ui.Style { gradient: vertical(UMBER, BRONZE), pad: ui.Insets.all(2.0), fade_enter: true }) }, |mut v| {
+        for i in 0..items.len() {
+            let (art, key) = menu_face(items[i], s.mode == .Tft)
+            let danger = items[i] == .Delete
+            let lit = v.hover_within(v.id_at("item", i))
+            let ink = if danger { if lit { 0xFF4461 } else { 0xFF2345 } } else if lit { CREAM } else { TAN }
+            v.stack_at("item", i, ui.Box { w: .Fill, h: .Fixed { pt: 29.0 }, style: v.style(ui.Style { bg: .Some(rgb(if lit { SLATE } else { VOID })) }) }, |mut v| {
+                v.row("text", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: 11.0, pad: ui.Insets.xy(13.0, 0.0) }, |mut v| {
+                    icon(mut v, s, "icon", art, 12, if danger { .Danger } else if lit { .Cream } else { .Gold })
+                    line(mut v, "name", s.say(key), 12.0, BODY, rgb(ink))
+                })
+                v.button_box("hit", "", .Fill, .Fill, bare(mut v), .Pick { index: i })
+            })
+        }
+    })
+}
+
+fn account_menu(mut v: ui.View<Msg>, s: State, a: la.Account, from: ui.Rect, size: ui.Size) {
+    let items = menu_items(a)
+    let widest: f32 = 0.0
+    for item in items { widest = std.num.max(widest, v.measure_text(s.say(menu_face(item, s.mode == .Tft).1), ui.Font.sized(12.0, BODY))) }
+    let (w, h) = (std.num.max(widest + 56.0, 127.0), items.len().to_f32() * 29.0 + 4.0)
+    let (x, y) = (std.num.min(from.x, size.w - w - 8.0), std.num.min(from.y, size.h - h - 8.0))
+    at(mut v, "place", x, y, |mut v| menu_rows(mut v, s, items, w))
+}
+
+fn tip(mut v: ui.View<Msg>, s: State, t: Tip, size: ui.Size) {
+    let font = ui.Font.sized(12.0, BODY)
+    let (widest, rows): (f32, f32) = (0.0, 0.0)
+    for part in t.text.split("\n") {
+        let wide = v.measure_text(part, font)
+        widest = std.num.max(widest, wide)
+        rows += std.f32.floor(wide / 245.0) + 1.0
+    }
+    let w = std.num.min(widest + 29.0, 280.0)
+    let middle = t.at.x + t.at.w / 2.0
+    let x = std.num.clamp(middle - w / 2.0, 8.0, std.num.max(size.w - w - 8.0, 8.0))
+    let over = t.at.y >= rows * 18.0 + 44.0
+    let layer = v.style(ui.Style { overlay: true, blocks_input: false })
+    let place = if over { ui.Insets { left: x, top: 0.0, right: 0.0, bottom: size.h - t.at.y + 12.0 } } else { ui.Insets { left: x, top: t.at.y + t.at.h + 12.0, right: 0.0, bottom: 0.0 } }
+    v.stack("tip", ui.Box { w: .Fill, h: .Fill, style: layer }, |mut v| {
+        v.col("place", ui.Box { w: .Fill, h: .Fill, justify: if over { .End } else { .Start }, pad: place }, |mut v| {
+            let edge = v.style(ui.Style { gradient: if over { vertical(UMBER, BRONZE) } else { vertical(BRONZE, UMBER) }, pad: ui.Insets.all(2.0), fade_enter: true })
+            v.col("edge", ui.Box { w: .Fixed { pt: w }, h: .Hug, style: edge }, |mut v| {
+                v.col("fill", ui.Box { w: .Fixed { pt: w - 4.0 }, h: .Hug, pad: ui.Insets.xy(12.0, 10.0), style: v.style(ui.Style { bg: .Some(rgb(0x1A1C21)) }) }, |mut v| {
+                    let row: u64 = 0
+                    for part in t.text.split("\n") { prose(mut v, "text-${row}", part, 12.0, rgb(TAN)); row += 1 }
+                })
+            })
+        })
+        if over { at(mut v, "caret-place", std.num.clamp(middle, x + 12.0, x + w - 12.0) - 8.0, t.at.y - 14.0, |mut v| picture(mut v, s, "caret", picture_name("frame/tooltip-system-caret.png", 16), 16.0, 11.0)) }
+    })
+}
+
+/// A panel with the client's stepped gold frame. The rails stand 4 points outside it.
+fn framed(mut v: ui.View<Msg>, s: State, key: str, w: f32, body: |mut ui.View<Msg>| -> ()) {
+    let whole = v.open_stack(key, ui.Box { w: .Fixed { pt: w }, h: .Hug })
+    v.col("rails", ui.Box { w: .Fill, h: .Fill }, |mut v| {
+        rail(mut v, s, "top", true)
+        v.space()
+        rail(mut v, s, "bottom", false)
+    })
+    let panel = v.open_col("panel", ui.Box { w: .Fixed { pt: w }, h: .Hug, pad: ui.Insets.xy(0.0, 4.0) })
+    let gold = v.style(ui.Style { gradient: vertical(UMBER, BRONZE), pad: ui.Insets.all(2.0), shadow_blur: 10.0, shadow_alpha: 0.5 })
+    let edge = v.open_col("edge", ui.Box { w: .Fixed { pt: w }, h: .Hug, style: gold })
+    let fill = v.open_stack("fill", ui.Box { w: .Fixed { pt: w - 4.0 }, h: .Hug, style: v.style(ui.Style { bg: .Some(rgb(VOID)) }) })
+    body(mut v)
+    v.end(move fill)
+    v.end(move edge)
+    v.end(move panel)
+    v.end(move whole)
+}
+
+pub fn rail(mut v: ui.View<Msg>, s: State, key: str, top: bool) {
+    let color = if top { 0x463714 } else { 0x674E21 }
+    v.row(key, ui.Box { w: .Fill, h: .Fixed { pt: 4.0 }, pad: ui.Insets.xy(14.0, 0.0) }, |mut v| {
+        v.image("left", ui.Size { w: 4.0, h: 4.0 }, s.art.find(if top { "rail/top-left" } else { "rail/bottom-left" }))
+        v.col("bar", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(VOID)) }) }, |mut v| {
+            gap_h(mut v, "before", if top { 1.0 } else { 2.0 })
+            rule(mut v, "line", rgb(color))
+        })
+        v.image("right", ui.Size { w: 4.0, h: 4.0 }, s.art.find(if top { "rail/top-right" } else { "rail/bottom-right" }))
+    })
+}
+
+/// The messages and the update banner, in a corner.
+fn notices(mut v: ui.View<Msg>, s: State, size: ui.Size, left: bool) {
+    let banner = !s.update.key().is_empty() && !s.update_closed.contains(s.update.key())
+    if s.toasts.is_empty() && !banner { return }
+    let w = std.num.min(400.0, size.w - 40.0)
+    let layer = v.style(ui.Style { overlay: true, blocks_input: false })
+    v.col("notices", ui.Box { w: .Fill, h: .Fill, align: if left { .Start } else { .End }, justify: .End, gap: 0.0, style: layer, pad: ui.Insets { left: 20.0, top: 0.0, right: 20.0, bottom: 16.0 } }, |mut v| {
+        for t in s.toasts { toast_box(mut v, s, t, w) }
+        if banner { update_banner(mut v, s, w) }
+    })
+}
+
+fn close_cross(mut v: ui.View<Msg>, s: State, move msg: Msg) {
+    v.row("corner", ui.Box { w: .Fill, h: .Hug, justify: .End, pad: ui.Insets { left: 0.0, top: 8.0, right: 8.0, bottom: 0.0 } }, |mut v| {
+        v.stack("close", ui.Box { w: .Fixed { pt: 24.0 }, h: .Fixed { pt: 24.0 } }, |mut v| {
+            v.col("art", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(rgb(0x01050A)), radius: 4.0 }) }, |mut v| picture(mut v, s, "cross", picture_name("frame/close.png", 18), 18.0, 18.0))
+            v.button_box("hit", "", .Fill, .Fill, bare(mut v), move msg)
+        })
+    })
+}
+
+fn toast_body(mut v: ui.View<Msg>, s: State, t: Toast) {
+    v.row("inside", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 12.0, pad: ui.Insets { left: 16.0, top: 14.0, right: 40.0, bottom: 14.0 } }, |mut v| {
+        icon(mut v, s, "sign", if t.kind == .Success { "check" } else if t.kind == .Error { "warning" } else { "info-icon" }, 17, if t.kind == .Error { .Danger } else { .Gold })
+        v.col("text", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }, |mut v| {
+            v.text_box("title", t.title, .Fill, .Hug, v.style(type_style(14.0, TITLE, rgb(CREAM))))
+            if !t.body.is_empty() { prose(mut v, "body", t.body, 12.0, rgb(MUTED)) }
+        })
+        if t.count > 1 { line(mut v, "count", "×${t.count}", 12.0, BODY, rgb(MUTED)) }
+    })
+    close_cross(mut v, s, .CloseToast { id: t.id })
+}
+
+fn toast_box(mut v: ui.View<Msg>, s: State, t: Toast, most: f32) {
+    let title_w = v.measure_text(t.title, ui.Font.sized(14.0, TITLE))
+    let body_w = v.measure_text(t.body, ui.Font.sized(12.0, BODY))
+    let count_w: f32 = if t.count > 1 { 34.0 } else { 0.0 }
+    let w = std.num.min(std.num.max(title_w, body_w) + 91.0 + count_w, most)
+    framed(mut v, s, "toast-${t.id}", w, |mut v| toast_body(mut v, s, t))
+}
+
+/// "12.3", as a count of megabytes.
+fn megabytes(words: la.Words, bytes: u64) -> str {
+    let tenths = (bytes * 10 + 524_288) / 1_048_576
+    "${tenths / 10}${if words.lang == .En || words.lang.chinese() { "." } else { "," }}${tenths % 10}"
+}
+
+fn update_banner(mut v: ui.View<Msg>, s: State, w: f32) { framed(mut v, s, "update", w, |mut v| update_body(mut v, s, w)) }
+
+fn update_body(mut v: ui.View<Msg>, s: State, w: f32) {
+    let u = s.update.clone()
+    let version = la.slot("version", u.version)
+    let downloading = u.phase == .Downloading
+    let ready = u.phase == .Ready || u.phase == .Restarting
+    let offered = u.phase == .Available && u.installable
+    let title = if downloading { s.words.say_with("update.downloading", [version.clone()]) } else { s.say(if ready { "update.ready" } else { "update.available" }) }
+    let text = s.words.say_with(if ready { "update.readyText" } else if offered { "update.offer" } else if u.phase == .Failed { "update.failedText" } else { "update.text" }, [version])
+    let (label, art, act): (str, str, Work) = if ready { ("update.restart", "refresh", .RestartUpdate) } else if offered { ("update.install", "download", .InstallUpdate) } else { ("update.download", "download", .OpenUrl { url: u.url.clone() }) }
+    let button_w = v.measure_text(s.caps(s.say(label)), ui.Font.sized(12.0, CAPS)) + 52.0
+    // A long label goes under the text instead of squeezing it.
+    let under = w - 60.0 - button_w - 12.0 < 200.0
+    v.col("inside", ui.Box { w: .Fill, h: .Hug, gap: 12.0, pad: ui.Insets { left: 16.0, top: 14.0, right: 40.0, bottom: 14.0 } }, |mut v| {
+        v.row("line", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 12.0 }, |mut v| {
+            v.col("text", ui.Box { w: .Fill, h: .Hug, gap: 3.0 }, |mut v| {
+                v.text_box("title", title, .Fill, .Hug, v.style(type_style(14.0, TITLE, rgb(CREAM))))
+                if downloading {
+                    let part = if u.total > 0 { std.num.min(u.received.to_f32() / u.total.to_f32(), 1.0) } else { 0.0 }
+                    v.col("meter", ui.Box { w: .Fill, h: .Fixed { pt: 10.0 }, pad: ui.Insets.all(2.0), style: v.style(ui.Style { bg: .Some(rgb(VOID)), border_w: 1.0, border: .Some(rgb(BRONZE)) }) }, |mut v| {
+                        v.rect("part", ui.Box { w: .Fixed { pt: (w - 64.0) * part }, h: .Fill, style: v.style(ui.Style { gradient: .Some(ui.Gradient { from: rgb(BRONZE), to: rgb(GOLD) }) }) })
+                    })
+                    if u.total > 0 { line(mut v, "detail", "${megabytes(s.words, u.received)} / ${megabytes(s.words, u.total)} MB", 12.0, BODY, rgb(MUTED)) }
+                } else { prose(mut v, "body", text, 12.0, rgb(MUTED)) }
+            })
+            if !downloading && !under { button(mut v, s, "act", s.say(label), ButtonSpec { look: .Primary, h: 34.0, pad: 16.0, icon: .Some((art.clone(), 15, .Gold, .Cream)), enabled: u.phase != .Restarting }, .Do { work: act.clone() }) }
+        })
+        if !downloading && under { button(mut v, s, "act", s.say(label), ButtonSpec { look: .Primary, h: 34.0, pad: 18.0, icon: .Some((art.clone(), 15, .Gold, .Cream)), enabled: u.phase != .Restarting }, .Do { work: act.clone() }) }
+    })
+    close_cross(mut v, s, .CloseUpdate)
+}

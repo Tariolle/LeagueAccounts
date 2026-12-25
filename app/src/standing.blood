@@ -1,0 +1,157 @@
+/// Ranks as the interface shows, sorts and filters them.
+namespace la
+
+@derive(Copy, Eq)
+pub enum Mode { Lol, Tft }
+
+/// The rank shown for one game.
+pub struct Rank { pub tier: str, pub division: str, pub lp: str }
+
+pub fn Account.rank(a: Account, mode: Mode) -> Rank {
+    match mode {
+        .Lol => Rank { tier: a.tier.clone(), division: a.division.clone(), lp: a.lp.clone() }
+        .Tft => Rank { tier: a.tft.tier.clone(), division: a.tft.division.clone(), lp: a.tft.lp.clone() }
+    }
+}
+
+/// The place of a tier in `TIERS`, best first. Anything unknown counts as unranked.
+pub fn tier_index(tier: str) -> u64 {
+    for i in 0..TIERS.len() { if std.text.eq_ignore_ascii_case(TIERS[i], tier.trim()) { return i } }
+    10
+}
+pub fn tier_name(tier: str) -> str { TIERS[tier_index(tier)] }
+
+pub const UNRANKED: u64 = 10
+pub const TIER_ERROR: u64 = 11
+
+/// Master and above have no divisions.
+pub fn is_apex(tier: u64) -> bool { tier <= 2 }
+
+pub fn Rank.index(s: Rank) -> u64 { tier_index(s.tier) }
+pub fn Rank.ranked(s: Rank) -> bool { s.index() < UNRANKED }
+
+pub fn Rank.label(s: Rank, w: Words) -> str {
+    let tier = s.index()
+    if tier == UNRANKED { return w.say("rank.unranked") }
+    if tier == TIER_ERROR { return w.say("rank.error") }
+    let name = w.tier(TIERS[tier])
+    if is_apex(tier) || s.division.is_empty() { name } else { "$name ${s.division}" }
+}
+
+/// The LP bar's share: of the division, or of 1000 LP from Master up.
+pub fn Rank.progress(s: Rank) -> f32 {
+    if !s.ranked() { return 0.0 }
+    let .Some(lp) = (try std.num.parse_u64(s.lp.trim())).ok() else { return 0.0 }
+    let share = lp.to_f64().to_f32() / (if is_apex(s.index()) { 1000.0 } else { 100.0 })
+    std.num.clamp(share, 0.03, 1.0)
+}
+
+fn division_of(text: str) -> Option<u64> {
+    match std.text.ascii_upper_str(text.trim()) {
+        "I" | "1" => .Some(1)
+        "II" | "2" => .Some(2)
+        "III" | "3" => .Some(3)
+        "IV" | "4" => .Some(4)
+        _ => .None
+    }
+}
+
+/// Whether two ranks may queue together, by Riot's published ranges. Only the client knows the
+/// hidden rating, so `true` is "maybe".
+pub fn may_duo(a: Rank, b: Rank, server: str) -> bool {
+    if rank_sort_key(b.tier, b.division, b.lp) < rank_sort_key(a.tier, a.division, a.lp) { may_pair(b, a, server) } else { may_pair(a, b, server) }
+}
+
+fn Rank.points(r: Rank) -> Option<u64> { (try std.num.parse_u64(r.lp.trim())).ok() }
+
+fn may_pair(high: Rank, low: Rank, server: str) -> bool {
+    let (upper, lower) = (high.index(), low.index())
+    if upper <= 1 { return false }
+    if upper == 2 && std.text.eq_ignore_ascii_case(server.trim(), "KR") { return false }
+    if server.is_empty() || !high.ranked() || !low.ranked() { return true }
+    let (hi, lo) = (division_of(high.division), division_of(low.division))
+    if upper == 2 {
+        if lower == 2 {
+            let .Some(x) = high.points() else { return true }
+            let .Some(y) = low.points() else { return true }
+            return std.num.max(x, y) - std.num.min(x, y) <= 400
+        }
+        if lower == 3 && lo.is_none() { return true }
+        if lower != 3 || lo != .Some(1) { return false }
+        return (high.points() ?? 0) < 200
+    }
+    let .Some(h) = hi else { return true }
+    let .Some(l) = lo else { return true }
+    match upper {
+        3 => (lower == 3 || lower == 4) && (lower - 3) * 4 + l <= h + 2
+        4 => lower == 4 || lower == 5
+        _ => lower - upper <= 1 || upper == 7 && lower == 9
+    }
+}
+
+const DAY_MS: u64 = 86_400_000
+/// How many days a Flex rank can surely lose LP before it leaves Diamond, for readings saved
+/// before the app worked it out: Diamond's 400 LP, at 50 a day.
+const FLEX_DECAY_DAYS: u64 = 8
+
+/// Banked days left in each queue.
+@derive(Copy, Eq)
+pub struct DecayLeft { pub solo: Option<u64>, pub flex: Option<u64>, pub soonest: u64 }
+
+/// What the League client last reported, minus one day for every day since. Riot tells decay only
+/// to the signed-in client, so this is an estimate, right to about a day.
+pub fn Account.decay_left(a: Account, now: u64) -> Option<DecayLeft> {
+    let d = a.decay?
+    let flex_elapsed = days_since(d.flex_seen().read_at, now)
+    let rank_at: u64 = if a.rank_provenance is .Some(p) { p.source_updated_at ?? p.fetched_at ?? 0 } else { 0 }
+    let tier = tier_index(a.tier)
+    // A Solo/Duo rank that OP.GG has shown below Diamond since then no longer decays.
+    let solo_decays = d.observation.last() > rank_at || tier >= UNRANKED || tier <= 3
+    let solo: Option<u64> = if d.solo is .Some(days) && solo_decays { .Some(left_after(days.to_u64(), days_since(d.observation.read_at, now))) } else { .None }
+    let limit: u64 = if d.flex_decay_limit is .Some(days) { days.to_u64() } else { FLEX_DECAY_DAYS }
+    let flex: Option<u64> = if d.flex is .Some(days) && flex_elapsed <= days.to_u64() + limit { .Some(left_after(days.to_u64(), flex_elapsed)) } else { .None }
+    if solo.is_none() && flex.is_none() { return .None }
+    .Some(DecayLeft { solo, flex, soonest: std.num.min(solo ?? std.u64.MAX, flex ?? std.u64.MAX) })
+}
+
+fn days_since(at: u64, now: u64) -> u64 { (std.num.max(now, at) - at) / DAY_MS }
+fn left_after(days: u64, elapsed: u64) -> u64 { if days > elapsed { days - elapsed } else { 0 } }
+
+/// When the League client last reported this.
+pub fn DecayObservation.last(o: DecayObservation) -> u64 { std.num.max(o.read_at, o.seen_at) }
+
+/// The decay chip's tooltip.
+pub fn Words.decay_detail(w: Words, d: Decay, left: DecayLeft, offset_s: i64) -> str {
+    let queues: Vec<str> = []
+    if left.solo is .Some(days) { queues.push(w.say_with("decay.solo", [slot("d", "$days")])) }
+    if left.flex is .Some(days) { queues.push(w.say_with("decay.flex", [slot("d", "$days")])) }
+    let of_flex = left.flex == .Some(left.soonest) && left.solo != .Some(left.soonest)
+    let seen = if of_flex { d.flex_seen() } else { d.observation }
+    std.text.join([
+        w.say_with("decay.banked", [slot("queues", std.text.join(queues, " · "))])
+        w.say_with("decay.rules", [slot("diamond", w.tier("Diamond")), slot("master", w.tier("Master"))])
+        w.say_with("decay.read", [slot("date", w.date_time(seen.last(), offset_s))])
+    ], "\n")
+}
+
+/// A time that makes sense: recorded, and not in the future.
+fn past(at: Option<u64>, now: u64) -> Option<u64> {
+    if at is .Some(ms) && ms > 0 && ms <= now { .Some(ms) } else { .None }
+}
+
+/// The rank's tooltip: a warning if it may be old, then where it comes from and since when.
+pub fn Words.rank_detail(w: Words, a: Account, mode: Mode, now: u64, offset_s: i64) -> str {
+    let failed = a.rank(mode).index() == TIER_ERROR
+    let p = match mode { .Lol => a.rank_provenance.clone(), .Tft => a.tft_provenance.clone() } ?? RankProvenance {}
+    let source_at = past(p.source_updated_at, now)
+    let stale = p.freshness == .Stale || p.freshness == .Fresh && source_at.is_some() && p.fresh_until is .Some(until) && now > until
+    let lines: Vec<str> = []
+    if p.error == .Some(.RateLimited) { lines.push(w.say("rank.limited")) }
+    else if p.error == .Some(.RenewalFailed) { lines.push(w.say("rank.stale")) }
+    else if p.error.is_some() || failed { if !failed { lines.push(w.say("rank.error")) } }
+    else if stale { lines.push(w.say("rank.stale")) }
+    if !p.source.is_empty() { lines.push(p.source.clone()) }
+    if source_at is .Some(at) { lines.push(w.say_with("rank.asOf", [slot("date", w.date_time(at, offset_s))])) }
+    if past(p.fetched_at, now) is .Some(at) { lines.push(w.say_with("rank.checked", [slot("date", w.date_time(at, offset_s))])) }
+    std.text.join(lines, "\n")
+}

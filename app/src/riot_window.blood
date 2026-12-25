@@ -1,0 +1,313 @@
+/// The Riot Client's window during a sign-in: its own, and the one this app starts in its place
+/// to fill the login form.
+namespace la
+
+const CLOSE_MS: u64 = 30_000
+/// Riot's service can start its window once more while it is being closed.
+const CLOSE_TURNS: u64 = 4
+
+pub struct RiotWindow {
+    /// `RiotClientServices.exe`.
+    service: str
+    /// The window this app started.
+    own: Option<la.win.Started> = .None
+    line: Option<la.win.PageLine> = .None
+    asked: u64 = 0
+    /// How to start Riot's usual window for the service at this port.
+    usual: Option<(Vec<str>, u64)> = .None
+    /// Riot's usual window was closed and must come back.
+    away: bool = false
+    /// Arguments of the service this app replaced, for every later start.
+    kept: Vec<str> = []
+}
+
+/// Whether a restarted client needs this argument. Chat proxies such as Deceive start it with
+/// their own server; without that, the player would appear online.
+fn keep_arg(arg: str) -> bool { arg.starts_with("--client-config-url=") }
+
+fn is_inside(path: str, root: str) -> bool {
+    let (p, r) = (std.text.ascii_lower_str(path.replace("/", "\\")), std.text.ascii_lower_str(root.replace("/", "\\")))
+    !r.is_empty() && p.starts_with("$r\\")
+}
+
+/// The Riot Client's programs that belong to this installation.
+fn RiotWindow.programs(w: RiotWindow) -> Vec<la.win.Running> needs { Pc } fails { Stopped } {
+    let root = parent_of(w.service)
+    let out: Vec<la.win.Running> = []
+    for p in Pc.running() {
+        if p.name != "riotclientservices.exe" && p.name != "riot client.exe" { continue }
+        if Pc.path_of(p.process) is .Some(path) { if is_inside(path, root) { out.push(p.clone()) } }
+        // A program that is just ending has no path. One that stays can't be judged.
+        else if still_runs(p.process) { fail stop(.RiotCloseFailed) }
+    }
+    out
+}
+
+fn still_runs(process: u32) -> bool needs { Pc } { for p in Pc.running() { if p.process == process { return true } }; false }
+
+fn RiotWindow.start_service(w: RiotWindow, hidden: bool) needs { Pc } fails { Stopped } {
+    let args: Vec<str> = if hidden { ["--headless"] } else { [] }
+    for a in w.kept { args.push(a.clone()) }
+    Pc.start(w.service.clone(), args) catch { la.win.WinError { code } => fail stop(if code == la.win.ELEVATION_REQUIRED { .RiotElevated } else { .LaunchFailed }) }
+}
+
+/// Opens Riot's usual window unless it is there. Riot may need the player before its login form,
+/// so that window stays until the form is known to be ready.
+fn RiotWindow.open_client(w: RiotWindow) needs { Attempt, Pc } fails { Stopped } {
+    go_on()?
+    let programs = w.programs()?
+    if !runs(programs, "riotclientservices.exe") || !runs(programs, "riot client.exe") { w.start_service(false)? }
+}
+
+/// A Riot Client run as administrator can't be closed or opened from here. Checked before
+/// anything is closed or signed out.
+fn RiotWindow.check_control(w: RiotWindow) needs { Pc } fails { Stopped } {
+    for p in w.programs()? { if Pc.protected(p.process) { fail stop(.RiotElevated) } }
+}
+
+/// Closes the window this app started, without opening Riot's usual one yet.
+fn RiotWindow.close_own(mut w: RiotWindow) needs { Attempt, Pc } fails { Stopped } {
+    if w.line is .Some(line) { let _ = Pc.page_say(line, "{\"id\":0,\"method\":\"Browser.close\"}") }
+    let started = Attempt.clock()
+    if w.own is .Some(own) { while !Pc.ended(own) && Attempt.clock() - started < 3000 { rest_shortly() } }
+    if w.line is .Some(line) { Pc.page_close(line) }
+    w.line = .None
+    if w.own is .Some(own) {
+        w.own = .None
+        if !Pc.end(own) { fail stop(.RendererFailed) }
+    }
+}
+
+/// A wait that also works after a cancellation, while cleaning up.
+fn rest_shortly() needs { Attempt } { Attempt.wait(100) }
+
+/// Brings Riot's usual window back if this app closed it.
+fn RiotWindow.restore(mut w: RiotWindow) needs { Attempt, Pc, Http, std.sys.Fs } fails { Stopped } {
+    if !w.away { return }
+    let closed: Option<LoginError> = try { w.close_own()?; .None } catch { Stopped { why } => .Some(why) }
+    if closed is .Some(why) { fail stop(why) }
+    let back = false
+    if w.usual is .Some((args, port)) && riot_api() is .Some(api) && api.port == port && !(api.session() is .Unknown { why: .AuthUnavailable }) {
+        back = try { Pc.start(window_program(w.service), args.clone())?; true } catch { la.win.WinError { .. } => false }
+    }
+    if !back { w.start_service(false)? }
+    w.away = false
+}
+
+fn window_program(service: str) -> str { "${parent_of(service)}\\RiotClientElectron\\Riot Client.exe" }
+
+/// Shows Riot's window for a step that needs the player.
+fn RiotWindow.show(mut w: RiotWindow) needs { Attempt, Pc, Http, std.sys.Fs } fails { Stopped } {
+    if w.away { w.restore()? } else { w.start_service(false)? }
+}
+
+/// Closes the Riot Client of this installation, and never a game.
+fn RiotWindow.close_client(w: RiotWindow) needs { Attempt, Pc } fails { Stopped } {
+    go_on()?
+    let started = Attempt.clock()
+    let turns: u64 = 0
+    loop {
+        let programs = w.programs()?
+        if programs.is_empty() { return }
+        if turns >= CLOSE_TURNS || Attempt.clock() - started > CLOSE_MS { fail stop(.RiotCloseFailed) }
+        turns += 1
+        // All at once: Deceive closes when no Riot Client replaces its own within 3 seconds.
+        let choice: Vec<str> = []
+        for p in programs { choice.push("/PID"); choice.push("${p.process}") }
+        Pc.end_all(choice, true)
+        pause(200)?
+    }
+}
+
+/// Writes down which step failed. The window shows one text for all of them.
+fn broken(step: Reason) -> Stopped needs { Log } { Log.record(.RendererStepFailed, step); stop(.RendererFailed) }
+
+/// Runs a script in Riot's window. Its text can hold a password: neither it nor an error is
+/// written down.
+fn RiotWindow.run_script(mut w: RiotWindow, script: str, step: Reason) -> std.json.Value needs { Attempt, Pc, Log } fails { Stopped } {
+    go_on()?
+    let .Some(line) = w.line else { fail broken(step) }
+    w.asked += 1
+    let sent = Pc.page_say(line, "{\"id\":${w.asked},\"method\":\"Runtime.evaluate\",\"params\":{\"expression\":${std.json.encode(script)},\"returnByValue\":true,\"awaitPromise\":true}}")
+    if !sent { fail broken(step) }
+    let started = Attempt.clock()
+    loop {
+        let .Some(text) = Pc.page_hear(line) else { go_on()?; fail broken(step) }
+        go_on()?
+        let answer = json_read(text)
+        if json_number(answer, ["id"]) != .Some(w.asked) {
+            if Attempt.clock() - started > 15_000 { fail broken(step) }
+            continue
+        }
+        if !(json_get(answer, ["error"]) is .Null) || !(json_get(answer, ["result", "exceptionDetails"]) is .Null) { fail broken(step) }
+        return json_get(answer, ["result", "result", "value"])
+    }
+}
+
+/// The page's part of `ws://127.0.0.1:<port>/devtools/page/…`. Anything else isn't Riot's window
+/// as this app started it.
+fn page_path(url: str, port: u64) -> Option<str> {
+    let start = "ws://127.0.0.1:$port"
+    if port == 0 || !url.starts_with("$start/devtools/page/") || url.contains("?") || url.contains("#") { return .None }
+    .Some(url[start.len()..].clone())
+}
+
+/// What the script says when it couldn't fill the form.
+fn fill_failure(code: str) -> Reason {
+    match code {
+        "automation_detected" => .RendererAutomationDetected
+        "form_not_ready" => .RendererFormNotReady
+        "script_missing" => .RendererScriptMissing
+        "binding_missing" => .RendererBindingMissing
+        "binding_invalid" => .RendererBindingInvalid
+        "handlers_missing" => .RendererHandlersMissing
+        "values_not_kept" => .RendererValuesNotKept
+        _ => .RendererFill
+    }
+}
+
+/// Fails when the form says that the sign-in did.
+fn check_form(code: str) needs { Log } fails { Stopped } {
+    let why: Reason = match code {
+        "pending" | "success" | "verification" => return
+        "captcha_rejected" => fail stop(.CaptchaRejected)
+        "rate_limited" => fail stop(.RateLimited)
+        "captcha_error" => .AuthCaptchaError
+        "captcha_expired" => .AuthCaptchaExpired
+        "auth_failure" => .AuthFailure
+        "service_unavailable" => .AuthServiceUnavailable
+        "other_error" => .AuthOtherError
+        "request_timeout" => .AuthRequestTimeout
+        "request_exception" => .AuthRequestException
+        "form_error_before_request" => .AuthFormErrorBeforeRequest
+        "login_unknown_before_request" => .AuthLoginUnknownBeforeRequest
+        "form_error_after_response" => .AuthFormErrorAfterResponse
+        "form_error_after_success" => .AuthFormErrorAfterSuccess
+        "form_error_after_mfa" => .AuthFormErrorAfterMfa
+        _ => fail broken(.RendererStatus)
+    }
+    Log.record(.AuthFailed, why)
+    fail stop(if why == .AuthCaptchaError || why == .AuthCaptchaExpired { .CaptchaRejected } else { .AuthRejected })
+}
+
+/// Signs in on Riot's login form.
+fn RiotWindow.sign_in(mut w: RiotWindow, name: str, password: str) needs { Attempt, Pc, Http, Log, Assets, std.sys.Fs } fails { Stopped } {
+    if password.is_empty() { fail stop(.AuthRejected) }
+    go_on()?
+    Attempt.step(.SignIn)
+    w.check_control()?
+    w.kept = w.service_args()?
+    w.away = true
+    w.close_client()?
+    w.start_service(true)?
+    let .Some(api) = w.wait_for_form(name)? else { return }
+    w.open_own(api)?
+    let script = (try Assets.read("riot_renderer.js")).ok() ?? []
+    let _ = w.run_script(std.text.from_utf8_lossy(script), .RendererInject)?
+    let started = Attempt.clock()
+    while !(w.run_script("globalThis.__leagueAccountsLogin.ready()", .RendererFormCheck)? is .Bool { value: true }) {
+        if Attempt.clock() - started > 30_000 { fail broken(.RendererFormTimeout) }
+        pause(200)?
+    }
+    // Riot's form is still getting ready behind what it shows.
+    pause(1500)?
+    let .Some(now) = riot_api() else { fail stop(.RendererFailed) }
+    if now.port != api.port || now.session() != .SignedOut { fail stop(.AccountMismatch) }
+    let filled = w.run_script("globalThis.__leagueAccountsLogin.fill(${std.json.encode(name)},${std.json.encode(password)})", .RendererFill)?
+    if !(filled is .Bool { value: true }) { fail broken(fill_failure(filled.as_str() ?? "")) }
+    if !(w.run_script("globalThis.__leagueAccountsLogin.submit()", .RendererSubmit)? is .Bool { value: true }) { fail broken(.RendererSubmit) }
+    w.wait_for_answer(name, api.port)?
+}
+
+/// What the running service was started with that a new one must have too.
+fn RiotWindow.service_args(w: RiotWindow) -> Vec<str> needs { Pc } fails { Stopped } {
+    let kept: Vec<str> = []
+    for p in w.programs()? {
+        if p.name != "riotclientservices.exe" { continue }
+        if Pc.args_of(p.process) is .Some(args) { for i in 1..std.num.max(args.len(), 1) { if keep_arg(args[i]) && !kept.contains(args[i]) { kept.push(args[i].clone()) } } }
+        else if still_runs(p.process) { fail stop(.RiotCloseFailed) }
+    }
+    kept
+}
+
+/// Waits until Riot expects a login. `.None` when the account turns out to be signed in.
+fn RiotWindow.wait_for_form(_w: RiotWindow, name: str) -> Option<LocalApi> needs { Attempt, Pc, Http, std.sys.Fs } fails { Stopped } {
+    let started = Attempt.clock()
+    loop {
+        go_on()?
+        if Attempt.clock() - started > 45_000 { fail stop(.Timeout) }
+        if riot_api() is .Some(api) {
+            let session = api.session()
+            if session == .SignedOut { return .Some(api) }
+            if session == .SignedIn {
+                if same_name(api.username() ?? "", name) { return .None }
+                fail stop(.AccountMismatch)
+            }
+        }
+        pause(300)?
+    }
+}
+
+/// Starts Riot's window with its debugger open to this computer, and connects to it.
+fn RiotWindow.open_own(mut w: RiotWindow, api: LocalApi) needs { Attempt, Pc, Http, Log } fails { Stopped } {
+    let machine = json_text(api.get("/riotclient/machine-id") ?? std.json.Value.Null, [])
+    let session = json_text(api.get("/product-session/v1/host-session/id") ?? std.json.Value.Null, [])
+    if machine.is_empty() || session.is_empty() { fail broken(.RendererClientInfo) }
+    let local = Pc.folder("LOCALAPPDATA")
+    if local.is_empty() { fail broken(.RendererLockfile) }
+    let data = "$local\\Riot Games\\Riot Client"
+    let args: Vec<str> = [
+        "--app-port=${api.port}", "--remoting-auth-token=${api.password}", "--app-pid=${api.process}", "--machine-id=$machine", "--session-id=$session"
+        "--app-root=${parent_of(w.service)}", "--user-data-root=$data", "--log-dir=$data\\Logs\\Riot Client UX Logs"
+        "--crashpad-environment=prod", "--enable-hardware-acceleration"
+    ]
+    w.usual = .Some((args.clone(), api.port))
+    // Asked to choose a port itself, the window would behave as if a robot drove it.
+    let .Some(port) = Pc.free_port() else { fail broken(.RendererSpawn) }
+    go_on()?
+    for extra in ["--allow-chrome-dev-tools", "--remote-debugging-address=127.0.0.1", "--remote-debugging-port=$port"] { args.push(extra.clone()) }
+    w.own = .Some(Pc.start_owned(window_program(w.service), args) catch {
+        la.win.WinError { code } => { if code == la.win.ELEVATION_REQUIRED { fail stop(.RiotElevated) }; fail broken(.RendererSpawn) }
+    })
+    let started = Attempt.clock()
+    loop {
+        go_on()?
+        if Attempt.clock() - started > 30_000 { fail broken(.RendererTargetTimeout) }
+        if w.own is .Some(own) && Pc.ended(own) { fail broken(.RendererExited) }
+        let listed: Option<Response> = try Http.send(Request { url: "http://127.0.0.1:$port/json/list", timeout_ms: 2000 })
+        if listed is .Some(answer) {
+            for page in json_items(json_read(answer.text()), []) {
+                if json_text(page, ["type"]) != "page" || json_text(page, ["title"]) != "Riot Client" { continue }
+                if page_path(json_text(page, ["webSocketDebuggerUrl"]), port) is .Some(path) {
+                    w.line = .Some(Pc.page_open(port, path) catch { _ => fail broken(.RendererConnect) })
+                    return
+                }
+            }
+        }
+        pause(200)?
+    }
+}
+
+/// Waits for Riot's answer to the login, through any check it asks the player for.
+fn RiotWindow.wait_for_answer(mut w: RiotWindow, name: str, port: u64) needs { Attempt, Pc, Http, Log, std.sys.Fs } fails { Stopped } {
+    let started = Attempt.clock()
+    let checking = false
+    loop {
+        go_on()?
+        if Attempt.clock() - started > PLAYER_MS { fail stop(.Timeout) }
+        let .Some(api) = riot_api() else { fail broken(.RendererApiLost) }
+        if api.port != port { fail broken(.RendererApiLost) }
+        if api.session() == .SignedIn && api.username() is .Some(user) {
+            if same_name(user, name) { return }
+            fail stop(.AccountMismatch)
+        }
+        let state = w.run_script("globalThis.__leagueAccountsLogin.status()", .RendererStatus)?.as_str() ?? ""
+        check_form(state)?
+        if !checking && (state == "verification" || json_text(api.get("/rso-authenticator/v1/authentication") ?? std.json.Value.Null, ["type"]) == "multifactor") {
+            let _ = w.run_script("globalThis.__leagueAccountsLogin.showVerification()", .RendererStatus)?
+            Attempt.step(.Verification)
+            checking = true
+        }
+        pause(300)?
+    }
+}

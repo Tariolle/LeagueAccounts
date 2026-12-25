@@ -1,0 +1,130 @@
+name: Blood
+
+# Tests and builds the Blood version on Windows, opens it with made-up accounts, and measures it.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: blood-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The workflow run that built the Rust version (bench-rust.yml).
+  RUST_RUN: 51791565813
+
+jobs:
+  # `check` is a required status, so it always reports.
+  check:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Install Blood
+        shell: pwsh
+        run: ./scripts/install-blood.ps1
+      - name: Build and test
+        shell: pwsh
+        run: ./scripts/build.ps1 -Test
+      # The two scripts that run inside Riot's own clients.
+      - name: Test the clients' scripts
+        shell: pwsh
+        run: |
+          npm ci
+          npm test | Tee-Object -Variable lines
+          if ($LASTEXITCODE) {
+            $why = ($lines | Select-String '^\s*(not ok|error:|expected:|actual:|\+ |- )' | Select-Object -First 25) -join '%0A'
+            "::error title=scripts::$why"
+            exit 1
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LeagueAccounts-blood
+          path: LeagueAccounts.exe
+
+  open:
+    needs: check
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        panel: [$false, $true]
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: LeagueAccounts-blood
+          path: exe
+      - name: Picture
+        shell: pwsh
+        run: ./bench/picture.ps1 -Exe exe/LeagueAccounts.exe -Panel:${{ matrix.panel }}
+      # A note holds 4096 characters, and a step ten notes.
+      - name: Picture, part 1
+        shell: pwsh
+        run: |
+          $text = Get-Content picture.txt -Raw
+          foreach ($i in 0..9) {
+            if ($i * 4000 -lt $text.Length) { Write-Output "::notice title=picture $i::$($text.Substring($i * 4000, [Math]::Min(4000, $text.Length - $i * 4000)))" }
+          }
+      - name: Picture, part 2
+        shell: pwsh
+        run: |
+          $text = Get-Content picture.txt -Raw
+          foreach ($i in 10..19) {
+            if ($i * 4000 -lt $text.Length) { Write-Output "::notice title=picture $i::$($text.Substring($i * 4000, [Math]::Min(4000, $text.Length - $i * 4000)))" }
+          }
+      - name: Picture, part 3
+        shell: pwsh
+        run: |
+          $text = Get-Content picture.txt -Raw
+          foreach ($i in 20..29) {
+            if ($i * 4000 -lt $text.Length) { Write-Output "::notice title=picture $i::$($text.Substring($i * 4000, [Math]::Min(4000, $text.Length - $i * 4000)))" }
+          }
+      - name: Picture, part 4
+        shell: pwsh
+        run: |
+          $text = Get-Content picture.txt -Raw
+          foreach ($i in 30..39) {
+            if ($i * 4000 -lt $text.Length) { Write-Output "::notice title=picture $i::$($text.Substring($i * 4000, [Math]::Min(4000, $text.Length - $i * 4000)))" }
+          }
+
+  # Both versions one after the other on the same machine. It has no graphics card, so Windows
+  # draws with the processor: the figures that count for drawing come from a real PC.
+  compare:
+    needs: check
+    runs-on: windows-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        countdown: ["$false", "$true"]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: LeagueAccounts-blood
+          path: blood
+      - uses: actions/download-artifact@v4
+        with:
+          name: LeagueAccounts-rust
+          path: rust
+          run-id: ${{ env.RUST_RUN }}
+          github-token: ${{ github.token }}
+      - name: Measure
+        shell: pwsh
+        run: |
+          foreach ($version in 'rust', 'blood') {
+            ./bench/bench.ps1 -Exe "$version/LeagueAccounts.exe" -Label $version -Out "$version.json" -Countdown:${{ matrix.countdown }}
+            $all = Get-Content "$version.json" -Raw | ConvertFrom-Json
+            $all.results = @($all.results | ForEach-Object { "$($_.windowMs)/$($_.interfaceMs)/$($_.startCpuMs)/$($_.openIdleCpuPercent)/$($_.openPrivateWorkingSetMb)" })
+            Write-Output "::notice title=bench ${version}::$($all | ConvertTo-Json -Compress -Depth 5)"
+          }

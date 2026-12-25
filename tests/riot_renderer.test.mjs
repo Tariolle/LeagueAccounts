@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { constants, runInNewContext } from "node:vm";
 
-const source = await readFile(new URL("../src/riot_renderer.js", import.meta.url), "utf8");
+const source = await readFile(new URL("../app/assets/riot_renderer.js", import.meta.url), "utf8");
 let sequence = 0;
 
 // Riot's renderer either exports getBinding itself (older clients) or imports

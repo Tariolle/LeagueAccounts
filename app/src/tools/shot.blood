@@ -1,0 +1,103 @@
+/// Draws screens without a window and saves them as pictures:
+/// `blood run la.tools.shot.main -- app/assets out [scene]…`
+namespace la.tools.shot
+
+const NOW: u64 = 1_798_203_900_000
+
+fn few(list: [la.Account]) -> Vec<la.Account> { let out: Vec<la.Account> = []; for i in 0..5 { out.push(list[i].clone()) }; out }
+
+fn scene(name: str, mut s: la.view.State) {
+    if name == "tft" { s.mode = .Tft }
+    if name == "list" { s.list = true }
+    if name == "hover" { s.selected = .Some(s.accounts[0].key()) }
+    if name == "pending" { s.refreshing = true; s.refresh_total = 11; s.refresh_done = 3; for a in s.accounts { let _ = s.pending.insert(a.key()) } }
+    if name == "empty" { s.accounts = [] }
+    if name == "menu" { s.selected = .Some(s.accounts[6].key()); s.popup = .Some(la.view.Popup { what: .Menu { key: s.accounts[6].key() }, at: ui.Rect { x: 485.0, y: 227.0, w: 0.0, h: 0.0 } }) }
+    if name == "servers" { s.popup = .Some(la.view.Popup { what: .Servers, at: ui.Rect { x: 376.0, y: 78.0, w: 97.0, h: 34.0 } }) }
+    if name == "tip" { s.tip = .Some(la.view.Tip { id: ui.NO_KEY, text: "Decay in 2 days\nPlay a ranked game before 27 December.", at: ui.Rect { x: 408.0, y: 210.0, w: 77.0, h: 15.0 }, since: 0, shown: true }) }
+    if name == "restart" { s.update = la.view.UpdateView { phase: .Ready, version: "3.1.0" } }
+    if name == "update" { s.update = la.view.UpdateView { phase: .Downloading, version: "3.1.0", received: 8_000_000, total: 21_000_000 } }
+    if name == "toasts" { s.toast(.Success, "Password copied", "It leaves the clipboard in 30 seconds."); s.toast(.Error, "Login failed", "") }
+    if name == "settings" { s.dialogs.push(.Settings) }
+    if name == "delete" { s.dialogs.push(.Delete { key: s.accounts[0].key() }) }
+    if name == "edit" { s.update(.Edit { key: s.accounts[0].key() }) }
+    if name == "plugin" { s.dialogs.push(.PluginOffer { offer: true }) }
+    if name == "banned" { for i in 0..s.accounts.len() { if s.accounts[i].ban.is_some() { let key = s.accounts[i].key(); s.start(key, false) } } }
+    if name == "keys" { s.dialogs.push(.Shortcuts) }
+    if name == "export" { s.dialogs.push(.Export) }
+    if name == "home" { s.dialogs.push(.HomeFix { previous: "" }) }
+    if name == "welcome" { s.dialogs.push(.Welcome) }
+    if name == "add" { s.update(.OpenAdd) }
+    if name == "many" { s.update(.OpenAdd); s.update(.AddTab { many: true }) }
+    if name.starts_with("panel") {
+        s.panel.near = true
+        if name == "panel-list" { s.panel_act(.Toggle) }
+        if name == "panel-few" { s.accounts = few(s.accounts); s.panel_act(.Toggle) }
+        if name == "panel-busy" || name == "panel-done" || name == "panel-failed" { s.panel_act(.Pick { key: s.accounts[0].key() }); s.panel_step(.SignIn) }
+        if name == "panel-done" { s.panel_end("", .None, false) }
+        if name == "panel-failed" { s.panel_end("riot_client_failed", .None, false) }
+    }
+    if name == "login" || name == "done" || name == "failed" {
+        s.show_login(s.accounts[0].key(), false, false)
+        if s.login is .Some(l) {
+            let l = l.clone()
+            l.reach(.SignIn, s.words)
+            if name == "done" { l.end(.Success, s.say("login.success"), "", false) }
+            if name == "failed" { l.end(.Error, s.say("login.failed"), "The Riot Client did not answer.", true) }
+            s.login = .Some(l)
+        }
+    }
+}
+
+fn turn(mut r: ui.app.Runner<u64, la.view.Msg>, mut state: la.view.State) needs { ui.WindowHost } {
+    let (panel, tall) = (state.panel.near, state.panel_height())
+    let _ = r.next(mut state,
+        { _s, sh => sh.window_with(1, "League Accounts", ui.app.WindowSpec { kind: .Standard { initial_size: ui.app.Size { w: if panel { la.view.PANEL_WIDTH } else { 1440.0 }, h: if panel { tall } else { 810.0 } } }, capacity: 4096 }) },
+        { _id, s, v => if s.panel.near { la.view.draw_panel(s, mut v) } else { la.view.draw(s, mut v) } },
+        { s, move m, _c => s.update(move m) })
+}
+
+fn shoot(assets: str, out: str, name: str, lang: la.Lang, scale: u64) needs { ui.WindowHost, la.Assets, std.sys.Stdio } fails { la.Missing } {
+    let r = ui.app.Runner.open_headless<u64, la.view.Msg>(if scale == 2 { .Retina2x } else { .Scale1x })
+    defer r.close()
+    let state = la.tools.demo.state(NOW)
+    let english = std.text.from_utf8_lossy(la.Assets.read("lang/en.json")?)
+    state.words = la.Words.read(lang, english, std.text.from_utf8_lossy(la.Assets.read("lang/${lang.code()}.json")?))
+    scene(name, mut state)
+    let fonts = ui.app.FontSet.new()
+    for (face, file) in la.view.font_files(lang.chinese()) { fonts.add(face, "$assets/fonts/$file") }
+    r.set_fonts(move fonts)
+    for pass in 0..4 {
+        turn(mut r, mut state)
+        if pass == 0 {
+            let _ = r.with_window(1) { w =>
+                try { if state.panel.near { state.panel.art.load_panel(mut w, .Lol, scale.to_f64().to_f32())? } else { state.art.load(mut w, scale.to_f64().to_f32())? } } catch {
+                    la.Missing { name } => std.sys.Stdio.eprintln("missing $name")
+                    _ => std.sys.Stdio.eprintln("a picture can't be read")
+                }
+            }
+            r.invalidate_all()
+        }
+    }
+    let late = state.late_art()
+    let _ = r.with_window(1) { w => let _: Option<bool> = try state.art.load_late(mut w, late.0, late.1, scale.to_f64().to_f32()) }
+    let _ = r.with_window(1) { w => state.art.spin(mut w, 100) }
+    r.invalidate_all()
+    turn(mut r, mut state)
+    let _ = r.with_window(1) { w => let _ = w.screenshot("$out/$name.png") }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, ui.WindowHost } {
+        let args = std.os.args()
+        if args.len() < 3 { return 2 }
+        provide { la.Assets.Folder(args[0].clone()) } {
+            for i in 2..args.len() {
+                let parts = args[i].split(":")
+                let lang: la.Lang = if parts.len() > 1 { la.Lang.of_code(parts[1]) ?? .En } else { .En }
+                try { shoot(args[0], args[1], parts[0], lang, 1)? } catch { _ => return 1 }
+            }
+        }
+    }
+    0
+}
