@@ -2201,6 +2201,7 @@ name = "leagueaccounts"
 version = "3.6.2"
 dependencies = [
  "arboard",
+ "getrandom 0.3.4",
  "html-escape",
  "keyring",
  "regex",

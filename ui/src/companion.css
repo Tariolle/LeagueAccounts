@@ -1,0 +1,38 @@
+@import "./styles.css";
+@import "./league.css";
+@import "./client-controls.css";
+
+/* The panel under the League client's "Quit?" dialog, drawn like that dialog.
+   One CSS pixel is one pixel of the client at 1280x720. */
+body { height: 100vh; background: #010a13; }
+
+.panel { position: relative; display: flex; flex-direction: column; height: 100vh; border: 2px solid; border-top: 0; border-image: linear-gradient(to bottom, #785a28, #785a28) 1; }
+.panel .btn { flex: none; align-self: center; height: 32px; margin: 8px 0; padding: 0 20px; font-size: 14px; white-space: nowrap; }
+
+.list { flex: 1; min-height: 0; overflow-y: auto; }
+.row { display: flex; align-items: center; gap: 10px; width: 100%; height: 36px; padding: 0 16px; border-top: 1px solid #1e2328; color: #cdbe91; font-size: 13px; text-align: left; }
+.row:is(:hover, :focus-visible) { background: linear-gradient(90deg, #1e2328, #1e232866); color: #f0e6d2; }
+.wheel { position: relative; overflow: hidden; perspective: 600px; -webkit-mask-image: linear-gradient(transparent, #000 22%, #000 78%, transparent); mask-image: linear-gradient(transparent, #000 22%, #000 78%, transparent); touch-action: none; }
+.wheel::before { content: ""; position: absolute; inset: calc(50% - 18px) 0 auto; height: 34px; border: solid #785a28; border-width: 1px 0; background: linear-gradient(90deg, transparent, #c8aa6e1f, transparent); }
+.wheel .row { position: absolute; top: calc(50% - 18px); left: 0; border-top-color: transparent; user-select: none; }
+.wheel .row:is(:hover, :focus-visible) { background: none; }
+.row-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row-rank { color: #a09b8c; font-size: 12px; white-space: nowrap; }
+.row-ban { color: var(--danger); }
+
+.status { display: flex; align-items: center; gap: 10px; height: 48px; padding: 0 14px; }
+.who { flex: 1; min-width: 0; line-height: 1.3; }
+.who > * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.who strong { color: #f0e6d2; font-size: 13px; }
+.who small { color: #a09b8c; font-size: 11px; }
+.message { flex: 1; min-width: 0; display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 3; color: #a09b8c; font-size: 11px; line-height: 1.25; }
+.link { flex: none; color: #cdbe91; font-size: 12px; font-weight: 700; }
+.link:is(:hover, :focus-visible) { color: #f0e6d2; }
+.close { flex: none; color: #a09b8c; }
+.close:hover { color: #f0e6d2; }
+.check { color: var(--success); }
+
+.progress { position: absolute; right: 0; bottom: 0; left: 0; height: 2px; overflow: hidden; }
+.progress::after { content: ""; display: block; width: 35%; height: 100%; background: #c8aa6e; animation: panel-progress 1.4s ease-in-out infinite; }
+@keyframes panel-progress { from { transform: translateX(-100%); } to { transform: translateX(290%); } }
+@media (prefers-reduced-motion: reduce) { .progress::after { width: 100%; animation: none; } }

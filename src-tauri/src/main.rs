@@ -5,8 +5,12 @@
 //! Passwords never cross into the web view. The UI only receives account
 //! metadata; copy/login commands read the password on the Rust side.
 
+mod background;
+mod client_plugin;
+mod companion;
 mod decay;
 mod login_control;
+mod pengu;
 mod refresh;
 mod scale;
 mod updater;
@@ -23,6 +27,7 @@ use leagueaccounts::riot_client::{self, Game, LoginError, LoginOutcome, LoginSte
 use leagueaccounts::utils::{app_data_dir, parse_account_line, region_from_display, settings_file, REGION_MAP};
 use leagueaccounts::AccountManager;
 use leagueaccounts::updates;
+use companion::{Companion, CompanionState, LoginEnd};
 use login_control::LoginControl;
 use refresh::{
     schedule, spawn_scheduler, start_refresh, LoginMethod, RefreshKind, Schedule, Settings, Shared, MAX_INTERVAL_MINUTES,
@@ -54,6 +59,10 @@ struct SettingsView {
     launch_at_startup: bool,
     login_method: LoginMethod,
     launch_game: bool,
+    hide_after_login: bool,
+    switch_on_quit: bool,
+    client_plugin: client_plugin::Status,
+    client_plugin_declined: bool,
     auto_update: bool,
     ui_scale: u32,
     /// Empty until the welcome dialog has been answered once.
@@ -71,6 +80,8 @@ struct SettingsInput {
     launch_at_startup: bool,
     login_method: LoginMethod,
     launch_game: bool,
+    hide_after_login: bool,
+    switch_on_quit: bool,
     auto_update: bool,
     ui_scale: u32,
 }
@@ -201,6 +212,10 @@ fn settings_view(app: &AppHandle, state: &Shared) -> SettingsView {
         launch_at_startup: app.autolaunch().is_enabled().unwrap_or(false),
         login_method: settings.login_method,
         launch_game: settings.launch_game,
+        hide_after_login: settings.hide_after_login,
+        switch_on_quit: settings.switch_on_quit,
+        client_plugin: client_plugin::status(state),
+        client_plugin_declined: settings.client_button_declined,
         auto_update: settings.auto_update,
         ui_scale: settings.ui_scale,
         ui_language: settings.ui_language.clone(),
@@ -427,7 +442,7 @@ async fn get_settings(app: AppHandle, state: AppState<'_>) -> CommandResult<Sett
 /// rebuilt WebView2 profile loses it, and the welcome dialog then reappeared on
 /// launches that were not the first. This is the durable copy.
 #[tauri::command]
-async fn set_ui_language(state: AppState<'_>, language: String) -> CommandResult<()> {
+async fn set_ui_language(app: AppHandle, state: AppState<'_>, language: String) -> CommandResult<()> {
     let state = Arc::clone(&state);
     blocking(move || {
     // A short ASCII code; the webview rejects anything it has no dictionary for.
@@ -441,7 +456,11 @@ async fn set_ui_language(state: AppState<'_>, language: String) -> CommandResult
     let mut candidate = settings.clone();
     candidate.ui_language = language;
     candidate.save(state.settings_path.as_ref()).map_err(|error| fail_with("save_failed", error))?;
+    let language = candidate.ui_language.clone();
     *settings = candidate;
+    // The menu is rebuilt on the main thread, which may be waiting for this lock.
+    drop(settings);
+    background::set_tray_language(&app, &language);
     Ok(())
     }).await
 }
@@ -460,6 +479,8 @@ async fn update_settings(app: AppHandle, state: AppState<'_>, input: SettingsInp
     candidate.start_minimized = input.start_minimized;
     candidate.login_method = input.login_method;
     candidate.launch_game = input.launch_game;
+    candidate.hide_after_login = input.hide_after_login;
+    candidate.switch_on_quit = input.switch_on_quit;
     candidate.auto_update = input.auto_update;
     candidate.ui_scale = ui_scale;
     if previous_autostart != input.launch_at_startup {
@@ -552,6 +573,7 @@ enum LoginResult {
 #[tauri::command]
 async fn login(
     app: AppHandle,
+    window: tauri::WebviewWindow,
     state: AppState<'_>,
     key: Key,
     tft: bool,
@@ -563,11 +585,20 @@ async fn login(
     let settings = state.settings.lock().map(|s| s.clone()).unwrap_or_default();
     let shared = Arc::clone(&state);
     let account_key = account.key();
+    let handle = app.clone();
+    let from_panel = window.label() == companion::LABEL;
+    if from_panel {
+        shared.companion.login_started();
+    }
     let result = tauri::async_runtime::spawn_blocking(move || {
         // Acquired before queueing; released only after native renderer cleanup.
         let _guard = guard;
         if shared.login.cancel.load(Ordering::SeqCst) {
             return Err(LoginError::Cancelled);
+        }
+        // The panel cannot ask for confirmation, so it never ends a match.
+        if from_panel && riot_client::committed_to_match() {
+            return Err(LoginError::LeagueRunning);
         }
         let password = password_for(&account);
         logging::record(
@@ -634,6 +665,19 @@ async fn login(
     .await
     .unwrap_or(Err(LoginError::WorkerPanicked));
     riot_client::record_login_result(&result);
+    if from_panel {
+        let end = match &result {
+            Ok(_) => LoginEnd::Succeeded,
+            Err(LoginError::Cancelled) => LoginEnd::Cancelled,
+            Err(_) => LoginEnd::Failed,
+        };
+        Companion::login_finished(&state, end);
+    } else if matches!(&result, Err(error) if !matches!(error, LoginError::Cancelled))
+        && !window.is_visible().unwrap_or(true)
+    {
+        // Closed to the notification area meanwhile: the error must be seen.
+        background::show_main(&handle);
+    }
     result
         .map(|outcome| match outcome {
             LoginOutcome::SignedIn => LoginResult::SignedIn,
@@ -777,6 +821,81 @@ async fn game_status(state: AppState<'_>, key: Key) -> CommandResult<GameStatusV
         in_game: status.in_game,
         same_account: status.signed_in_as(&account.account_id),
     })
+}
+
+#[tauri::command]
+fn hide_main(app: AppHandle) {
+    background::hide_main(&app);
+}
+
+#[tauri::command]
+fn show_main(app: AppHandle) {
+    background::show_main(&app);
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CompanionBootstrap {
+    accounts: Vec<AccountView>,
+    launch_game: bool,
+    ui_language: String,
+    state: CompanionState,
+}
+
+/// Everything the panel in the League client shows.
+#[tauri::command]
+async fn companion_bootstrap(state: AppState<'_>) -> CommandResult<CompanionBootstrap> {
+    let state = Arc::clone(&state);
+    blocking(move || {
+        let accounts = views(&state)?;
+        let settings = state.settings.lock().map_err(|_| fail("storage_locked"))?.clone();
+        Ok(CompanionBootstrap {
+            accounts,
+            launch_game: settings.launch_game,
+            ui_language: settings.ui_language,
+            state: state.companion.view(),
+        })
+    }).await
+}
+
+#[tauri::command]
+fn companion_ready(state: AppState<'_>) {
+    state.companion.set_ready();
+}
+
+/// Make room for the account list; 0 closes it.
+#[tauri::command]
+fn companion_menu(state: AppState<'_>, height: f64) {
+    state.companion.set_menu(height);
+}
+
+/// Texts for the League client plugin, in the interface language.
+#[tauri::command]
+fn set_plugin_labels(state: AppState<'_>, labels: std::collections::HashMap<String, String>) {
+    state.client_plugin.set_labels(labels);
+}
+
+/// Put "Switch account" inside the League client.
+#[tauri::command]
+async fn enable_client_plugin(app: AppHandle, state: AppState<'_>) -> CommandResult<client_plugin::Changed> {
+    let state = Arc::clone(&state);
+    blocking(move || client_plugin::enable(&app, &state)).await
+}
+
+#[tauri::command]
+async fn remove_client_plugin(app: AppHandle, state: AppState<'_>) -> CommandResult<client_plugin::Changed> {
+    let state = Arc::clone(&state);
+    blocking(move || client_plugin::remove(&app, &state)).await
+}
+
+#[tauri::command]
+fn client_plugin_declined(state: AppState<'_>) -> CommandResult<()> {
+    client_plugin::declined(&state)
+}
+
+#[tauri::command]
+fn companion_dismiss(state: AppState<'_>) {
+    state.companion.dismiss();
 }
 
 #[tauri::command]
@@ -984,7 +1103,11 @@ async fn app_ready(state: AppState<'_>) -> CommandResult<bool> {
 }
 
 fn main() {
-
+    // Started by this app itself, as administrator, for one step only.
+    // Before the single-instance check, which would hand over to the open app.
+    if let Some(code) = pengu::run_elevated_step() {
+        std::process::exit(code);
+    }
     let result = tauri::Builder::default()
         // Must come first. A second launch (shortcut, Start menu, autostart while the
         // app is already open) exits and brings this window back instead of opening
@@ -993,11 +1116,7 @@ fn main() {
             if args.iter().any(|arg| arg == AUTOSTART_FLAG) {
                 return;
             }
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.unminimize();
-                let _ = window.show();
-                let _ = window.set_focus();
-            }
+            background::show_main(app);
         }))
         .plugin(tauri_plugin_autostart::init(
             MacosLauncher::LaunchAgent,
@@ -1020,6 +1139,16 @@ fn main() {
             copy_password,
             login,
             cancel_login,
+            hide_main,
+            show_main,
+            companion_bootstrap,
+            companion_ready,
+            companion_menu,
+            companion_dismiss,
+            set_plugin_labels,
+            enable_client_plugin,
+            client_plugin_declined,
+            remove_client_plugin,
             game_status,
             export_data,
             import_data,
@@ -1061,6 +1190,7 @@ fn main() {
     }
     let updater = Updater::new(&settings);
     let ui_scale = settings.ui_scale;
+    let ui_language = settings.ui_language.clone();
     let start_minimized = (settings.start_minimized && std::env::args().any(|arg| arg == AUTOSTART_FLAG))
         || updater::start_minimized_after_restart();
 
@@ -1071,22 +1201,29 @@ fn main() {
         clipboard_generation: AtomicU64::new(0),
         login,
         updater,
+        companion: Companion::default(),
+        client_plugin: client_plugin::ClientPlugin::default(),
     });
             app.manage(Arc::clone(&shared));
+            // Without the icon, hiding falls back to minimizing.
+            let _ = background::create_tray(app.handle(), &ui_language);
+            app.handle().plugin(background::plugin(Arc::clone(&shared)))?;
             app.handle().plugin(login_control::plugin(Arc::clone(&shared.login)))?;
             app.handle().plugin(updater::plugin(Arc::clone(&shared)))?;
             if let Some(window) = app.get_webview_window("main") {
                 square_corners(&window);
                 // The window opens at its configured size, which is 100%.
                 scale::apply(&window, 100, ui_scale);
-                let _ = window.show();
                 if start_minimized {
-                    let _ = window.minimize();
+                    background::hide_main(app.handle());
                 } else {
+                    let _ = window.show();
                     let _ = window.set_focus();
                 }
             }
             spawn_scheduler(app.handle().clone(), Arc::clone(&shared));
+            client_plugin::spawn(app.handle().clone(), Arc::clone(&shared));
+            companion::spawn(app.handle().clone(), Arc::clone(&shared));
             decay::spawn_watcher(app.handle().clone(), Arc::clone(&shared));
             updater::spawn(app.handle().clone(), Arc::clone(&shared));
             Ok(())
@@ -1099,8 +1236,9 @@ fn main() {
     };
     // The event loop ends the process itself, so code after `run` never executes:
     // the last event is the only place to mark the end of the session.
-    app.run(|_app, event| {
+    app.run(|app, event| {
         if let tauri::RunEvent::Exit = event {
+            client_plugin::pause(&app.state::<Arc<Shared>>());
             logging::record(Event::SessionEnded, Reason::None);
         }
     });

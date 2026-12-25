@@ -35,6 +35,14 @@ Account data lives in `%APPDATA%\LeagueAccounts` and is untouched.
 
 `?scene=` opens a specific screen: `tft`, `list`, `settings`, `add`, `menu`, `login`, `update` (update offered at launch), `update-manual` (one the app can't install), `restart` (update installed, ready to restart) and `loading` (holds the startup screen).
 
+`/companion.html?user=mainacc01` previews the panel shown under the League client's quit dialog, and `?scene=login-failed` makes every login fail.
+
+`&plugin=offer` shows the proposal to put the button inside the client, and `&plugin=broken` the warning when it stopped working.
+
+`src/client_plugin.js` is the optional plugin for the League client. The app writes it to Pengu Loader's plugins folder with a token, and serves it on `127.0.0.1` (`src/client_plugin.rs`): names and ranks out, the picked account in. Passwords must never go through it. `ui/src/wheel.js`, the turning list, is shared with the app's own panel and copied into the plugin, so it cannot import anything.
+
+`vendor/pengu-loader/core.dll` loads that plugin. It is the signed library that Rose ships, made from Pengu Loader 1.1.6 and pinned by its SHA-256 in `src/pengu.rs`. Rose does not publish the source of its changes. `src-tauri/src/pengu.rs` copies it to `Program Files\LeagueAccounts Client Button` and registers it the way Pengu Loader does, in an elevated run of the app that does only this. When the client starts, the library reads `%LOCALAPPDATA%\Rose\config.ini`: the app sets `disabled=0` when it starts and `disabled=1` when it closes, without elevation. Never empty `loaderpath` there while the library is registered: it then tries to delete itself, and League cannot start without it. It works only with clients built on Chromium 108 (`libcef.dll`); after a client engine update, both the library and `CHROMIUM` need a new version. Never hide it from Riot or Vanguard.
+
 ## Translations
 
 Every dictionary lives in `ui/src/i18n.ts`. English (`en`) is the reference:

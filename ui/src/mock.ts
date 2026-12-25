@@ -1,7 +1,7 @@
 // Development-only stand-in for the Tauri backend, used when the UI is opened
 // in a plain browser (`npm run dev`).
 // Never bundled into release builds. Everything lives only in memory.
-import { ApiError, api, events, keyId, parseAccountLine, type AccountView, type BulkAddResult, type Key, type LoginStep, type LoginUpdate, type NewAccount, type RefreshDone, type Settings, type UpdateAccount, type UpdateStatus } from "./api";
+import { ApiError, api, events, keyId, parseAccountLine, type AccountView, type BulkAddResult, type CompanionState, type Key, type LoginStep, type LoginUpdate, type NewAccount, type RefreshDone, type Settings, type UpdateAccount, type UpdateStatus } from "./api";
 
 const lol = (tier: string, division: string, lp: string, finished = "Gold II", reached = finished) => ({
   tier,
@@ -81,6 +81,7 @@ const listeners = {
   update: [] as Handler<AccountView>[],
   done: [] as Handler<RefreshDone>[],
   status: [] as Handler<UpdateStatus>[],
+  companion: [] as Handler<CompanionState>[],
 };
 const unlisten = () => () => {};
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -92,6 +93,11 @@ const settings: Settings = {
   launchAtStartup: false,
   loginMethod: "riot",
   launchGame: true,
+  hideAfterLogin: true,
+  switchOnQuit: true,
+  // `&plugin=offer` proposes the button in the client, `&plugin=broken` reports a broken one.
+  clientPlugin: new URLSearchParams(location.search).get("plugin") === "broken" ? "broken" : "off",
+  clientPluginDeclined: new URLSearchParams(location.search).get("plugin") !== "offer",
   autoUpdate: true,
   uiScale: 100,
   uiLanguage: "en",
@@ -135,6 +141,8 @@ export function installMock(): void {
     accounts = [];
     settings.riotClientFound = scene === "empty";
   }
+  const query = new URLSearchParams(location.search);
+  const companion: CompanionState = { username: query.get("user"), open: true };
   const find = (key: Key) => accounts.find((account) => keyId(account) === keyId(key));
   const fakeFetch = (targets: AccountView[], exclusive = false) => {
     listeners.pending.forEach((handler) => handler(targets.map((account) => ({ accountId: account.accountId, region: account.region }))));
@@ -176,6 +184,8 @@ export function installMock(): void {
     login: async (key: Key, _tft: boolean, _closeRunning: boolean, launchBanned: boolean) => {
       const ban = accounts.find((account) => keyId(account) === keyId(key))?.ban;
       const steps: LoginStep[] = ["openClient", "signOut", "signIn", "launchGame", "updating", "launchGame", "done"];
+      // Demo: this account always fails, after one automatic retry.
+      if (scene === "login-failed") steps.splice(3, steps.length, "launchGame", "retrying", "openClient", "launchGame");
       for (const step of steps) {
         if (ban && settings.launchGame && !launchBanned && step === "launchGame") throw new ApiError("account_banned", ban.until == null ? "" : String(ban.until));
         listeners.step.forEach((handler) => handler(step));
@@ -187,9 +197,22 @@ export function installMock(): void {
         }
         await wait(step === "signIn" ? 1400 : 700);
       }
+      if (scene === "login-failed") throw new ApiError("game_launch_failed");
       return "signedIn";
     },
     cancelLogin: async () => {},
+    hideMain: async () => void (document.documentElement.dataset.hiddenToTray = "true"),
+    showMain: async () => {},
+    // The switch panel (`/companion.html`): `?user=` is the signed-in login name.
+    companionBootstrap: async () => ({
+      accounts,
+      launchGame: settings.launchGame,
+      uiLanguage: settings.uiLanguage,
+      state: companion,
+    }),
+    companionReady: async () => {},
+    companionMenu: async () => {},
+    companionDismiss: async () => void (document.documentElement.dataset.dismissed = "true"),
     gameStatus: async () => ({ clientOpen: false, inGame: false, sameAccount: false }),
     updateStatus: async () => update,
     checkUpdate: async () => {
@@ -289,10 +312,16 @@ export function installMock(): void {
     openHomeFixAuthor: async () => {},
     setUiLanguage: async () => {},
     openPenguLoader: async () => {},
+    setPluginLabels: async (labels: Record<string, string>) => { document.documentElement.dataset.pluginLabels = JSON.stringify(labels); },
+    enableClientPlugin: async () => { settings.clientPlugin = "on"; return true; },
+    removeClientPlugin: async () => { settings.clientPlugin = "off"; return true; },
+    clientPluginDeclined: async () => { settings.clientPluginDeclined = true; },
   } satisfies typeof api);
   Object.assign(events, {
+    onClientSwitch: async (handler: Handler<Key>) => (window.addEventListener("mock-client-switch", (event) => handler((event as CustomEvent<Key>).detail)), unlisten()),
     onLoginStep: async (handler: Handler<LoginStep>) => (listeners.step.push(handler), unlisten()),
     onLoginUpdate: async (handler: Handler<LoginUpdate | null>) => (listeners.progress.push(handler), unlisten()),
+    onCompanionState: async (handler: Handler<CompanionState>) => (listeners.companion.push(handler), unlisten()),
     onUpdateStatus: async (handler: Handler<UpdateStatus>) => (listeners.status.push(handler), unlisten()),
     onRefreshStarted: async () => unlisten(),
     onSchedule: async () => unlisten(),

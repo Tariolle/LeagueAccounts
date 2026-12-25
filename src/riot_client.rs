@@ -91,6 +91,8 @@ pub enum LoginStep {
     LaunchGame,
     /// The game has an update to download or install before it can start.
     Updating,
+    /// The attempt failed in a way that a new one usually fixes.
+    Retrying,
     Done,
 }
 
@@ -106,6 +108,7 @@ impl LoginStep {
             Self::Type => Reason::Type,
             Self::LaunchGame => Reason::LaunchGame,
             Self::Updating => Reason::Updating,
+            Self::Retrying => Reason::Retrying,
             Self::Done => Reason::Done,
         };
         logging::record(Event::LoginProgress, reason);
@@ -122,6 +125,7 @@ impl LoginStep {
             LoginStep::Type => "type",
             LoginStep::LaunchGame => "launchGame",
             LoginStep::Updating => "updating",
+            LoginStep::Retrying => "retrying",
             LoginStep::Done => "done",
         }
     }
@@ -193,6 +197,12 @@ impl LoginError {
             LoginError::HostsPatchFailed => "hosts_patch_failed",
             LoginError::WorkerPanicked => "autotype_failed",
         }
+    }
+
+    /// Whether starting over can help. Refused credentials, verification and
+    /// rate limits are left out: repeating those can lock the account.
+    fn passes_by_itself(self) -> bool {
+        matches!(self, Self::GameLaunchFailed | Self::SessionEnded | Self::SignOutFailed)
     }
 
     /// Only fixed categories cross the logging boundary; never account identifiers.
@@ -275,6 +285,19 @@ pub fn game_installed(game: Game) -> bool {
         .join(r"Riot Games\Metadata")
         .join(format!("{}.live", game.product()))
         .exists()
+}
+
+/// Where the League client is installed, from Riot's metadata.
+pub fn league_folder() -> Option<PathBuf> {
+    let settings = program_data()
+        .join(r"Riot Games\Metadata\league_of_legends.live\league_of_legends.live.product_settings.yaml");
+    install_path(&std::fs::read_to_string(settings).ok()?).filter(|folder| folder.is_dir())
+}
+
+fn install_path(settings: &str) -> Option<PathBuf> {
+    let path = settings.lines().find_map(|line| line.strip_prefix("product_install_full_path:"))?;
+    let path = path.trim().trim_matches(['"', '\'']);
+    (!path.is_empty()).then(|| PathBuf::from(path.replace(r"\\", r"\")))
 }
 
 /// Riot's per-product locale resource for the live patchline.
@@ -397,6 +420,8 @@ fn launch_game_with(
     let mut update_ticks = 0;
     let mut stalled = 0;
     let mut work = None;
+    let mut opened = false;
+    let mut lost = 0;
     let mut diagnostics = LoginDiagnostics::default();
     while attempts < ATTEMPTS {
         check_cancelled(cancel)?;
@@ -423,6 +448,24 @@ fn launch_game_with(
         if confirmed && snapshot.is_none_or(|snapshot| snapshot.needs_launch) {
             report(None);
             return Ok(());
+        }
+        if current.league_running() {
+            if !opened {
+                // Starting the process can use up most of the attempts; its
+                // own sign-in still gets a full window.
+                opened = true;
+                attempts = 0;
+            }
+            lost = 0;
+        } else if opened {
+            // The client closed again while starting: ask for it once more.
+            requested = false;
+            // Without a Riot session no request can be sent, so only a new
+            // login helps. Riot may still be coming back for a moment.
+            lost = if current.signed_in_user.is_none() { lost + 1 } else { 0 };
+            if lost >= LOST_TICKS {
+                return Err(LoginError::GameLaunchFailed);
+            }
         }
         let mut reason = if current.league_running() {
             Reason::GameIdentityPending
@@ -503,6 +546,8 @@ fn launch_game_with(
 
 /// Launch attempts that are not spent waiting for an update.
 const ATTEMPTS: u32 = 40;
+/// How long the Riot session may stay gone after the game client closed.
+const LOST_TICKS: u32 = 6;
 /// One tick per second: at most 30 minutes of patch waiting per launch.
 const UPDATE_TICKS: u32 = 1_800;
 /// Ticks with neither byte nor percentage progress: the patch is stuck.
@@ -838,6 +883,14 @@ impl LocalApi {
         let status = response.status().as_u16();
         let body = response.text().ok().unwrap_or_default();
         Some((status, serde_json::from_str(&body).unwrap_or_default()))
+    }
+
+    fn restart_interface(&self) -> bool {
+        self.client
+            .post(format!("{}/riotclient/kill-and-restart-ux", self.base))
+            .basic_auth("riot", Some(&self.password))
+            .send()
+            .is_ok_and(|response| response.status().is_success())
     }
 
     fn session(&self) -> Session {
@@ -1346,6 +1399,50 @@ pub fn in_game() -> bool {
     running_processes().iter().any(|process| process.name == GAME_PROCESS)
 }
 
+/// Whether leaving now could count as abandoning: a match, or the ready check
+/// and champion select before it.
+pub fn committed_to_match() -> bool {
+    let processes = running_processes();
+    processes.iter().any(|process| process.name == GAME_PROCESS)
+        || game_client_apis(&processes)
+            .unwrap_or_default()
+            .iter()
+            .any(|api| leads_to_match(api.get(GAMEFLOW_PHASE)))
+}
+
+/// Where the League client is: `"None"`, `"Lobby"`, `"ChampSelect"`…
+const GAMEFLOW_PHASE: &str = "/lol-gameflow/v1/gameflow-phase";
+
+fn leads_to_match(response: Option<(u16, serde_json::Value)>) -> bool {
+    let Some((200, phase)) = response else { return false };
+    matches!(
+        phase.as_str(),
+        Some("ReadyCheck" | "ChampSelect" | "GameStart" | "InProgress" | "Reconnect")
+    )
+}
+
+/// The open League clients: a client that was restarted has another number.
+pub fn league_client_ids() -> Vec<u32> {
+    let processes = running_processes();
+    let mut ids: Vec<u32> =
+        processes.iter().filter(|process| process.name == "leagueclient.exe").map(|process| process.pid).collect();
+    ids.sort_unstable();
+    ids
+}
+
+/// Restart only the interface of the open League client, which stays signed in.
+/// False when none is open, or when it is anywhere near a match.
+pub fn reload_league_interface() -> bool {
+    let apis = game_client_apis(&running_processes()).unwrap_or_default();
+    !apis.is_empty()
+        && apis.iter().all(|api| can_reload(api.get(GAMEFLOW_PHASE)))
+        && apis.iter().all(LocalApi::restart_interface)
+}
+
+fn can_reload(response: Option<(u16, serde_json::Value)>) -> bool {
+    matches!(response, Some((200, phase)) if matches!(phase.as_str(), Some("None" | "Lobby" | "EndOfGame")))
+}
+
 /// The local API of every running League client, or `None` as soon as one
 /// of them cannot be trusted.
 ///
@@ -1415,6 +1512,29 @@ pub fn game_client_running() -> bool {
             "leagueclient.exe" | "tftclient.exe" | "tftclient-win64-shipping.exe"
         )
     })
+}
+
+/// Path of the executable running as `pid`.
+pub fn process_image(pid: u32) -> Option<PathBuf> {
+    windows::process_path(pid)
+}
+
+/// Login name of the account in the League client whose window belongs to `interface`
+/// (`LeagueClientUx.exe`). `None` until that client has signed in.
+///
+/// The lockfile is next to that executable, so this needs no process listing
+/// and can repeat while the client is open.
+pub fn league_username(interface: &std::path::Path) -> Option<String> {
+    let directory = interface.parent()?;
+    let contents = std::fs::read_to_string(directory.join("lockfile")).ok()?;
+    // Do not trust a lockfile left by a different process or installation.
+    let owner = windows::process_path(lockfile_pid(&contents)?)?;
+    if owner.parent() != Some(directory)
+        || !owner.file_name().is_some_and(|name| name.eq_ignore_ascii_case("LeagueClient.exe"))
+    {
+        return None;
+    }
+    LocalApi::from_lockfile(&contents)?.game_username()
 }
 
 /// Only adopt profile metadata from a game session for this account.
@@ -1612,7 +1732,75 @@ pub struct LaunchOptions<'a> {
 /// Sign in through Riot's native form, then launch the requested game.
 /// `on_account` receives the account flags Riot reports once signed in and
 /// returns whether a suspended account may still launch the game.
+/// Sign in and launch, starting over when an attempt fails for a reason that
+/// passes by itself: Riot sometimes closes the game client and drops its own
+/// session on the first launch after a start.
 pub fn login(
+    account_id: &str,
+    password: &str,
+    options: LaunchOptions<'_>,
+    progress: &mut dyn FnMut(LoginStep),
+    on_update: &mut dyn FnMut(Option<UpdateProgress>),
+    on_account: &mut dyn FnMut(SignInInfo) -> bool,
+    cancel: &AtomicBool,
+) -> Result<LoginOutcome, LoginError> {
+    login_with_retries(
+        |retry| {
+            if retry {
+                progress(LoginStep::Retrying);
+                on_update(None);
+            }
+            // A client that this login started and never confirmed is stuck.
+            // Close it before trying again, but never a match.
+            let close_running = options.close_running || (retry && !in_game());
+            let options = LaunchOptions { close_running, ..options };
+            login_once(account_id, password, options, progress, on_update, on_account, cancel)
+        },
+        || wait_or_cancel(RETRY_DELAY, cancel),
+    )
+}
+
+const LOGIN_ATTEMPTS: u32 = 3;
+const RETRY_DELAY: Duration = Duration::from_secs(3);
+/// A longer attempt was held up by an update, which a new one would repeat.
+const RETRY_WITHIN: Duration = Duration::from_secs(200);
+/// Riot answers again within seconds of a sign-out, or not at all.
+const SIGN_OUT_SILENCE: Duration = Duration::from_secs(20);
+
+fn login_with_retries(
+    mut attempt: impl FnMut(bool) -> Result<LoginOutcome, LoginError>,
+    mut wait: impl FnMut() -> Result<(), LoginError>,
+) -> Result<LoginOutcome, LoginError> {
+    let mut attempts = 1;
+    loop {
+        let started = Instant::now();
+        let result = attempt(attempts > 1);
+        match result {
+            Err(error)
+                if error.passes_by_itself()
+                    && attempts < LOGIN_ATTEMPTS
+                    && started.elapsed() < RETRY_WITHIN =>
+            {
+                // Each failure is logged, also when a later attempt succeeds.
+                logging::record(Event::LoginWaiting, error.reason());
+                wait()?;
+                attempts += 1;
+            }
+            result => return result,
+        }
+    }
+}
+
+fn wait_or_cancel(duration: Duration, cancel: &AtomicBool) -> Result<(), LoginError> {
+    let started = Instant::now();
+    while started.elapsed() < duration {
+        check_cancelled(cancel)?;
+        thread::sleep(Duration::from_millis(100));
+    }
+    check_cancelled(cancel)
+}
+
+fn login_once(
     account_id: &str,
     password: &str,
     options: LaunchOptions<'_>,
@@ -1652,6 +1840,7 @@ pub fn login(
     client.ensure_service(cancel)?;
     let started = Instant::now();
     let mut sign_out_sent: Option<Instant> = None;
+    let mut lost: Option<Instant> = None;
     let mut verification_shown = false;
     let mut diagnostics = LoginDiagnostics::default();
     loop {
@@ -1699,6 +1888,15 @@ pub fn login(
                         verification_shown = true;
                     }
                     diagnostics.waiting(reason);
+                    // After signing the other account out, Riot sometimes
+                    // stops answering for good; only a restart helps then.
+                    if reason != Reason::AuthUnavailable {
+                        lost = None;
+                    } else if sign_out_sent.is_some()
+                        && lost.get_or_insert_with(Instant::now).elapsed() > SIGN_OUT_SILENCE
+                    {
+                        return Err(LoginError::SignOutFailed);
+                    }
                 }
             }
         }
@@ -1916,6 +2114,107 @@ mod windows {
 mod tests {
     use super::*;
     use std::cell::{Cell, RefCell};
+
+    #[test]
+    fn a_login_starts_over_only_for_failures_that_pass_by_themselves() {
+        let run = |results: &[Result<LoginOutcome, LoginError>]| {
+            let calls = Cell::new(0);
+            let result = login_with_retries(
+                |retry| {
+                    let call = calls.get();
+                    assert_eq!(retry, call > 0);
+                    calls.set(call + 1);
+                    results[call]
+                },
+                || Ok(()),
+            );
+            (result, calls.get())
+        };
+        let failed = Err(LoginError::GameLaunchFailed);
+        let done = Ok(LoginOutcome::SignedIn);
+        assert_eq!(run(&[done]), (done, 1));
+        assert_eq!(run(&[failed, done]), (done, 2));
+        assert_eq!(run(&[failed, Err(LoginError::SignOutFailed), done]), (done, 3));
+        assert_eq!(run(&[failed, failed, failed]), (failed, 3));
+        for error in [
+            LoginError::AuthRejected,
+            LoginError::CaptchaRejected,
+            LoginError::RateLimited,
+            LoginError::Cancelled,
+            LoginError::AccountMismatch,
+            LoginError::Banned(Ban { until: None }),
+        ] {
+            assert_eq!(run(&[Err(error)]), (Err(error), 1));
+        }
+        // Cancelling during the pause ends the login.
+        let result = login_with_retries(|_| failed, || Err(LoginError::Cancelled));
+        assert_eq!(result, Err(LoginError::Cancelled));
+    }
+
+    #[test]
+    fn the_interface_is_reloaded_only_away_from_a_match() {
+        for phase in ["None", "Lobby", "EndOfGame"] {
+            assert!(can_reload(Some((200, phase.into()))), "{phase}");
+        }
+        for phase in ["Matchmaking", "ReadyCheck", "ChampSelect", "InProgress", "Reconnect", "WaitingForStats"] {
+            assert!(!can_reload(Some((200, phase.into()))), "{phase}");
+        }
+        assert!(!can_reload(Some((404, serde_json::Value::Null))));
+        assert!(!can_reload(None));
+    }
+
+    #[test]
+    fn reads_where_league_is_installed() {
+        let settings = "product_install_full_path: \"C:/Riot Games/League of Legends\"\nproduct_install_root: \"C:/Riot Games\"\n";
+        assert_eq!(install_path(settings), Some("C:/Riot Games/League of Legends".into()));
+        assert_eq!(install_path("product_install_full_path: \"\"\n"), None);
+        assert_eq!(install_path("other: 1"), None);
+    }
+
+    #[test]
+    fn a_client_that_closes_while_starting_is_relaunched_or_given_up_on_quickly() {
+        // (session survives, expected result, launch requests)
+        for (session, expected, launches) in [(true, Ok(()), 2), (false, Err(LoginError::GameLaunchFailed), 1)] {
+            let polls = Cell::new(0);
+            let requests = Cell::new(0);
+            let result = launch_game_with(
+                "selected",
+                &AtomicBool::new(false),
+                || {
+                    polls.set(polls.get() + 1);
+                    let poll = polls.get();
+                    let open = (3..6).contains(&poll) || requests.get() > 1;
+                    GameStatus {
+                        client_open: open,
+                        signed_in_user: (session || poll < 6).then(|| "selected".into()),
+                        game_user: (requests.get() > 1).then(|| "selected".into()),
+                        ..GameStatus::default()
+                    }
+                },
+                || {
+                    requests.set(requests.get() + 1);
+                    Ok(Launch::Accepted)
+                },
+                || None,
+                &mut |_| {},
+                || {},
+            );
+            assert_eq!(result, expected);
+            assert_eq!(requests.get(), launches);
+            assert!(polls.get() < 15, "{} polls", polls.get());
+        }
+    }
+
+    #[test]
+    fn only_phases_that_can_be_abandoned_block_a_switch_from_the_bar() {
+        for phase in ["ReadyCheck", "ChampSelect", "GameStart", "InProgress", "Reconnect"] {
+            assert!(leads_to_match(Some((200, serde_json::json!(phase)))), "{phase}");
+        }
+        for phase in ["None", "Lobby", "Matchmaking", "EndOfGame"] {
+            assert!(!leads_to_match(Some((200, serde_json::json!(phase)))), "{phase}");
+        }
+        assert!(!leads_to_match(None));
+    }
 
     #[test]
     fn summoner_riot_id_joins_name_and_uppercased_tag() {

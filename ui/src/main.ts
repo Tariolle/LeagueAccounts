@@ -1,10 +1,8 @@
-import "./styles.css";
-import "./features.css";
-import "./login.css";
-import "./league.css";
-import "./client-controls.css";
+import "./main.css";
 
 import { ApiError, accountLabel, api, events, keyId, keyOf, parseAccountLine, type AccountView, type Ban, type Decay, type DecayObservation, type Key, type LocaleOption, type Schedule, type Settings, type UpdateAccount } from "./api";
+import { activeBan, banRemaining, dateTime } from "./ban";
+import { PREFS_KEY } from "./prefs";
 import { openLoginOverlay, type LoginOverlay } from "./login";
 import { LANGUAGES, applyStatic, asLang, en, errorText, fromBrowser, lang, localeTag, localizeRank, needsLanguageChoice, setLang, t, tierName, useLang, type Lang, type MessageKey } from "./i18n";
 import { $, closeMenu, contextMenu, esc, fragment, leave, modal, reducedMotion, toast } from "./dom";
@@ -30,6 +28,7 @@ import {
   rankLabel,
   rankOf,
   type Mode,
+  TIERS,
 } from "./ranks";
 
 type View = "grid" | "list";
@@ -58,8 +57,6 @@ const state = {
 };
 
 // ---------------------------------------------------------------- preferences
-
-const PREFS_KEY = import.meta.env.DEV ? "leagueaccounts.dev.prefs" : "leagueaccounts.prefs";
 
 function loadPrefs(): void {
   try {
@@ -136,23 +133,6 @@ function cardSignature(account: AccountView, pending: boolean): string {
 }
 
 /** The suspension still in force; a timed one disappears once it ends. */
-function activeBan(account: AccountView): Ban | null {
-  const ban = account.ban;
-  return ban && (ban.until == null || ban.until > Date.now()) ? ban : null;
-}
-
-function banRemaining(until: number): string {
-  const minutes = Math.max(1, Math.ceil((until - Date.now()) / 60_000));
-  const days = Math.floor(minutes / 1440);
-  const hours = Math.floor((minutes % 1440) / 60);
-  if (days) return t("ban.days", { d: days, h: hours });
-  if (hours) return t("ban.hours", { h: hours, m: minutes % 60 });
-  return t("ban.minutes", { m: minutes });
-}
-
-const dateTime = (until: number): string =>
-  new Date(until).toLocaleString(localeTag(), { dateStyle: "medium", timeStyle: "short" });
-
 function banChip(account: AccountView): string {
   const ban = activeBan(account);
   if (!ban) return "";
@@ -568,7 +548,8 @@ async function confirmBannedLogin(account: AccountView, ban: Ban): Promise<boole
   return answer === "login";
 }
 
-async function login(account: AccountView): Promise<void> {
+/** `closeLeague` skips the question: the account was picked in the client itself. */
+async function login(account: AccountView, closeLeague = false): Promise<void> {
   if (loginBusy) return;
   loginBusy = true;
   try {
@@ -576,7 +557,7 @@ async function login(account: AccountView): Promise<void> {
     const launching = state.settings?.loginMethod !== "previous" && Boolean(state.settings?.launchGame);
     const ban = launching ? activeBan(account) : null;
     if (ban && !(await confirmBannedLogin(account, ban))) return;
-    await runLogin(account, false, ban !== null);
+    await runLogin(account, closeLeague, ban !== null);
   } finally {
     loginBusy = false;
     activeLogin = null;
@@ -618,6 +599,15 @@ async function runLogin(account: AccountView, closeRunning = false, launchBanned
       if (viaRiot) overlay.finishInClient();
       else overlay.succeed(t("toast.loggedIn"));
     }
+    // Leave the result up just long enough to read it, then get out of the way.
+    if (state.settings?.hideAfterLogin && !(result === "typed" && viaRiot)) {
+      setTimeout(() => {
+        // A login started meanwhile needs the window.
+        if (activeLogin) return;
+        overlay.close();
+        void api.hideMain().catch(() => {});
+      }, 1200);
+    }
   } catch (error) {
     if (error instanceof ApiError && error.code === "login_cancelled") {
       overlay.close();
@@ -634,7 +624,11 @@ async function runLogin(account: AccountView, closeRunning = false, launchBanned
       activeLogin = null;
       return runLogin(account, false, launchBanned);
     } else {
-      overlay.fail(describe(error));
+      // Trying again cannot fix these, and repeating a refused password can lock the account.
+      const final = error instanceof ApiError
+        && ["riot_auth_rejected", "riot_rate_limited", "riot_client_missing", "no_password", "not_found"].includes(error.code);
+      // Back through `login`, which checks again what is open and who is signed in.
+      overlay.fail(describe(error), undefined, final ? undefined : () => void login(account));
     }
   }
 }
@@ -957,6 +951,12 @@ async function openSettingsModal(): Promise<void> {
           <div class="select-wrap"><select name="uiScale">${scaleOptions}</select></div></label>
         ${toggle("launchAtStartup", current.launchAtStartup, t("settings.startup"))}
         ${toggle("startMinimized", current.startMinimized, t("settings.minimized"), t("settings.minimizedHint"))}
+        ${toggle("hideAfterLogin", current.hideAfterLogin, t("settings.hideAfterLogin"), t("settings.hideAfterLoginHint"))}
+        ${toggle("switchOnQuit", current.switchOnQuit, t("settings.switchOnQuit"), t("settings.switchOnQuitHint"))}
+        <div class="plugin-row">
+          <span class="toggle-text"><strong>${esc(t("plugin.title"))}</strong><span>${esc(t("plugin.hint"))}</span></span>
+          <button type="button" class="btn btn-ghost" data-plugin></button>
+        </div>
       </section>
       <section class="settings-section">
         <h3>${esc(t("settings.refresh"))}</h3>
@@ -1006,14 +1006,20 @@ async function openSettingsModal(): Promise<void> {
     onOpen: (root) => {
       const interval = $<HTMLInputElement>('[name="intervalMinutes"]', root);
       const autoRefresh = $<HTMLInputElement>('[name="autoRefresh"]', root);
-      const launchGame = $<HTMLInputElement>('[name="launchGame"]', root);
+      const riotOnly = ["launchGame", "switchOnQuit"].map((name) => $<HTMLInputElement>(`[name="${name}"]`, root));
       const sync = () => {
         root.querySelectorAll<HTMLElement>("[data-interval]").forEach((button) => button.classList.toggle("active", button.dataset.interval === interval.value));
         root.querySelector(".interval-row")?.classList.toggle("disabled", !autoRefresh.checked);
         const riot = $<HTMLInputElement>('[name="loginMethod"][value="riot"]', root).checked;
-        launchGame.disabled = !riot;
-        launchGame.closest(".toggle-row")?.classList.toggle("disabled", !riot);
+        riotOnly.forEach((input) => {
+          input.disabled = !riot;
+          input.closest(".toggle-row")?.classList.toggle("disabled", !riot);
+        });
       };
+      const plugin = $<HTMLButtonElement>("[data-plugin]", root);
+      const showPlugin = () => { plugin.textContent = t(state.settings?.clientPlugin === "off" ? "plugin.install" : "plugin.remove"); };
+      plugin.addEventListener("click", () => void (state.settings?.clientPlugin === "off" ? enableClientPlugin() : removeClientPlugin()).then(showPlugin));
+      showPlugin();
       const toolResult = $<HTMLElement>(".settings-tool-result", root);
       const showToolResult = (kind: "success" | "error", text: string) => {
         toolResult.dataset.kind = kind;
@@ -1057,6 +1063,8 @@ async function openSettingsModal(): Promise<void> {
             launchAtStartup: checked("launchAtStartup"),
             loginMethod: $<HTMLInputElement>('[name="loginMethod"]:checked', root).value as Settings["loginMethod"],
             launchGame: checked("launchGame"),
+            hideAfterLogin: checked("hideAfterLogin"),
+            switchOnQuit: checked("switchOnQuit"),
             autoUpdate: checked("autoUpdate"),
             uiScale: Number($<HTMLSelectElement>('[name="uiScale"]', root).value),
           }),
@@ -1070,6 +1078,74 @@ async function openSettingsModal(): Promise<void> {
       return true;
     },
   });
+}
+
+/** Put "Switch account" inside the League client, after saying what it involves. False when declined there. */
+async function enableClientPlugin(refuse: MessageKey = "common.cancel"): Promise<boolean> {
+  const answer = await modal({
+    title: t("plugin.title"),
+    body: `
+      <p class="hint">${esc(t("plugin.hint"))}</p>
+      <p class="hint">${esc(t("plugin.steps"))}</p>
+      <div class="warning">${icon("alert", 18)}<p>${esc(t("plugin.risk"))}</p></div>`,
+    actions: [
+      { label: t(refuse), value: "no" },
+      { label: t("plugin.install"), value: "enable", kind: "primary" },
+    ],
+  });
+  if (answer !== "enable") return false;
+  const enabled = await guard(() => api.enableClientPlugin(), "err.plugin_failed");
+  if (!enabled.ok || !state.settings) return true;
+  if (enabled.value === null) {
+    toast("info", t("plugin.refused"));
+    return true;
+  }
+  state.settings.clientPlugin = "on";
+  toast("success", t(enabled.value ? "plugin.reloading" : "plugin.installed"));
+  return true;
+}
+
+async function removeClientPlugin(): Promise<void> {
+  const removed = await guard(() => api.removeClientPlugin(), "err.plugin_failed");
+  if (!removed.ok || removed.value === null || !state.settings) return;
+  state.settings.clientPlugin = "off";
+  toast("success", t(removed.value ? "plugin.reloading" : "plugin.removed"));
+}
+
+/** At launch: propose it until it is declined, or say that it stopped working. */
+async function checkClientPlugin(): Promise<void> {
+  const { settings } = state;
+  if (!settings) return;
+  if (settings.clientPlugin === "broken") {
+    const answer = await modal({
+      title: t("plugin.title"),
+      body: `<div class="warning">${icon("alert", 18)}<p>${esc(t("plugin.broken"))}</p></div>`,
+      defaultValue: "later",
+      actions: [
+        { label: t("common.cancel"), value: "later" },
+        { label: t("plugin.remove"), value: "remove", kind: "primary" },
+      ],
+    });
+    if (answer === "remove") await removeClientPlugin();
+  } else if (settings.clientPlugin === "off" && !settings.clientPluginDeclined
+    && settings.riotClientFound && settings.loginMethod === "riot" && settings.switchOnQuit) {
+    // A refused Windows prompt or a failure is worth another try next time.
+    if (await enableClientPlugin("plugin.no")) return;
+    settings.clientPluginDeclined = true;
+    await api.clientPluginDeclined().catch(() => {});
+  }
+}
+
+/** The plugin runs in the League client, without these dictionaries. */
+function sendPluginLabels(): void {
+  const tiers = Object.keys(TIERS).map((tier) => [tier, tierName(tier)]);
+  void api.setPluginLabels({
+    ...Object.fromEntries(tiers),
+    switch: t("panel.switch"),
+    inMatch: t("login.inGameTitle"),
+    busy: t("err.login_busy"),
+    failed: t("err.unknown"),
+  }).catch(() => {});
 }
 
 // ---------------------------------------------------------------- add drawer
@@ -1414,6 +1490,7 @@ async function welcomeLanguage(): Promise<void> {
 /** Translate static markup and the option lists built in code. */
 function applyLanguage(): void {
   applyStatic();
+  sendPluginLabels();
   const friendTier = $<HTMLSelectElement>("#friend-tier");
   const selectedTier = friendTier.value || state.friendTier;
   friendTier.innerHTML =
@@ -1687,6 +1764,10 @@ async function wireWindow(): Promise<void> {
 }
 
 async function wireEvents(): Promise<void> {
+  await events.onClientSwitch((key) => {
+    const account = state.accounts.find((entry) => keyId(entry) === keyId(key));
+    if (account) void login(account, true);
+  });
   await events.onLoginStep((step) => activeLogin?.step(step));
   await events.onLoginUpdate((progress) => activeLogin?.update(progress));
   await events.onRefreshStarted(({ total }) => {
@@ -1804,6 +1885,7 @@ async function start(): Promise<void> {
   await revealApp();
   // First run: ask the user before anything else, in a language they chose.
   if (needsLanguageChoice()) await welcomeLanguage();
+  void checkClientPlugin();
   if (!IN_TAURI && import.meta.env.DEV) runDemoScene();
 }
 

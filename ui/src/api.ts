@@ -30,6 +30,14 @@ export interface Settings {
   launchAtStartup: boolean;
   loginMethod: LoginMethod;
   launchGame: boolean;
+  /** Hide the window in the notification area after a login. */
+  hideAfterLogin: boolean;
+  /** Offer the other accounts in the League client's "Quit?" dialog. */
+  switchOnQuit: boolean;
+  /** "Switch account" inside the client itself. `broken`: it keeps League from starting normally. */
+  clientPlugin: "off" | "on" | "broken";
+  /** Its offer was declined, so it is not made again. */
+  clientPluginDeclined: boolean;
   /** Install new releases automatically; when off, only notify. */
   autoUpdate: boolean;
   /** Interface size in percent; the window zooms and resizes with it. */
@@ -42,7 +50,7 @@ export interface Settings {
 
 // `uiLanguage` is set through its own command, not the Settings form, so it is
 // not part of what the form submits.
-export type SettingsInput = Omit<Settings, "riotClientFound" | "tftInstalled" | "uiLanguage">;
+export type SettingsInput = Omit<Settings, "clientPlugin" | "clientPluginDeclined" | "riotClientFound" | "tftInstalled" | "uiLanguage">;
 
 export interface Schedule {
   enabled: boolean;
@@ -62,6 +70,8 @@ export type LoginStep =
   | "type"
   | "launchGame"
   | "updating"
+  /** The attempt failed and the backend starts over. */
+  | "retrying"
   | "done";
 
 /** Progress Riot reports while an update keeps the game from launching. */
@@ -224,6 +234,21 @@ export interface Bootstrap {
   schedule: Schedule;
 }
 
+/** What the League client is showing. */
+export interface CompanionState {
+  /** Login name of the signed-in account, when it is known. */
+  username: string | null;
+  /** Its "Quit?" dialog is open. */
+  open: boolean;
+}
+
+export interface CompanionBootstrap {
+  accounts: AccountView[];
+  launchGame: boolean;
+  uiLanguage: string;
+  state: CompanionState;
+}
+
 export interface BatchResult {
   added: number;
   skipped: number;
@@ -308,6 +333,21 @@ export const api = {
   login: (key: Key, tft: boolean, closeRunning: boolean, launchBanned: boolean) =>
     call<LoginResult>("login", { key, tft, closeRunning, launchBanned }),
   cancelLogin: () => call<void>("cancel_login"),
+  /** Hide the main window in the notification area. */
+  hideMain: () => call<void>("hide_main"),
+  showMain: () => call<void>("show_main"),
+  companionBootstrap: () => call<CompanionBootstrap>("companion_bootstrap"),
+  companionReady: () => call<void>("companion_ready"),
+  /** Make room for the account list, in CSS pixels; 0 closes it. */
+  companionMenu: (height: number) => call<void>("companion_menu", { height }),
+  companionDismiss: () => call<void>("companion_dismiss"),
+  /** Texts shown by the League client plugin. */
+  setPluginLabels: (labels: Record<string, string>) => call<void>("set_plugin_labels", { labels }),
+  /** False when no folder was picked. */
+  /** Whether the open client was reloaded; null when Windows' question was refused. */
+  enableClientPlugin: () => call<boolean | null>("enable_client_plugin"),
+  removeClientPlugin: () => call<boolean | null>("remove_client_plugin"),
+  clientPluginDeclined: () => call<void>("client_plugin_declined"),
   gameStatus: (key: Key) => call<GameStatus>("game_status", { key }),
   updateStatus: () => call<UpdateStatus>("update_status"),
   checkUpdate: () => call<UpdateStatus>("check_update"),
@@ -325,15 +365,20 @@ export const api = {
   openLogsFolder: () => call<void>("open_logs_folder"),
   /** Opens ABC's Bilibili page, where the zh-cn-home-locale plugin lives. */
   openHomeFixAuthor: () => call<void>("open_home_fix_author"),
-  /** Opens Pengu Loader's site; the plugin needs it installed. */
+  /** Opens Pengu Loader's site. */
   openPenguLoader: () => call<void>("open_pengu_loader"),
 };
 
 export const events = {
+  /** An account was picked in the League client. */
+  onClientSwitch: (handler: (key: Key) => void): Promise<UnlistenFn> =>
+    listen<Key>("client-switch", (event) => handler(event.payload)),
   onLoginStep: (handler: (step: LoginStep) => void): Promise<UnlistenFn> =>
     listen<LoginStep>("login-step", (event) => handler(event.payload)),
   onLoginUpdate: (handler: (update: LoginUpdate | null) => void): Promise<UnlistenFn> =>
     listen<LoginUpdate | null>("login-update", (event) => handler(event.payload)),
+  onCompanionState: (handler: (state: CompanionState) => void): Promise<UnlistenFn> =>
+    listen<CompanionState>("companion-state", (event) => handler(event.payload)),
   onUpdateStatus: (handler: (status: UpdateStatus) => void): Promise<UnlistenFn> =>
     listen<UpdateStatus>("update-status", (event) => handler(event.payload)),
   onRefreshStarted: (handler: (started: RefreshStarted) => void): Promise<UnlistenFn> =>

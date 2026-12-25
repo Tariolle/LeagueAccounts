@@ -39,3 +39,7 @@ Neither is a system font: relying on the OS would change the interface per machi
 `npm run assets:verify` does not cover these files: `ui/public/league/manifest.json` records Riot's assets and their upstream URLs, and these fonts have neither.
 
 League Accounts is an independent community project, not endorsed by Riot Games. Riot Games, League of Legends and Teamfight Tactics are trademarks or registered trademarks of Riot Games, Inc.
+
+## Pengu Loader
+
+`vendor/pengu-loader/core.dll` is the library shipped by [Rose](https://github.com/Alban1911/Rose), which made it from [Pengu Loader 1.1.6](https://github.com/PenguLoader/PenguLoader/tree/v1.1.6). It is unchanged here, built into the app and installed only when the button inside the League client is turned on. It carries a signature in the name of "Open Source Developer Alban CLIQUET"; its SHA-256 is `280c894f800d4c00ae2363ccf2f55e63456cd6de67341aa7b2709c737487679a`. Rose's repository does not include the source of its changes to this library. Pengu Loader is Copyright (c) 2024 Pengu Loader, under the MIT license in `vendor/pengu-loader/LICENSE`; Rose is Copyright (c) 2026 Alban and Florent, under the MIT license in `vendor/pengu-loader/LICENSE-ROSE`. Both are installed beside the library.

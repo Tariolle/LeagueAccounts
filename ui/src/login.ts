@@ -20,6 +20,7 @@ const LABELS: Record<LoginStep, MessageKey> = {
   type: "login.step.type",
   launchGame: "login.step.launchGame",
   updating: "login.step.updating",
+  retrying: "login.step.retrying",
   done: "login.step.done",
 };
 
@@ -28,7 +29,8 @@ export interface LoginOverlay {
   update(progress: LoginUpdate | null): void;
   succeed(title: string): void;
   finishInClient(): void;
-  fail(message: string, title?: string): void;
+  /** `retry` adds a button that closes this screen and starts over. */
+  fail(message: string, title?: string, retry?: () => void): void;
   close(): void;
 }
 
@@ -66,6 +68,7 @@ export function openLoginOverlay(options: {
   const states = new Map<LoginStep, StepState>(steps.map((step) => [step, "pending"]));
   // A patch replaces the launch label; it is not a separate row.
   let updating = false;
+  let retrying = false;
   const label = (step: LoginStep) => {
     if (step === "launchGame" && updating) return t("login.step.updating");
     return step === "focus" && !options.viaRiot ? t("login.step.focusPrevious") : t(LABELS[step]);
@@ -100,6 +103,7 @@ export function openLoginOverlay(options: {
         <p class="login-message" hidden></p>
         <div class="login-actions">
           <button class="btn btn-ghost" data-login="cancel">${esc(t("common.cancel"))}</button>
+          <button class="btn btn-primary" data-login="retry" hidden>${esc(t("load.retry"))}</button>
           <button class="btn btn-primary" data-login="close" hidden>${esc(t("common.close"))}</button>
         </div>
         </div>
@@ -167,7 +171,17 @@ export function openLoginOverlay(options: {
   const api: LoginOverlay = {
     step(step) {
       const message = $(".login-message", overlay);
-      message.hidden = step !== "verification";
+      if (step === "retrying") {
+        // Stays up during the new attempt, whose steps start over.
+        retrying = true;
+        updating = false;
+        hideUpdate();
+        message.textContent = t("login.step.retrying");
+        message.hidden = false;
+        return;
+      }
+      if (retrying && step !== "verification") message.textContent = t("login.step.retrying");
+      message.hidden = step !== "verification" && !retrying;
       if (step === "verification") {
         message.textContent = t("login.step.verification");
         progress.setAttribute("aria-valuetext", message.textContent);
@@ -242,7 +256,7 @@ export function openLoginOverlay(options: {
       $(".login-title", overlay).textContent = t("login.finishTitle");
       finish("info", t("toast.finishSignIn"));
     },
-    fail(message, title = t("login.failed")) {
+    fail(message, title = t("login.failed"), retry) {
       updating = false;
       steps.forEach((step) => {
         if (states.get(step) === "active") states.set(step, "error");
@@ -250,6 +264,14 @@ export function openLoginOverlay(options: {
       render();
       $(".login-title", overlay).textContent = title;
       finish("error", message);
+      if (!retry) return;
+      const again = $<HTMLButtonElement>('[data-login="retry"]', overlay);
+      again.hidden = false;
+      again.addEventListener("click", () => {
+        api.close();
+        retry();
+      }, { once: true });
+      again.focus();
     },
     close() {
       showCrest();

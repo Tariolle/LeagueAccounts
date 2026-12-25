@@ -60,6 +60,14 @@ pub enum Event {
     Panic,
     HostsPatched,
     HostsRestored,
+    // The button inside the League client.
+    ClientButtonOff,
+    ClientButtonOn,
+    ClientButtonBroken,
+    ClientButtonRefused,
+    ClientButtonFailed,
+    /// The client is running with it.
+    ClientButtonLoaded,
 }
 
 impl Event {
@@ -105,6 +113,12 @@ impl Event {
             Self::Panic => "panic",
             Self::HostsPatched => "hosts_patched",
             Self::HostsRestored => "hosts_restored",
+            Self::ClientButtonOff => "client_button_off",
+            Self::ClientButtonOn => "client_button_on",
+            Self::ClientButtonBroken => "client_button_broken",
+            Self::ClientButtonRefused => "client_button_refused",
+            Self::ClientButtonFailed => "client_button_failed",
+            Self::ClientButtonLoaded => "client_button_loaded",
         }
     }
 
@@ -122,7 +136,11 @@ impl Event {
             | Self::AutoRefreshStarted
             | Self::UpdateDownloaded
             | Self::UpdateInstalled
-            | Self::UpdateRestarted => "INFO",
+            | Self::UpdateRestarted
+            | Self::ClientButtonOff
+            | Self::ClientButtonOn
+            | Self::ClientButtonRefused
+            | Self::ClientButtonLoaded => "INFO",
             _ => "ERROR",
         }
     }
@@ -132,6 +150,7 @@ impl Event {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reason {
     RendererFailed,
+    Retrying,
     // Renderer login steps, recorded with `Event::RendererStepFailed`.
     RendererLockfile,
     RendererClientInfo,
@@ -242,6 +261,7 @@ impl Reason {
     fn code(self) -> &'static str {
         match self {
             Self::RendererFailed => "renderer_failed",
+            Self::Retrying => "retrying",
             Self::RendererLockfile => "renderer_lockfile",
             Self::RendererClientInfo => "renderer_client_info",
             Self::RendererSpawn => "renderer_spawn",

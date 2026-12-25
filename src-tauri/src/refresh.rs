@@ -1,6 +1,8 @@
 //! Shared state, persisted settings, rank refreshes and the auto-refresh
 //! scheduler.
 
+use crate::client_plugin::{ClientPlugin, Installed};
+use crate::companion::Companion;
 use crate::login_control::LoginControl;
 use crate::scale::{MAX_UI_SCALE, MIN_UI_SCALE};
 use crate::updater::Updater;
@@ -34,6 +36,15 @@ pub struct Settings {
     pub login_method: LoginMethod,
     /// Launch the game for the current mode after signing in.
     pub launch_game: bool,
+    /// Hide the main window in the notification area after a login.
+    pub hide_after_login: bool,
+    /// Offer the other accounts in the League client's "Quit?" dialog.
+    pub switch_on_quit: bool,
+    /// The plugin that puts that offer inside the client, once installed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub client_plugin: Option<Installed>,
+    /// Its offer was declined, so it is not made again.
+    pub client_button_declined: bool,
     /// Check for new releases at launch and every few hours, and offer them;
     /// when off, GitHub is contacted only from Settings › Check now. Settings
     /// from before automatic updates stored this as "check for updates".
@@ -72,6 +83,10 @@ impl Default for Settings {
             start_minimized: false,
             login_method: LoginMethod::Riot,
             launch_game: true,
+            hide_after_login: true,
+            switch_on_quit: true,
+            client_plugin: None,
+            client_button_declined: false,
             auto_update: true,
             ui_scale: 100,
             ui_language: String::new(),
@@ -127,6 +142,8 @@ pub struct Shared {
     pub clipboard_generation: AtomicU64,
     pub login: Arc<LoginControl>,
     pub updater: Updater,
+    pub companion: Companion,
+    pub client_plugin: ClientPlugin,
 }
 
 pub fn now_ms() -> u64 {

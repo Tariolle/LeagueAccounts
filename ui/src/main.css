@@ -1,0 +1,8 @@
+/* Order matters: the League theme overrides the sheets before it. Imported here
+   rather than from main.ts, where Vite would move the sheets shared with the
+   switch panel into a chunk of their own and load them ahead of the others. */
+@import "./styles.css";
+@import "./features.css";
+@import "./login.css";
+@import "./league.css";
+@import "./client-controls.css";
