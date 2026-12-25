@@ -31,6 +31,8 @@ pub struct Settings {
     /// The button in the League client, once installed.
     @std.Json(omit_empty: true)
     pub client_plugin: Option<ClientPlugin> = .None
+    /// Whether that button is loaded into the client. Off, it stays installed.
+    pub client_button: bool = true
     /// That button was declined, so it is not offered again.
     pub client_button_declined: bool = false
     /// Look for new versions by itself.

@@ -262,10 +262,13 @@ fn settings_general(mut v: ui.View<Msg>, s: State) {
     toggle(mut v, s, "hide", d.hide_after_login, true, s.say("settings.hideAfterLogin"), s.say("settings.hideAfterLoginHint"), .HideAfterLogin)
     toggle(mut v, s, "switch", d.switch_on_quit, riot, s.say("settings.switchOnQuit"), s.say("settings.switchOnQuitHint"), .SwitchOnQuit)
     v.row("plugin", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 12.0, pad: ui.Insets.xy(0.0, 8.0) }, |mut v| {
-        v.col("text", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }, |mut v| {
-            prose(mut v, "title", s.say("plugin.title"), 12.5, rgb(TAN))
-            prose(mut v, "hint", s.say("plugin.hint"), 11.5, rgb(0x7D786C))
-        })
+        // Installed, it is turned on and off like the rest; only "Remove" takes it out.
+        if s.plugin == .On { toggle(mut v, s, "on", d.client_button, riot && d.switch_on_quit, s.say("plugin.title"), s.say("plugin.hint"), .ClientButton) } else {
+            v.col("text", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }, |mut v| {
+                prose(mut v, "title", s.say("plugin.title"), 12.5, rgb(TAN))
+                prose(mut v, "hint", s.say("plugin.hint"), 11.5, rgb(0x7D786C))
+            })
+        }
         let spec = ButtonSpec { h: 28.0, size: 11.5, pad: 12.0 }
         if s.plugin == .Off || s.plugin == .Outdated { button(mut v, s, "install", s.say("plugin.install"), spec.clone(), .OpenDialog { dialog: .PluginOffer { offer: false } }) }
         if s.plugin != .Off { button(mut v, s, "remove", s.say("plugin.remove"), spec, .Do { work: .RemovePlugin }) }

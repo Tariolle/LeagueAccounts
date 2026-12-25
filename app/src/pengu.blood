@@ -219,6 +219,13 @@ fn switch_core_on(loader: str) -> bool needs { Loader, Pc, std.sys.Fs } {
 /// then tries to delete itself, and without its file the client would not start.
 fn switch_core_off(loader: str) needs { Loader, Pc } { if loads(loader) { let _ = Loader.set_setting(rose_settings(), "disabled", .Some("1")) } }
 
+/// Leaves the core installed but off. It is first told where its plugins are when it doesn't know:
+/// without a path it would delete itself.
+fn rest_core(loader: str) needs { Loader, Pc, std.sys.Fs } {
+    if Loader.setting(rose_settings(), "loaderpath").is_empty() { let _ = switch_core_on(loader) }
+    switch_core_off(loader)
+}
+
 /// Takes our settings out again, once the core is removed.
 fn forget_core(loader: str) needs { Loader, Pc, std.sys.Fs } {
     if !loads(loader) { return }

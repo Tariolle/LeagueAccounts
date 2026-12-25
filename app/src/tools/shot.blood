@@ -19,6 +19,7 @@ fn scene(name: str, mut s: la.view.State) {
     if name == "update" { s.update = la.view.UpdateView { phase: .Downloading, version: "3.1.0", received: 8_000_000, total: 21_000_000 } }
     if name == "toasts" { s.toast(.Success, "Password copied", "It leaves the clipboard in 30 seconds."); s.toast(.Error, "Login failed", "") }
     if name == "settings" { s.dialogs.push(.Settings) }
+    if name == "settings-on" { s.plugin = .On; s.dialogs.push(.Settings) }
     if name == "delete" { s.dialogs.push(.Delete { key: s.accounts[0].key() }) }
     if name == "edit" { s.update(.Edit { key: s.accounts[0].key() }) }
     if name == "plugin" { s.dialogs.push(.PluginOffer { offer: true }) }

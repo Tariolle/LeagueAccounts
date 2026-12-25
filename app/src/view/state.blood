@@ -55,7 +55,7 @@ pub fn Dialog.cautious(d: Dialog) -> bool { d is .Delete { .. } | .Banned { .. }
 pub enum Field { Search, AccountId, Name, Password, Description, Many, Minutes }
 
 @derive(Copy, Eq)
-pub enum Flag { SkipProfile, Reveal, AutoRefresh, Minimized, Startup, HideAfterLogin, SwitchOnQuit, LaunchGame, AutoUpdate }
+pub enum Flag { SkipProfile, Reveal, AutoRefresh, Minimized, Startup, HideAfterLogin, SwitchOnQuit, ClientButton, LaunchGame, AutoUpdate }
 
 /// The fields of the account being added or edited.
 pub struct Form {
@@ -530,6 +530,7 @@ fn State.flip(mut s: State, flag: Flag) {
         .Startup => { s.draft.startup = !s.draft.startup }
         .HideAfterLogin => { s.draft.settings.hide_after_login = !s.draft.settings.hide_after_login }
         .SwitchOnQuit => { s.draft.settings.switch_on_quit = !s.draft.settings.switch_on_quit }
+        .ClientButton => { s.draft.settings.client_button = !s.draft.settings.client_button }
         .LaunchGame => { s.draft.settings.launch_game = !s.draft.settings.launch_game }
         .AutoUpdate => { s.draft.settings.auto_update = !s.draft.settings.auto_update }
     }

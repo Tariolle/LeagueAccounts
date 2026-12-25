@@ -271,6 +271,67 @@ test "the button is turned on, paused, resumed and removed" {
     } } } }
 }
 
+/// Changes one of the three settings that the button depends on, as the Settings window does.
+fn turn(core: Mutex<Core>, which: u64, on: bool) needs { Hub, Loader, Pc, Http, Assets, Log, std.sys.Fs } {
+    let before = button_wanted(core)
+    let _ = change_settings(core) { mut s =>
+        if which == 0 { s.client_button = on }
+        if which == 1 { s.switch_on_quit = on }
+        if which == 2 { s.login_method = if on { .Riot } else { .Previous } }
+    }
+    follow_settings(core, before)
+}
+
+test "the button is a switch: off, nothing is loaded and nothing is asked again" {
+    let start = Registry {}
+    let world = World {}
+    provide { std.sys.SystemFs } { provide { Assets.Folder("la/assets") } { provide { std.sys.MemFs, Log.Null, Hub.Test, std.sys.Random.Live, std.sys.Clock.Test } { provide { Loader.Test(start), Computer(world) } {
+        std.sys.Fs.make_dir_all("C:\\APPDATA")?
+        std.sys.Fs.make_dir_all("C:\\Program Files")?
+        let core = button_core()
+        defer { let _ = Mutex.into_inner(move core) }
+        enable_button(core, 0)
+        let asked = Cabinet.see().asked.len()
+        // Its own switch, the offer when quitting League, and the other way to sign in.
+        for i in 0..3 {
+            turn(core, i, false)
+            assert !core_is_on(loader_folder())
+            assert button_status(core) == .On
+            // Opening the app again leaves it off.
+            start_button(core)
+            assert !core_is_on(loader_folder())
+            // Lost settings: without a path the core would delete itself.
+            Cabinet.registry { mut r => r.settings = [] }
+            start_button(core)
+            assert !core_is_on(loader_folder())
+            assert Cabinet.see().setting("loaderpath") == loader_folder()
+            turn(core, i, true)
+            assert core_is_on(loader_folder())
+        }
+        assert Cabinet.see().asked.len() == asked
+        remove_button(core, 0)
+        // In the user's own Pengu Loader, only our plugin goes.
+        Cabinet.registry { mut r => r.entry = "rundll32 \"D:\\Pengu\\core.dll\", #6000 " }
+        enable_button(core, 0)
+        let plugin = "D:\\Pengu\\plugins\\LeagueAccounts\\index.js"
+        assert there(plugin)
+        let _ = change_settings(core) { mut s => s.client_button = false }
+        follow_settings(core, true)
+        assert !there(plugin)
+        start_button(core)
+        assert !there(plugin)
+        let _ = change_settings(core) { mut s => s.client_button = true }
+        follow_settings(core, false)
+        assert there(plugin)
+        // Turned on from Settings while it has nothing to offer, it waits.
+        let _ = change_settings(core) { mut s => s.switch_on_quit = false }
+        follow_settings(core, true)
+        enable_button(core, 0)
+        assert !there(plugin)
+        assert Cabinet.see().entry.contains("Pengu")
+    } } } }
+}
+
 test "our core can be removed when the settings no longer know it" {
     let start = Registry {}
     let world = World {}
