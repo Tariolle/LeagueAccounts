@@ -91,6 +91,8 @@ pub enum LoginStep {
     LaunchGame,
     /// The game has an update to download or install before it can start.
     Updating,
+    /// The attempt failed in a way that a new one usually fixes.
+    Retrying,
     Done,
 }
 
@@ -106,6 +108,7 @@ impl LoginStep {
             Self::Type => Reason::Type,
             Self::LaunchGame => Reason::LaunchGame,
             Self::Updating => Reason::Updating,
+            Self::Retrying => Reason::Retrying,
             Self::Done => Reason::Done,
         };
         logging::record(Event::LoginProgress, reason);
@@ -122,6 +125,7 @@ impl LoginStep {
             LoginStep::Type => "type",
             LoginStep::LaunchGame => "launchGame",
             LoginStep::Updating => "updating",
+            LoginStep::Retrying => "retrying",
             LoginStep::Done => "done",
         }
     }
@@ -193,6 +197,12 @@ impl LoginError {
             LoginError::HostsPatchFailed => "hosts_patch_failed",
             LoginError::WorkerPanicked => "autotype_failed",
         }
+    }
+
+    /// Whether starting over can help. Refused credentials, verification and
+    /// rate limits are left out: repeating those can lock the account.
+    fn passes_by_itself(self) -> bool {
+        matches!(self, Self::GameLaunchFailed | Self::SessionEnded | Self::SignOutFailed)
     }
 
     /// Only fixed categories cross the logging boundary; never account identifiers.
@@ -397,6 +407,8 @@ fn launch_game_with(
     let mut update_ticks = 0;
     let mut stalled = 0;
     let mut work = None;
+    let mut opened = false;
+    let mut lost = 0;
     let mut diagnostics = LoginDiagnostics::default();
     while attempts < ATTEMPTS {
         check_cancelled(cancel)?;
@@ -423,6 +435,24 @@ fn launch_game_with(
         if confirmed && snapshot.is_none_or(|snapshot| snapshot.needs_launch) {
             report(None);
             return Ok(());
+        }
+        if current.league_running() {
+            if !opened {
+                // Starting the process can use up most of the attempts; its
+                // own sign-in still gets a full window.
+                opened = true;
+                attempts = 0;
+            }
+            lost = 0;
+        } else if opened {
+            // The client closed again while starting: ask for it once more.
+            requested = false;
+            // Without a Riot session no request can be sent, so only a new
+            // login helps. Riot may still be coming back for a moment.
+            lost = if current.signed_in_user.is_none() { lost + 1 } else { 0 };
+            if lost >= LOST_TICKS {
+                return Err(LoginError::GameLaunchFailed);
+            }
         }
         let mut reason = if current.league_running() {
             Reason::GameIdentityPending
@@ -503,6 +533,8 @@ fn launch_game_with(
 
 /// Launch attempts that are not spent waiting for an update.
 const ATTEMPTS: u32 = 40;
+/// How long the Riot session may stay gone after the game client closed.
+const LOST_TICKS: u32 = 6;
 /// One tick per second: at most 30 minutes of patch waiting per launch.
 const UPDATE_TICKS: u32 = 1_800;
 /// Ticks with neither byte nor percentage progress: the patch is stuck.
@@ -1444,29 +1476,12 @@ pub fn process_image(pid: u32) -> Option<PathBuf> {
     windows::process_path(pid)
 }
 
-/// What a client's window is showing, for the client bar.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ClientSession {
-    /// Login name of the signed-in account, when there is one.
-    pub username: Option<String>,
-    /// Switching accounts interrupts nothing: no lobby, queue or match.
-    pub home: bool,
-}
-
-/// The Riot Client's session. Its window never holds a lobby or a match.
-pub fn riot_session() -> ClientSession {
-    let username = LocalApi::read_running()
-        .filter(|api| api.session() == Session::SignedIn)
-        .and_then(|api| api.username());
-    ClientSession { username, home: true }
-}
-
-/// The session of the League client whose window belongs to `interface`
+/// Login name of the account in the League client whose window belongs to `interface`
 /// (`LeagueClientUx.exe`). `None` until that client has signed in.
 ///
 /// The lockfile is next to that executable, so this needs no process listing
 /// and can repeat while the client is open.
-pub fn league_session(interface: &std::path::Path) -> Option<ClientSession> {
+pub fn league_username(interface: &std::path::Path) -> Option<String> {
     let directory = interface.parent()?;
     let contents = std::fs::read_to_string(directory.join("lockfile")).ok()?;
     // Do not trust a lockfile left by a different process or installation.
@@ -1476,15 +1491,7 @@ pub fn league_session(interface: &std::path::Path) -> Option<ClientSession> {
     {
         return None;
     }
-    let api = LocalApi::from_lockfile(&contents)?;
-    let username = Some(api.game_username()?);
-    let home = on_home_page(api.get(GAMEFLOW_PHASE));
-    Some(ClientSession { username, home })
-}
-
-/// `"None"` is the only phase outside a lobby, queue, match or its results.
-fn on_home_page(response: Option<(u16, serde_json::Value)>) -> bool {
-    matches!(response, Some((200, phase)) if phase == "None")
+    LocalApi::from_lockfile(&contents)?.game_username()
 }
 
 /// Only adopt profile metadata from a game session for this account.
@@ -1682,7 +1689,73 @@ pub struct LaunchOptions<'a> {
 /// Sign in through Riot's native form, then launch the requested game.
 /// `on_account` receives the account flags Riot reports once signed in and
 /// returns whether a suspended account may still launch the game.
+/// Sign in and launch, starting over when an attempt fails for a reason that
+/// passes by itself: Riot sometimes closes the game client and drops its own
+/// session on the first launch after a start.
 pub fn login(
+    account_id: &str,
+    password: &str,
+    options: LaunchOptions<'_>,
+    progress: &mut dyn FnMut(LoginStep),
+    on_update: &mut dyn FnMut(Option<UpdateProgress>),
+    on_account: &mut dyn FnMut(SignInInfo) -> bool,
+    cancel: &AtomicBool,
+) -> Result<LoginOutcome, LoginError> {
+    login_with_retries(
+        |retry| {
+            if retry {
+                progress(LoginStep::Retrying);
+                on_update(None);
+            }
+            // A client that this login started and never confirmed is stuck.
+            // Close it before trying again, but never a match.
+            let close_running = options.close_running || (retry && !in_game());
+            let options = LaunchOptions { close_running, ..options };
+            login_once(account_id, password, options, progress, on_update, on_account, cancel)
+        },
+        || wait_or_cancel(RETRY_DELAY, cancel),
+    )
+}
+
+const LOGIN_ATTEMPTS: u32 = 3;
+const RETRY_DELAY: Duration = Duration::from_secs(3);
+/// A longer attempt was held up by an update, which a new one would repeat.
+const RETRY_WITHIN: Duration = Duration::from_secs(200);
+
+fn login_with_retries(
+    mut attempt: impl FnMut(bool) -> Result<LoginOutcome, LoginError>,
+    mut wait: impl FnMut() -> Result<(), LoginError>,
+) -> Result<LoginOutcome, LoginError> {
+    let mut attempts = 1;
+    loop {
+        let started = Instant::now();
+        let result = attempt(attempts > 1);
+        match result {
+            Err(error)
+                if error.passes_by_itself()
+                    && attempts < LOGIN_ATTEMPTS
+                    && started.elapsed() < RETRY_WITHIN =>
+            {
+                // Each failure is logged, also when a later attempt succeeds.
+                logging::record(Event::LoginWaiting, error.reason());
+                wait()?;
+                attempts += 1;
+            }
+            result => return result,
+        }
+    }
+}
+
+fn wait_or_cancel(duration: Duration, cancel: &AtomicBool) -> Result<(), LoginError> {
+    let started = Instant::now();
+    while started.elapsed() < duration {
+        check_cancelled(cancel)?;
+        thread::sleep(Duration::from_millis(100));
+    }
+    check_cancelled(cancel)
+}
+
+fn login_once(
     account_id: &str,
     password: &str,
     options: LaunchOptions<'_>,
@@ -1988,13 +2061,73 @@ mod tests {
     use std::cell::{Cell, RefCell};
 
     #[test]
-    fn only_a_confirmed_idle_client_counts_as_its_home_page() {
-        assert!(on_home_page(Some((200, serde_json::json!("None")))));
-        for phase in ["Lobby", "Matchmaking", "ReadyCheck", "ChampSelect", "InProgress", "Reconnect", "EndOfGame"] {
-            assert!(!on_home_page(Some((200, serde_json::json!(phase)))), "{phase}");
+    fn a_login_starts_over_only_for_failures_that_pass_by_themselves() {
+        let run = |results: &[Result<LoginOutcome, LoginError>]| {
+            let calls = Cell::new(0);
+            let result = login_with_retries(
+                |retry| {
+                    let call = calls.get();
+                    assert_eq!(retry, call > 0);
+                    calls.set(call + 1);
+                    results[call]
+                },
+                || Ok(()),
+            );
+            (result, calls.get())
+        };
+        let failed = Err(LoginError::GameLaunchFailed);
+        let done = Ok(LoginOutcome::SignedIn);
+        assert_eq!(run(&[done]), (done, 1));
+        assert_eq!(run(&[failed, done]), (done, 2));
+        assert_eq!(run(&[failed, Err(LoginError::SignOutFailed), done]), (done, 3));
+        assert_eq!(run(&[failed, failed, failed]), (failed, 3));
+        for error in [
+            LoginError::AuthRejected,
+            LoginError::CaptchaRejected,
+            LoginError::RateLimited,
+            LoginError::Cancelled,
+            LoginError::AccountMismatch,
+            LoginError::Banned(Ban { until: None }),
+        ] {
+            assert_eq!(run(&[Err(error)]), (Err(error), 1));
         }
-        assert!(!on_home_page(Some((404, serde_json::json!({"message": "not ready"})))));
-        assert!(!on_home_page(None));
+        // Cancelling during the pause ends the login.
+        let result = login_with_retries(|_| failed, || Err(LoginError::Cancelled));
+        assert_eq!(result, Err(LoginError::Cancelled));
+    }
+
+    #[test]
+    fn a_client_that_closes_while_starting_is_relaunched_or_given_up_on_quickly() {
+        // (session survives, expected result, launch requests)
+        for (session, expected, launches) in [(true, Ok(()), 2), (false, Err(LoginError::GameLaunchFailed), 1)] {
+            let polls = Cell::new(0);
+            let requests = Cell::new(0);
+            let result = launch_game_with(
+                "selected",
+                &AtomicBool::new(false),
+                || {
+                    polls.set(polls.get() + 1);
+                    let poll = polls.get();
+                    let open = (3..6).contains(&poll) || requests.get() > 1;
+                    GameStatus {
+                        client_open: open,
+                        signed_in_user: (session || poll < 6).then(|| "selected".into()),
+                        game_user: (requests.get() > 1).then(|| "selected".into()),
+                        ..GameStatus::default()
+                    }
+                },
+                || {
+                    requests.set(requests.get() + 1);
+                    Ok(Launch::Accepted)
+                },
+                || None,
+                &mut |_| {},
+                || {},
+            );
+            assert_eq!(result, expected);
+            assert_eq!(requests.get(), launches);
+            assert!(polls.get() < 15, "{} polls", polls.get());
+        }
     }
 
     #[test]

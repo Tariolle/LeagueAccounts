@@ -132,6 +132,7 @@ impl Event {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reason {
     RendererFailed,
+    Retrying,
     // Renderer login steps, recorded with `Event::RendererStepFailed`.
     RendererLockfile,
     RendererClientInfo,
@@ -242,6 +243,7 @@ impl Reason {
     fn code(self) -> &'static str {
         match self {
             Self::RendererFailed => "renderer_failed",
+            Self::Retrying => "retrying",
             Self::RendererLockfile => "renderer_lockfile",
             Self::RendererClientInfo => "renderer_client_info",
             Self::RendererSpawn => "renderer_spawn",

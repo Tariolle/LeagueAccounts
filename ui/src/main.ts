@@ -622,7 +622,11 @@ async function runLogin(account: AccountView, closeRunning = false, launchBanned
       activeLogin = null;
       return runLogin(account, false, launchBanned);
     } else {
-      overlay.fail(describe(error));
+      // Trying again cannot fix these, and repeating a refused password can lock the account.
+      const final = error instanceof ApiError
+        && ["riot_auth_rejected", "riot_rate_limited", "riot_client_missing", "no_password", "not_found"].includes(error.code);
+      // Back through `login`, which checks again what is open and who is signed in.
+      overlay.fail(describe(error), undefined, final ? undefined : () => void login(account));
     }
   }
 }
@@ -946,7 +950,7 @@ async function openSettingsModal(): Promise<void> {
         ${toggle("launchAtStartup", current.launchAtStartup, t("settings.startup"))}
         ${toggle("startMinimized", current.startMinimized, t("settings.minimized"), t("settings.minimizedHint"))}
         ${toggle("hideAfterLogin", current.hideAfterLogin, t("settings.hideAfterLogin"), t("settings.hideAfterLoginHint"))}
-        ${toggle("clientBar", current.clientBar, t("settings.clientBar"), t("settings.clientBarHint"))}
+        ${toggle("switchOnQuit", current.switchOnQuit, t("settings.switchOnQuit"), t("settings.switchOnQuitHint"))}
       </section>
       <section class="settings-section">
         <h3>${esc(t("settings.refresh"))}</h3>
@@ -996,7 +1000,7 @@ async function openSettingsModal(): Promise<void> {
     onOpen: (root) => {
       const interval = $<HTMLInputElement>('[name="intervalMinutes"]', root);
       const autoRefresh = $<HTMLInputElement>('[name="autoRefresh"]', root);
-      const riotOnly = ["launchGame", "clientBar"].map((name) => $<HTMLInputElement>(`[name="${name}"]`, root));
+      const riotOnly = ["launchGame", "switchOnQuit"].map((name) => $<HTMLInputElement>(`[name="${name}"]`, root));
       const sync = () => {
         root.querySelectorAll<HTMLElement>("[data-interval]").forEach((button) => button.classList.toggle("active", button.dataset.interval === interval.value));
         root.querySelector(".interval-row")?.classList.toggle("disabled", !autoRefresh.checked);
@@ -1050,7 +1054,7 @@ async function openSettingsModal(): Promise<void> {
             loginMethod: $<HTMLInputElement>('[name="loginMethod"]:checked', root).value as Settings["loginMethod"],
             launchGame: checked("launchGame"),
             hideAfterLogin: checked("hideAfterLogin"),
-            clientBar: checked("clientBar"),
+            switchOnQuit: checked("switchOnQuit"),
             autoUpdate: checked("autoUpdate"),
             uiScale: Number($<HTMLSelectElement>('[name="uiScale"]', root).value),
           }),

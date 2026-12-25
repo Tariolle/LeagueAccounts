@@ -92,8 +92,8 @@ pub fn hide_main(app: &AppHandle) {
 }
 
 /// Closing the main window keeps the app in the notification area while the
-/// client bar is on, since the bar needs the app running. Otherwise it quits,
-/// even if the bar's own window still exists.
+/// switch panel is on, since that needs the app running. Otherwise it quits,
+/// even if the panel's own window still exists.
 pub fn plugin(shared: Arc<Shared>) -> TauriPlugin<Wry> {
     tauri::plugin::Builder::new("background")
         .on_event(move |app, event| {

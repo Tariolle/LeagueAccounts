@@ -1,4 +1,4 @@
-// How long a League ban lasts, as text. Shared by the main window and the client bar.
+// How long a League ban lasts, as text. Shared by the main window and the switch panel.
 
 import type { AccountView, Ban } from "./api";
 import { localeTag, t } from "./i18n";

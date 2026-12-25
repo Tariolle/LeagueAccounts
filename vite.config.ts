@@ -11,7 +11,7 @@ export default defineConfig({
     outDir: "../dist",
     emptyOutDir: true,
     target: "es2022",
-    // The main window, and the client bar docked to League or the Riot Client.
+    // The main window, and the switch panel under the League client's quit dialog.
     rolldownOptions: { input: ["ui/index.html", "ui/companion.html"] },
   },
 });

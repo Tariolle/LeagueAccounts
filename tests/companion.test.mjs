@@ -1,13 +1,13 @@
-// The client bar, in the window sizes the backend gives it.
+// The switch panel, in the window sizes the backend gives it, and login retries.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { demoBrowser, demoPage } from "../scripts/demo-browser.mjs";
 
-test("client bar and hiding after a login", { timeout: 120000 }, async t => {
+test("switch panel, login retries and hiding after a login", { timeout: 120000 }, async t => {
   const demo = await demoBrowser();
   const errors = [];
   const pages = [];
-  async function open(query = "", height = 48) {
+  async function open(query = "", height = 52) {
     const page = await demo.browser.newPage();
     pages.push(page);
     page.on("pageerror", error => errors.push(error.message));
@@ -15,84 +15,78 @@ test("client bar and hiding after a login", { timeout: 120000 }, async t => {
       // Only the browser asks for a favicon; the app has none to serve.
       if (response.status() >= 400 && !response.url().endsWith("/favicon.ico")) errors.push(`${response.status()} ${response.url()}`);
     });
-    await page.setViewport({ width: 420, height, deviceScaleFactor: 1 });
+    await page.setViewport({ width: 354, height, deviceScaleFactor: 1 });
     await page.evaluateOnNewDocument(() => {
       localStorage.clear();
       localStorage.setItem("leagueaccounts.dev.lang", "en");
     });
     await page.goto(`${demo.base}companion.html${query}`, { waitUntil: "networkidle0" });
-    await page.waitForSelector("#bar > *");
+    await page.waitForSelector("#panel > *");
     return page;
   }
   const text = (page, selector) => page.$eval(selector, el => el.textContent.trim());
   try {
-    await t.test("the sign-in screen suggests the last account and signs in", async () => {
-      const page = await open();
-      assert.match(await text(page, ".pick"), /Sign in with\s*Hextech Fox#EUW/);
-      await page.click('[data-do="login"]');
-      await page.waitForSelector('#bar[data-kind="busy"]');
-      await page.waitForFunction(() => /Launching|Updating/.test(document.querySelector(".who small")?.textContent), { timeout: 8000 });
-      await page.waitForSelector('#bar[data-kind="done"]', { timeout: 15000 });
-      assert.match(await text(page, "#bar"), /You're in!/);
-    });
-    await t.test("picking another account on the sign-in screen only selects it", async () => {
-      const page = await open("", 330);
-      await page.click('[data-do="list"]');
-      assert.equal((await page.$$(".row")).length, 11);
-      await page.click('.row[data-key="na:duoqueen"]');
-      assert.match(await text(page, ".pick"), /Piltover Queen/);
-      assert.equal(await page.$eval("#list", el => el.hidden), true);
-      assert.equal(await page.$eval("#bar", el => el.dataset.kind), "idle");
-    });
-    await t.test("an open client names its account and switches in two clicks", async () => {
-      const page = await open("?user=MAINACC01", 330);
-      assert.match(await text(page, ".who"), /Signed in\s*Hextech Fox#EUW/);
+    await t.test("the panel names every other account and switches in two clicks", async () => {
+      const page = await open("?user=MAINACC01", 268);
+      assert.equal(await text(page, '[data-do="list"]'), "Switch account");
       await page.click('[data-do="list"]');
       const keys = await page.$$eval(".row", rows => rows.map(row => row.dataset.key));
       assert.equal(keys.length, 10);
       assert.equal(keys[0], "na:duoqueen");
       assert.ok(!keys.includes("euw:mainacc01"));
+      // Exactly six rows fit in the height the interface asks for.
+      const seventh = await page.$eval(".row:nth-child(7)", el => el.getBoundingClientRect().top);
+      assert.ok(seventh === 266, `${seventh}`);
       await page.click('.row[data-key="na:duoqueen"]');
-      await page.waitForSelector('#bar[data-kind="busy"]');
+      await page.waitForSelector('#panel[data-kind="busy"]');
       assert.match(await text(page, ".who strong"), /Piltover Queen/);
+      await page.waitForSelector('#panel[data-kind="done"]', { timeout: 15000 });
+      await page.waitForSelector('#panel[data-kind="idle"]', { timeout: 5000 });
     });
     await t.test("a banned account is explained instead of signed in", async () => {
-      const page = await open("?user=mainacc01", 330);
+      const page = await open("?user=mainacc01", 268);
       await page.click('[data-do="list"]');
       await page.click('.row[data-key="tr:smurfy_tr"]');
-      await page.waitForSelector('#bar[data-kind="failed"]');
+      await page.waitForSelector('#panel[data-kind="failed"]');
+      assert.equal(await page.$('[data-do="retry"]'), null);
       await page.click('[data-do="dismiss"]');
       assert.equal(await page.$eval("html", el => el.dataset.dismissed), "true");
-      assert.equal(await page.$eval("#bar", el => el.dataset.kind), "idle");
+      assert.equal(await page.$eval("#panel", el => el.dataset.kind), "idle");
     });
-    await t.test("the list opens above the bar without moving it off the bottom", async () => {
-      const page = await open("?user=mainacc01&up", 330);
+    await t.test("a failed switch says that it is retried, then offers another try", async () => {
+      const page = await open("?user=mainacc01&scene=login-failed", 268);
       await page.click('[data-do="list"]');
-      const box = await page.evaluate(() => ({
-        bar: document.querySelector("#bar").getBoundingClientRect().bottom,
-        list: document.querySelector("#list").getBoundingClientRect().top,
-      }));
-      assert.deepEqual(box, { bar: 330, list: 0 });
+      await page.click('.row[data-key="na:duoqueen"]');
+      await page.waitForFunction(() => /Trying again/.test(document.querySelector(".who small")?.textContent), { timeout: 15000 });
+      await page.waitForSelector('[data-do="retry"]', { timeout: 15000 });
+      await page.click('[data-do="retry"]');
+      await page.waitForSelector('#panel[data-kind="busy"]');
     });
-    await t.test("the controls fit the bar in every language", async () => {
-      for (const query of ["", "?user=mainacc01"]) {
-        const page = await open(query);
-        for (const lang of ["en", "tr", "de", "es", "fr", "pt", "zh", "zhTw"]) {
-          await page.evaluate(async code => {
-            const { useLang } = await import("/src/i18n.ts");
-            useLang(code);
-          }, lang);
-          // Re-render in that language: opening and closing the list does.
-          await page.click('[data-do="list"]');
-          await page.click('[data-do="list"]');
-          const fits = await page.evaluate(() => ({
-            bar: document.querySelector("#bar").scrollWidth <= document.querySelector("#bar").clientWidth,
-            name: document.querySelector(".who").clientWidth,
-          }));
-          assert.ok(fits.bar, `${lang}${query} overflows`);
-          assert.ok(fits.name >= 90, `${lang}${query} leaves ${fits.name}px for the name`);
-        }
+    await t.test("the button and a failure fit the panel in every language", async () => {
+      const page = await open("?user=mainacc01", 52);
+      for (const lang of ["en", "tr", "de", "es", "fr", "pt", "zh", "zhTw"]) {
+        const fits = await page.evaluate(async code => {
+          const { api } = await import("/src/api.ts");
+          (await api.getSettings()).uiLanguage = code;
+          const button = document.querySelector('[data-do="list"]');
+          const { useLang, t } = await import("/src/i18n.ts");
+          useLang(code);
+          button.textContent = t("panel.switch");
+          return button.getBoundingClientRect().width <= 354 - 40;
+        }, lang);
+        assert.ok(fits, lang);
       }
+    });
+    await t.test("a failed login shows its automatic retry and can be started again", async () => {
+      const page = await demoPage(demo.browser, demo.base, "login-failed");
+      pages.push(page);
+      await page.click('#accounts > .card [data-act="login"]');
+      await page.waitForFunction(() => /Trying again/.test(document.querySelector(".login-message:not([hidden])")?.textContent), { timeout: 15000 });
+      await page.waitForSelector(".login-overlay.is-error", { timeout: 15000 });
+      assert.equal(await page.$eval('[data-login="retry"]', el => el === document.activeElement), true);
+      await page.click('[data-login="retry"]');
+      await page.waitForSelector(".login-overlay:not(.is-error):not(.login-out)");
+      assert.equal(await page.$eval(".login-overlay:not(.login-out) .login-message", el => el.hidden), true);
     });
     await t.test("the main window hides after a login unless that is turned off", async () => {
       for (const hide of [true, false]) {

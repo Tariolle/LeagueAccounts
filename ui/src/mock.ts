@@ -94,7 +94,7 @@ const settings: Settings = {
   loginMethod: "riot",
   launchGame: true,
   hideAfterLogin: true,
-  clientBar: true,
+  switchOnQuit: true,
   autoUpdate: true,
   uiScale: 100,
   uiLanguage: "en",
@@ -139,7 +139,7 @@ export function installMock(): void {
     settings.riotClientFound = scene === "empty";
   }
   const query = new URLSearchParams(location.search);
-  const companion: CompanionState = { username: query.get("user"), up: query.has("up") };
+  const companion: CompanionState = { username: query.get("user"), open: true };
   const find = (key: Key) => accounts.find((account) => keyId(account) === keyId(key));
   const fakeFetch = (targets: AccountView[], exclusive = false) => {
     listeners.pending.forEach((handler) => handler(targets.map((account) => ({ accountId: account.accountId, region: account.region }))));
@@ -181,6 +181,8 @@ export function installMock(): void {
     login: async (key: Key, _tft: boolean, _closeRunning: boolean, launchBanned: boolean) => {
       const ban = accounts.find((account) => keyId(account) === keyId(key))?.ban;
       const steps: LoginStep[] = ["openClient", "signOut", "signIn", "launchGame", "updating", "launchGame", "done"];
+      // Demo: this account always fails, after one automatic retry.
+      if (scene === "login-failed") steps.splice(3, steps.length, "launchGame", "retrying", "openClient", "launchGame");
       for (const step of steps) {
         if (ban && settings.launchGame && !launchBanned && step === "launchGame") throw new ApiError("account_banned", ban.until == null ? "" : String(ban.until));
         listeners.step.forEach((handler) => handler(step));
@@ -192,15 +194,15 @@ export function installMock(): void {
         }
         await wait(step === "signIn" ? 1400 : 700);
       }
+      if (scene === "login-failed") throw new ApiError("game_launch_failed");
       return "signedIn";
     },
     cancelLogin: async () => {},
     hideMain: async () => void (document.documentElement.dataset.hiddenToTray = "true"),
     showMain: async () => {},
-    // The client bar (`/companion.html`): `?user=` is the signed-in login name.
+    // The switch panel (`/companion.html`): `?user=` is the signed-in login name.
     companionBootstrap: async () => ({
       accounts,
-      lastAccount: { accountId: "mainacc01", region: "euw" },
       launchGame: settings.launchGame,
       uiLanguage: settings.uiLanguage,
       state: companion,

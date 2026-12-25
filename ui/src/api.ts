@@ -32,8 +32,8 @@ export interface Settings {
   launchGame: boolean;
   /** Hide the window in the notification area after a login. */
   hideAfterLogin: boolean;
-  /** Show the account bar next to an open League or Riot Client. */
-  clientBar: boolean;
+  /** Offer the other accounts in the League client's "Quit?" dialog. */
+  switchOnQuit: boolean;
   /** Install new releases automatically; when off, only notify. */
   autoUpdate: boolean;
   /** Interface size in percent; the window zooms and resizes with it. */
@@ -66,6 +66,8 @@ export type LoginStep =
   | "type"
   | "launchGame"
   | "updating"
+  /** The attempt failed and the backend starts over. */
+  | "retrying"
   | "done";
 
 /** Progress Riot reports while an update keeps the game from launching. */
@@ -228,17 +230,16 @@ export interface Bootstrap {
   schedule: Schedule;
 }
 
-/** What the client next to the bar reports. */
+/** What the League client is showing. */
 export interface CompanionState {
-  /** Login name of the signed-in account, when there is one. */
+  /** Login name of the signed-in account, when it is known. */
   username: string | null;
-  /** The account list opens above the bar rather than below it. */
-  up: boolean;
+  /** Its "Quit?" dialog is open. */
+  open: boolean;
 }
 
 export interface CompanionBootstrap {
   accounts: AccountView[];
-  lastAccount: Key | null;
   launchGame: boolean;
   uiLanguage: string;
   state: CompanionState;

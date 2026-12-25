@@ -58,7 +58,7 @@ struct SettingsView {
     login_method: LoginMethod,
     launch_game: bool,
     hide_after_login: bool,
-    client_bar: bool,
+    switch_on_quit: bool,
     auto_update: bool,
     ui_scale: u32,
     /// Empty until the welcome dialog has been answered once.
@@ -77,7 +77,7 @@ struct SettingsInput {
     login_method: LoginMethod,
     launch_game: bool,
     hide_after_login: bool,
-    client_bar: bool,
+    switch_on_quit: bool,
     auto_update: bool,
     ui_scale: u32,
 }
@@ -209,7 +209,7 @@ fn settings_view(app: &AppHandle, state: &Shared) -> SettingsView {
         login_method: settings.login_method,
         launch_game: settings.launch_game,
         hide_after_login: settings.hide_after_login,
-        client_bar: settings.client_bar,
+        switch_on_quit: settings.switch_on_quit,
         auto_update: settings.auto_update,
         ui_scale: settings.ui_scale,
         ui_language: settings.ui_language.clone(),
@@ -474,7 +474,7 @@ async fn update_settings(app: AppHandle, state: AppState<'_>, input: SettingsInp
     candidate.login_method = input.login_method;
     candidate.launch_game = input.launch_game;
     candidate.hide_after_login = input.hide_after_login;
-    candidate.client_bar = input.client_bar;
+    candidate.switch_on_quit = input.switch_on_quit;
     candidate.auto_update = input.auto_update;
     candidate.ui_scale = ui_scale;
     if previous_autostart != input.launch_at_startup {
@@ -579,10 +579,9 @@ async fn login(
     let settings = state.settings.lock().map(|s| s.clone()).unwrap_or_default();
     let shared = Arc::clone(&state);
     let account_key = account.key();
-    let last_account = Key::from(&account);
     let handle = app.clone();
-    let from_bar = window.label() == companion::LABEL;
-    if from_bar {
+    let from_panel = window.label() == companion::LABEL;
+    if from_panel {
         shared.companion.login_started();
     }
     let result = tauri::async_runtime::spawn_blocking(move || {
@@ -591,8 +590,8 @@ async fn login(
         if shared.login.cancel.load(Ordering::SeqCst) {
             return Err(LoginError::Cancelled);
         }
-        // The bar cannot ask for confirmation, so it never ends a match.
-        if from_bar && riot_client::committed_to_match() {
+        // The panel cannot ask for confirmation, so it never ends a match.
+        if from_panel && riot_client::committed_to_match() {
             return Err(LoginError::LeagueRunning);
         }
         let password = password_for(&account);
@@ -660,10 +659,7 @@ async fn login(
     .await
     .unwrap_or(Err(LoginError::WorkerPanicked));
     riot_client::record_login_result(&result);
-    if result.is_ok() {
-        remember_last_account(&state, last_account);
-    }
-    if from_bar {
+    if from_panel {
         let end = match &result {
             Ok(_) => LoginEnd::Succeeded,
             Err(LoginError::Cancelled) => LoginEnd::Cancelled,
@@ -690,13 +686,6 @@ async fn login(
             ),
             _ => fail(error.code()),
         })
-}
-
-/// A failed save only costs the bar its suggestion after a restart.
-fn remember_last_account(state: &Shared, key: Key) {
-    let Ok(mut settings) = state.settings.lock() else { return };
-    settings.last_account = Some(key);
-    let _ = settings.save(state.settings_path.as_ref());
 }
 
 /// Keep the suspension and phone verification status Riot reported at sign-in.
@@ -842,13 +831,12 @@ fn show_main(app: AppHandle) {
 #[serde(rename_all = "camelCase")]
 struct CompanionBootstrap {
     accounts: Vec<AccountView>,
-    last_account: Option<Key>,
     launch_game: bool,
     ui_language: String,
     state: CompanionState,
 }
 
-/// Everything the client bar shows. It reloads this whenever it opens.
+/// Everything the panel in the League client shows.
 #[tauri::command]
 async fn companion_bootstrap(state: AppState<'_>) -> CommandResult<CompanionBootstrap> {
     let state = Arc::clone(&state);
@@ -857,7 +845,6 @@ async fn companion_bootstrap(state: AppState<'_>) -> CommandResult<CompanionBoot
         let settings = state.settings.lock().map_err(|_| fail("storage_locked"))?.clone();
         Ok(CompanionBootstrap {
             accounts,
-            last_account: settings.last_account,
             launch_game: settings.launch_game,
             ui_language: settings.ui_language,
             state: state.companion.view(),
