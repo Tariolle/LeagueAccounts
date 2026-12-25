@@ -1,0 +1,364 @@
+/// Asking OP.GG to update a profile, the way the Update button on its page does.
+///
+/// The page calls Next.js server actions whose names change with each release of the site, so they
+/// are read from the page's own scripts and never written here.
+namespace la
+
+/// How old OP.GG's own update may be before a profile counts as stale.
+pub const FRESH_FOR_MS: u64 = 900_000
+const RENEWAL_BUDGET_MS: u64 = 20_000
+/// Waiting for a turn has its own budget, so it never uses up the renewal's.
+const TURN_WAIT_MS: u64 = 40_000
+const MAX_AT_ONCE: u64 = 2
+const RETRY_AFTER_MS: u64 = 60_000
+const ACTIONS_KEPT_MS: u64 = 900_000
+/// No server answer can stop renewals for longer than this.
+const MAX_COOLDOWN_MS: u64 = 900_000
+const DEFAULT_COOLDOWN_S: u64 = 60
+const SCRIPT_TIMEOUT_MS: u64 = 3_000
+/// How often a wait checks whether the app is closing.
+const STOP_CHECK_MS: u64 = 200
+
+/// The two server actions a renewal calls.
+@derive(Eq)
+pub struct Actions { renewal: str, status: str }
+
+/// What the app remembers between renewals.
+pub shareable service Renewals {
+    /// Takes one of the turns. Give it back with `leave`.
+    fn enter() -> bool;
+    fn leave();
+    /// Reserves the only attempt allowed for this profile in a minute.
+    fn admit(url: str) -> bool;
+    fn cool_down(seconds: Option<u64>);
+    fn cooling() -> bool;
+    /// What a page of this release with these scripts may reuse, and the memory's state for `keep`.
+    fn known(build: str, scripts: Vec<str>) -> (Option<KnownActions>, u64);
+    /// Remembers a result, unless another worker changed the memory since `seen`.
+    fn keep(found: KnownActions, seen: u64);
+    fn forget(action: str);
+    /// The app is closing: start nothing more and stop waiting.
+    fn stop();
+    fn stopping() -> bool;
+}
+
+/// The actions found for one release of the site, or why they weren't.
+pub struct KnownActions {
+    build: str
+    /// The script both came from. Other scripts can differ between profiles.
+    script: str = ""
+    actions: Option<Actions> = .None
+    error: RankFetchError = .ParsingFailed
+}
+
+priv struct RenewalMemory {
+    active: u64 = 0
+    attempts: Map<str, u64> = Map.new()
+    cool_until: u64 = 0
+    known: Option<KnownActions> = .None
+    known_at: u64 = 0
+    version: u64 = 0
+    stopping: bool = false
+}
+
+priv fn new_memory() -> Shared<Mutex<RenewalMemory>> { Shared.new_mutex(RenewalMemory {}) }
+
+fn elapsed_ms() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1_000_000 }
+
+pub layer Renewals.Live: Renewals needs { std.sys.Clock } {
+    let state: Shared<Mutex<RenewalMemory>> = new_memory()
+    fn enter() -> bool {
+        Shared.with_mutex(state) { mut s =>
+            if s.active < MAX_AT_ONCE { s.active += 1; true } else { false }
+        }
+    }
+    fn leave() { Shared.with_mutex(state) { mut s => s.active -= 1 } }
+    fn admit(url: str) -> bool {
+        let now = elapsed_ms()
+        Shared.with_mutex(state) { mut s => s.admit(url, now) }
+    }
+    fn cool_down(seconds: Option<u64>) {
+        let until = elapsed_ms() + cooldown_ms(seconds)
+        Shared.with_mutex(state) { mut s => s.cool_until = std.num.max(s.cool_until, until) }
+    }
+    fn cooling() -> bool {
+        let now = elapsed_ms()
+        Shared.with_mutex(state) { mut s => s.cool_until > now }
+    }
+    fn known(build: str, scripts: Vec<str>) -> (Option<KnownActions>, u64) {
+        let now = elapsed_ms()
+        Shared.with_mutex(state) { mut s => (s.reusable(build, scripts, now), s.version) }
+    }
+    fn keep(found: KnownActions, seen: u64) {
+        let now = elapsed_ms()
+        Shared.with_mutex(state) { mut s =>
+            if s.version == seen {
+                s.known = .Some(found.clone())
+                s.known_at = now
+                s.version += 1
+            }
+        }
+    }
+    fn forget(action: str) { Shared.with_mutex(state) { mut s => s.forget(action) } }
+    fn stop() { Shared.with_mutex(state) { mut s => s.stopping = true } }
+    fn stopping() -> bool { Shared.with_mutex(state) { mut s => s.stopping } }
+}
+
+fn cooldown_ms(seconds: Option<u64>) -> u64 {
+    let wanted = std.num.clamp(seconds ?? DEFAULT_COOLDOWN_S, 1, MAX_COOLDOWN_MS / 1000)
+    wanted * 1000
+}
+
+priv fn RenewalMemory.admit(mut s: RenewalMemory, url: str, now: u64) -> bool {
+    if s.attempts.lookup(url) is .Some(at) && now < at + RETRY_AFTER_MS { return false }
+    let kept: Map<str, u64> = Map.new()
+    for (key, at) in s.attempts.entries() { if now < at + RETRY_AFTER_MS { kept.insert(key.clone(), at) } }
+    kept.insert(url.clone(), now)
+    s.attempts = move kept
+    true
+}
+
+priv fn RenewalMemory.reusable(s: RenewalMemory, build: str, scripts: Vec<str>, now: u64) -> Option<KnownActions> {
+    let .Some(known) = s.known else { return .None }
+    if known.build != build { return .None }
+    let good = if known.actions.is_some() {
+        now < s.known_at + ACTIONS_KEPT_MS && scripts.contains(known.script)
+    } else {
+        now < s.known_at + RETRY_AFTER_MS
+    }
+    if good { .Some(known.clone()) } else { .None }
+}
+
+/// A late answer about old actions must not erase newer ones.
+priv fn RenewalMemory.forget(mut s: RenewalMemory, action: str) {
+    if s.known is .Some(known) && known.actions is .Some(a) {
+        if a.renewal == action || a.status == action {
+            s.known = .None
+            s.version += 1
+        }
+    }
+}
+
+/// Seconds in a `Retry-After` header: a number, or a date.
+fn retry_after(value: str, now: u64) -> Option<u64> {
+    let text = value.trim()
+    if !text.is_empty() && is_digits(text) { return (try std.num.parse_u64(text)).ok() }
+    let at = http_date(text)?
+    .Some(if at > now / 1000 + 1 { at - now / 1000 } else { 1 })
+}
+
+/// `Wed, 21 Oct 2026 07:28:00 GMT` as Unix seconds.
+fn http_date(text: str) -> Option<u64> {
+    let p = text.split_whitespace()
+    if p.len() != 6 || p[1].len() != 2 || p[2].len() != 3 { return .None }
+    let months: str = "JanFebMarAprMayJunJulAugSepOctNovDec"
+    let month = (try months.find(p[2])).ok()? / 3 + 1
+    let t = (try std.time.parse_rfc3339("${p[3]}-${zero_pad(month, 2)}-${p[1]}T${p[4]}Z")).ok()?
+    if t.ns < 0 { .None } else { .Some(t.ns.to_u64() / 1_000_000_000) }
+}
+
+@derive(Copy, Eq)
+pub enum RefreshMode {
+    Manual
+    Auto
+    /// Ignores how fresh the profile is, but always respects OP.GG's own limits.
+    Force
+}
+
+pub fn freshness(updated: Option<u64>, now: u64) -> Freshness {
+    let .Some(at) = updated else { return .Unknown }
+    if at <= now + 30_000 && now <= at + FRESH_FOR_MS { .Fresh } else { .Stale }
+}
+
+pub fn ProfileUpdate.should_renew(p: ProfileUpdate, mode: RefreshMode, now: u64) -> bool {
+    if p.renewable_at is .Some(at) && at > now { return false }
+    mode == .Force || freshness(p.updated_at, now) != .Fresh
+}
+
+fn Actions.parse(script: str) -> Option<Actions> {
+    let marker: str = "createServerReference)(\""
+    let renewal = ""
+    let status = ""
+    let from: u64 = 0
+    while (try script.find_from(marker, from)).ok() is .Some(at) {
+        let start = at + marker.len()
+        let end = start
+        while end < script.len() && std.enc.is_lower_hex_byte(script.byte(end)) { end += 1 }
+        from = end
+        if end < start + 40 { continue }
+        // The name the page exports it under follows shortly after.
+        let stop = std.num.min(script.len(), end + 200)
+        let next = script[end..script.floor_char_boundary(stop)].clone()
+        let short = (try next.find("\"renewal\")")).ok()
+        let long = (try next.find("\"renewalStatus\")")).ok()
+        if short is .Some(a) && (long is .None || a < (long ?? 0)) {
+            renewal = script[start..end].clone()
+        } else if long is .Some(_) {
+            status = script[start..end].clone()
+        }
+    }
+    if renewal.is_empty() || status.is_empty() { .None } else { .Some(Actions { renewal, status }) }
+}
+
+/// The scripts of OP.GG's League pages that a page loads.
+fn page_scripts(body: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let from: u64 = 0
+    while (try body.find_from("src=\"https://c-lol-web.op.gg/", from)).ok() is .Some(at) {
+        let end = std.text.find_byte_in(body, at + 5, body.len(), '"')
+        let url = body[at + 5..end].clone()
+        from = end
+        if url.contains("/_next/static/chunks/") && url.ends_with(".js") { out.push(url) }
+    }
+    out
+}
+
+@derive(Copy, Eq)
+enum Answer {
+    Pending { delay_ms: u64 }
+    Finished { at: u64 }
+}
+
+/// One action's answer is a stream of rows, with others before and after it.
+fn parse_answer(body: str) -> Answer fails { RenewalFault } {
+    for line in body.lines() {
+        let .Some(colon) = (try line.find(":")).ok() else { continue }
+        let row = line[colon + 1..].clone()
+        let .Some(data) = (try std.json.Value.parse(row)).ok() else { continue }
+        let .Some(status) = field_str(data, "status") else { continue }
+        if status == "RENEWING" {
+            let delay = if data.get_view("delay") is .Some(v) { v.as_u64() ?? 1000 } else { 1000 }
+            return .Pending { delay_ms: std.num.clamp(delay, 500, 3000) }
+        }
+        if status == "RENEWAL_FINISH" {
+            let .Some(at) = time_field(data, "lastUpdatedAt") else { fail RenewalFault { error: .ParsingFailed } }
+            return .Finished { at }
+        }
+        fail RenewalFault { error: if status == "TOO_MANY_RENEWALS" { .RateLimited } else { .RenewalFailed } }
+    }
+    fail RenewalFault { error: .ParsingFailed }
+}
+
+/// Why a renewal failed, and whether OP.GG was asked at all.
+@derive(Copy, Eq)
+pub struct RenewalFault { pub error: RankFetchError, pub sent: bool = true }
+
+/// The category shown for a failed request.
+pub fn fetch_error(reason: Reason) -> RankFetchError {
+    match reason {
+        .HttpNotFound => .ProfileNotFound
+        .HttpRateLimited => .RateLimited
+        .HttpForbidden | .HttpUnauthorized => .Forbidden
+        .Timeout => .Timeout
+        .ProfileMissing | .ResponseBody => .ParsingFailed
+        _ => .ProviderUnavailable
+    }
+}
+
+/// Sleeps, but wakes early and answers false when the app is closing.
+fn sleep_unless_stopping(ms: u64) -> bool needs { std.sys.Clock, Renewals } {
+    let until = elapsed_ms() + ms
+    while !Renewals.stopping() {
+        let now = elapsed_ms()
+        if now >= until { return true }
+        std.sys.Clock.sleep(std.time.millis(std.num.min(until - now, STOP_CHECK_MS).to_i64()))
+    }
+    false
+}
+
+fn time_left(deadline: u64) -> u64 needs { std.sys.Clock } fails { RenewalFault } {
+    let now = elapsed_ms()
+    if now >= deadline { fail RenewalFault { error: .Timeout } }
+    deadline - now
+}
+
+/// Fetches a page or script as OP.GG's own site would. A 429 starts the pause between renewals;
+/// it never blocks reading plain profiles.
+pub fn opgg_text(move request: Request) -> str needs { Http, Renewals, std.sys.Clock } fails { Fault } {
+    request.headers.push(("Accept-Language", "en-US,en;q=0.9"))
+    let answer = Http.send(request)?
+    if answer.status == 429 { Renewals.cool_down(retry_after(answer.retry_after, now_ms())) }
+    answer.check()?
+    answer.text()
+}
+
+priv fn find_actions(body: str, deadline: u64) -> Actions needs { Http, Renewals, std.sys.Clock } fails { RenewalFault } {
+    let scripts = page_scripts(body)
+    if scripts.is_empty() || scripts.len() > 64 { fail RenewalFault { error: .ParsingFailed } }
+    let first = scripts[0].clone()
+    let build = first[..(try first.find("/_next/static/")).ok() ?? first.len()].clone()
+    let (known, seen) = Renewals.known(build, scripts)
+    if known is .Some(k) {
+        if k.actions is .Some(a) { return a.clone() }
+        fail RenewalFault { error: k.error }
+    }
+    let found = try { search_scripts(build, scripts, deadline)? } catch {
+        RenewalFault { error, .. } => KnownActions { build, error }
+    }
+    Renewals.keep(found, seen)
+    let .Some(actions) = found.actions else { fail RenewalFault { error: found.error } }
+    actions
+}
+
+priv fn search_scripts(build: str, scripts: Vec<str>, deadline: u64) -> KnownActions needs { Http, Renewals, std.sys.Clock } fails { RenewalFault } {
+    for i in 0..scripts.len() {
+        let url = scripts[scripts.len() - 1 - i].clone()
+        let timeout_ms = std.num.min(time_left(deadline)?, SCRIPT_TIMEOUT_MS)
+        let text = opgg_text(Request { url: url.clone(), timeout_ms }) catch { Fault { reason } => fail RenewalFault { error: fetch_error(reason) } }
+        if Actions.parse(text) is .Some(actions) {
+            return KnownActions { build: build.clone(), script: url, actions: .Some(actions) }
+        }
+    }
+    fail RenewalFault { error: .ParsingFailed }
+}
+
+priv fn call_action(url: str, action: str, arguments: str, deadline: u64) -> Answer needs { Http, Renewals, std.sys.Clock } fails { RenewalFault } {
+    let request = Request {
+        method: .Post, url: url.clone(), body: std.bytes.of_str("[$arguments]"), timeout_ms: time_left(deadline)?
+        headers: [("Next-Action", action.clone()), ("Origin", "https://op.gg"), ("Accept", "text/x-component"), ("Content-Type", "text/plain;charset=UTF-8")]
+    }
+    try {
+        let body = opgg_text(move request) catch { Fault { reason } => fail RenewalFault { error: fetch_error(reason) } }
+        parse_answer(body)?
+    } catch {
+        RenewalFault { error, .. } => {
+            if error == .RateLimited { Renewals.cool_down(.None) }
+            // An unknown action or answer can mean the site was updated: look the actions up again
+            // next time. A request is never repeated after an unclear failure.
+            if error == .ProfileNotFound || error == .ParsingFailed { Renewals.forget(action) }
+            // The page itself was just read, so a 404 is about the action, not the profile.
+            fail RenewalFault { error: if error == .ProfileNotFound { .RenewalFailed } else { error } }
+        }
+    }
+}
+
+/// Renews one profile, and answers when OP.GG says it was updated.
+pub fn renew_profile(url: str, server: str, body: str, profile: ProfileUpdate) -> u64 needs { Http, Renewals, std.sys.Clock } fails { RenewalFault } {
+    let give_up = elapsed_ms() + TURN_WAIT_MS
+    while !Renewals.enter() {
+        if elapsed_ms() >= give_up || !sleep_unless_stopping(STOP_CHECK_MS) { fail RenewalFault { error: .Timeout, sent: false } }
+    }
+    defer Renewals.leave()
+    if Renewals.stopping() { fail RenewalFault { error: .Timeout, sent: false } }
+    if Renewals.cooling() { fail RenewalFault { error: .RateLimited, sent: false } }
+    let deadline = elapsed_ms() + RENEWAL_BUDGET_MS
+    let actions = find_actions(body, deadline) catch { RenewalFault { error, .. } => fail RenewalFault { error, sent: false } }
+    if Renewals.stopping() { fail RenewalFault { error: .Timeout, sent: false } }
+    // Only now that the request is next: a failure before it is not an attempt.
+    if !Renewals.admit(url) { fail RenewalFault { error: .RenewalFailed, sent: false } }
+    let who = "\"region\":${std.json.encode(server)},\"puuid\":${std.json.encode(profile.puuid)}"
+    let answer = call_action(url, actions.renewal, "{$who,\"isPremiumPrimary\":false}", deadline)?
+    let pause: u64 = 500
+    while true {
+        match answer {
+            .Finished { at } => return at
+            .Pending { delay_ms } => {
+                let wait = std.num.max(delay_ms, pause)
+                if wait >= time_left(deadline)? || !sleep_unless_stopping(wait) { fail RenewalFault { error: .Timeout } }
+                answer = call_action(url, actions.status, "{$who}", deadline)?
+                pause = std.num.min(pause * 2, 3000)
+            }
+        }
+    }
+    0
+}

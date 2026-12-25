@@ -1,0 +1,35 @@
+namespace la
+
+/// What a test's requests should be, in order, and what each one gets.
+struct Canned { request: str, status: u64 = 200, body: str = "", retry_after: str = "", fault: Option<Reason> = .None }
+
+service Script {
+    /// Every request so far, as `GET https://..`, with its body after a space.
+    fn seen() -> Vec<str>;
+}
+
+struct ScriptState { answers: Vec<Canned>, seen: Vec<str> }
+
+fn new_script(answers: Vec<Canned>) -> Shared<Mutex<ScriptState>> { Shared.new_mutex(ScriptState { answers: answers.clone(), seen: [] }) }
+
+fn answer_next(mut s: ScriptState, r: Request) -> Result<Response, Reason> {
+    let line = "${r.method.name()} ${r.url}"
+    assert s.seen.len() < s.answers.len()
+    let a = s.answers[s.seen.len()].clone()
+    assert line.contains(a.request)
+    if r.body.len() > 0 { line.push(" ${std.text.from_utf8_lossy(r.body)}") }
+    s.seen.push(line)
+    if a.fault is .Some(reason) { return .Err(reason) }
+    .Ok(Response { status: a.status, body: std.bytes.of_str(a.body), retry_after: a.retry_after })
+}
+
+layer Http.Script(move answers: Vec<Canned>): Http, Script {
+    let state: Shared<Mutex<ScriptState>> = new_script(answers)
+    fn send(request: Request) -> Response fails { Fault } {
+        match Shared.with_mutex(state, { mut s => answer_next(mut s, request) }) {
+            .Ok(response) => response
+            .Err(reason) => fail Fault.of(reason)
+        }
+    }
+    fn seen() -> Vec<str> { Shared.with_mutex(state) { mut s => s.seen.clone() } }
+}

@@ -1,0 +1,137 @@
+/// HTTP through WinHTTP: Windows brings the encryption, the trusted certificates, the user's proxy
+/// settings and connection reuse.
+namespace la.win
+
+pub shareable extern service HttpApi {
+    fn open(agent: u64, access: u32, proxy: u64, bypass: u64, flags: u32) -> u64 = "WinHttpOpen";
+    fn connect(session: u64, host: u64, port: u32, reserved: u32) -> u64 = "WinHttpConnect";
+    fn open_request(connection: u64, verb: u64, path: u64, version: u64, referrer: u64, types: u64, flags: u32) -> u64 = "WinHttpOpenRequest";
+    fn set_option(handle: u64, option: u32, mut value: u32, size: u32) -> i32 = "WinHttpSetOption";
+    fn set_timeouts(handle: u64, resolve: i32, connect: i32, send: i32, receive: i32) -> i32 = "WinHttpSetTimeouts";
+    fn send(request: u64, headers: u64, headers_len: u32, body: u64, body_len: u32, total: u32, context: u64) -> i32 = "WinHttpSendRequest";
+    fn receive(request: u64, reserved: u64) -> i32 = "WinHttpReceiveResponse";
+    fn query(request: u64, info: u32, name: u64, buffer: u64, mut size: u32, index: u64) -> i32 = "WinHttpQueryHeaders";
+    fn read(request: u64, buffer: u64, size: u32, mut got: u32) -> i32 = "WinHttpReadData";
+    fn close(handle: u64) -> i32 = "WinHttpCloseHandle";
+}
+
+const DIRECT: u32 = 1
+const SYSTEM_PROXY: u32 = 4
+const SECURE: u32 = 0x0080_0000
+const STATUS_CODE: u32 = 19 | 0x2000_0000
+const RETRY_AFTER: u32 = 36
+const OPTION_SECURITY_FLAGS: u32 = 31
+/// Riot's local programs sign their own certificates, so their name, issuer, use and date can't be
+/// checked. Only ever set for 127.0.0.1.
+const ACCEPT_LOCAL_CERTIFICATE: u32 = 0x3300
+const OPTION_DISABLE: u32 = 63
+const NO_REDIRECTS_NO_COOKIES: u32 = 3
+const OPTION_DECOMPRESSION: u32 = 118
+const GZIP_AND_DEFLATE: u32 = 3
+const READ_SIZE: u64 = 65_536
+
+/// Why there is no answer.
+@derive(Copy, Eq)
+pub enum HttpFault { Timeout, Connection, Request, Body }
+
+/// An open WinHTTP session. `local` ones skip the proxy and only talk to this computer.
+@derive(Copy)
+pub struct HttpSession { priv handle: u64, priv local: bool }
+
+pub fn HttpSession.open(agent: str, local: bool) -> HttpSession needs { Mem, HttpApi } {
+    let pad = Pad.new(2048)
+    let name = pad.wide(agent)
+    let handle = HttpApi.open(name, if local { DIRECT } else { SYSTEM_PROXY }, 0, 0, 0)
+    Pad.close(move pad)
+    let formats = GZIP_AND_DEFLATE
+    if handle != 0 { let _ = HttpApi.set_option(handle, OPTION_DECOMPRESSION, mut formats, 4) }
+    HttpSession { handle, local }
+}
+
+pub fn HttpSession.close(s: HttpSession) needs { HttpApi } { if s.handle != 0 { let _ = HttpApi.close(s.handle) } }
+
+/// Closes a handle that may be null.
+priv fn close_handle(handle: u64) needs { HttpApi } { if handle != 0 { let _ = HttpApi.close(handle) } }
+
+pub struct HttpAnswer { pub status: u32, pub body: Vec<u8>, pub retry_after: str }
+
+/// The parts of an address.
+struct Address { secure: bool, host: str, port: u32, path: str }
+
+fn Address.parse(url: str) -> Option<Address> {
+    let secure = url.starts_with("https://")
+    if !secure && !url.starts_with("http://") { return .None }
+    let rest = url[if secure { 8 } else { 7 }..].clone()
+    let slash = (try rest.find("/")).ok() ?? rest.len()
+    let host = rest[..slash].clone()
+    let port: u64 = if secure { 443 } else { 80 }
+    if host.contains("@") || host.is_empty() { return .None }
+    if (try host.find(":")).ok() is .Some(colon) {
+        port = (try std.num.parse_u64(host[colon + 1..])).ok()?
+        host = host[..colon].clone()
+    }
+    if port == 0 || port > 65_535 { return .None }
+    let path = if slash == rest.len() { "/" } else { rest[slash..].clone() }
+    .Some(Address { secure, host, port: port.to_u32(), path })
+}
+
+/// Sends one request and reads the whole answer, within about `timeout_ms`.
+pub fn HttpSession.send(
+    s: HttpSession, verb: str, url: str, headers: str, body: [u8], timeout_ms: u64, max_bytes: u64,
+) -> HttpAnswer needs { Mem, HttpApi, std.sys.Clock } fails { HttpFault } {
+    let .Some(to) = Address.parse(url) else { fail .Request }
+    if s.handle == 0 || s.local && to.host != "127.0.0.1" { fail .Request }
+    let deadline = std.sys.Clock.now() / 1_000_000 + timeout_ms
+    let pad = Pad.new(1024 + READ_SIZE + (verb.len() + url.len() + headers.len()) * 2 + body.len())
+    defer Pad.close(move pad)
+    let host = pad.wide(to.host)
+    let connection = HttpApi.connect(s.handle, host, to.port, 0)
+    defer close_handle(connection)
+    if connection == 0 { fail .Request }
+    let verb_at = pad.wide(verb)
+    let path_at = pad.wide(to.path)
+    let request = HttpApi.open_request(connection, verb_at, path_at, 0, 0, 0, if to.secure { SECURE } else { 0 })
+    defer close_handle(request)
+    if request == 0 { fail .Request }
+    let wait = std.num.min(timeout_ms, 600_000).to_i32()
+    let _ = HttpApi.set_timeouts(request, wait, wait, wait, wait)
+    if s.local {
+        let accept = ACCEPT_LOCAL_CERTIFICATE
+        if to.secure { let _ = HttpApi.set_option(request, OPTION_SECURITY_FLAGS, mut accept, 4) }
+        let disable = NO_REDIRECTS_NO_COOKIES
+        let _ = HttpApi.set_option(request, OPTION_DISABLE, mut disable, 4)
+    }
+    let headers_at = pad.wide(headers)
+    let body_at = if body.len() > 0 { pad.bytes(body) } else { 0 }
+    let size = body.len().to_u32()
+    let units = std.utf16.utf8_to_utf16(headers).len().to_u32()
+    if HttpApi.send(request, if units > 0 { headers_at } else { 0 }, units, body_at, size, size, 0) == 0 { fail fault_now() }
+    if HttpApi.receive(request, 0) == 0 { fail fault_now() }
+    let buffer = pad.reserve(READ_SIZE)
+    let got: u32 = 4
+    if HttpApi.query(request, STATUS_CODE, 0, buffer, mut got, 0) == 0 { fail .Request }
+    let status = read_u32(buffer)
+    got = 256
+    let retry_after = if HttpApi.query(request, RETRY_AFTER, 0, buffer, mut got, 0) == 0 { "" } else { read_wide(buffer, 128) }
+    let out: Vec<u8> = []
+    while true {
+        got = 0
+        if HttpApi.read(request, buffer, READ_SIZE.to_u32(), mut got) == 0 {
+            fail if Mem.last_error() == 12002 { HttpFault.Timeout } else { HttpFault.Body }
+        }
+        if got == 0 { break }
+        out.push_bytes(read_bytes(buffer, got.to_u64()))
+        if out.len() > max_bytes { fail .Body }
+        if std.sys.Clock.now() / 1_000_000 > deadline { fail .Timeout }
+    }
+    HttpAnswer { status, body: out, retry_after }
+}
+
+priv fn fault_now() -> HttpFault needs { Mem } {
+    match Mem.last_error() {
+        12002 => .Timeout
+        // Name not found, no connection, connection lost, failed encryption.
+        12007 | 12029 | 12030 | 12175 => .Connection
+        _ => .Request
+    }
+}

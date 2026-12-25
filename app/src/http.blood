@@ -45,3 +45,25 @@ pub fn Response.check(r: Response) fails { Fault } {
         _ => .HttpOther
     })
 }
+
+/// Requests through Windows. Websites get the browser name OP.GG expects; Riot's programs on this
+/// computer are asked directly, past any proxy.
+pub layer Http.Windows: Http needs { la.win.Mem, la.win.HttpApi, std.sys.Clock } {
+    let web: la.win.HttpSession = la.win.HttpSession.open(BROWSER, false)
+    let local: la.win.HttpSession = la.win.HttpSession.open("LeagueAccounts", true)
+    defer la.win.HttpSession.close(web)
+    defer la.win.HttpSession.close(local)
+    fn send(request: Request) -> Response fails { Fault } {
+        let headers = ""
+        for (name, value) in request.headers { headers.push("$name: $value\r\n") }
+        let here = request.url.starts_with("https://127.0.0.1:") || request.url.starts_with("http://127.0.0.1:")
+        let session = if here { local } else { web }
+        let answer = session.send(request.method.name(), request.url, headers, request.body, request.timeout_ms, request.max_bytes) catch {
+            la.win.HttpFault.Timeout => fail Fault.of(.Timeout)
+            la.win.HttpFault.Connection => fail Fault.of(.Connection)
+            la.win.HttpFault.Request => fail Fault.of(.Request)
+            la.win.HttpFault.Body => fail Fault.of(.ResponseBody)
+        }
+        Response { status: answer.status.to_u64(), body: answer.body.clone(), retry_after: answer.retry_after.clone() }
+    }
+}
