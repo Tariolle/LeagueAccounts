@@ -4,7 +4,7 @@
 /// string is built in a `Pad`: zeroed memory from Windows, freed (and wiped) in one go.
 namespace la.win
 
-pub extern service Mem {
+pub shareable extern service Mem {
     fn alloc(flags: u32, size: u64) -> u64 = "LocalAlloc";
     fn free(block: u64) -> u64 = "LocalFree";
     fn copy_in(target: u64, source: [u8]) = "RtlMoveMemory";
@@ -14,7 +14,7 @@ pub extern service Mem {
 
 /// A Win32 call that failed, with its `GetLastError` code. Codes hold no user data.
 @derive(Copy, Eq, Show)
-pub struct WinError { code: u32 }
+pub struct WinError { pub code: u32 }
 
 const ZEROED: u32 = 0x40
 

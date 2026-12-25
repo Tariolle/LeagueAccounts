@@ -1,0 +1,17 @@
+/// Small things every module uses.
+namespace la
+
+pub const VERSION: str = "4.0.0"
+
+pub fn now_ms() -> u64 needs { std.sys.Clock } {
+    std.num.max(std.sys.Clock.wall().ns, 0).to_u64() / 1_000_000
+}
+
+/// `value` in decimal, with zeros in front up to `width` digits.
+pub fn zero_pad(value: u64, width: u64) -> str {
+    let text = ""
+    let digits = std.text.decimal_len(value)
+    for _ in digits..std.num.max(width, digits) { text.push("0") }
+    text.push_u64(value)
+    text
+}

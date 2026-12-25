@@ -1,0 +1,30 @@
+namespace la
+
+fn fields(line: str) -> str {
+    if parse_account_line(line) is .Some(f) { "${f.account_id}|${f.name}|${f.password}" } else { "refused" }
+}
+
+test "imported lines have two or three fields" {
+    assert fields("user2--password2") == "user2||password2"
+    assert fields("  user2 -- password2  ") == "user2||password2"
+    assert fields("user1--Name1#TAG1--password1") == "user1|Name1#TAG1|password1"
+}
+
+test "imported lines that would lose characters are refused" {
+    let bad: Vec<str> = [
+        "", "user", "--secret", "user--", "user----", "user----secret", "user------secret",
+        "user--name--pass--x", "user----password", "user--pa--ss", "user---Name#TAG---pass",
+    ]
+    for line in bad { assert fields(line) == "refused" }
+}
+
+test "a password may start with a single dash" {
+    assert fields("user---abc") == "user||-abc"
+    assert fields("user--Name#TAG---abc") == "user|Name#TAG|-abc"
+}
+
+test "ranks sort by tier, division, then LP" {
+    assert rank_sort_key("Challenger", "", "1") < rank_sort_key("Master", "", "999")
+    assert rank_sort_key("Gold", "I", "100") < rank_sort_key("Gold", "II", "999")
+    assert rank_sort_key("Gold", "II", "100") < rank_sort_key("Gold", "II", "50")
+}
