@@ -3,6 +3,13 @@ Package {
     version: "4.0.0"
     entry: "la.main"
     src: "src"
+    deps: [
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.app", source: .Blood, allow_ffi: true }
+        Dep { name: "ui.desktop", source: .Blood, allow_ffi: true }
+        Dep { name: "image", source: .Blood }
+        Dep { name: "svg", source: .Blood }
+    ]
     ffi: Ffi {
         symbols: ["Cred*", "LocalAlloc", "LocalFree", "RtlMoveMemory", "GetLastError", "WinHttp*"]
         windows: Link { libs: ["advapi32", "kernel32", "winhttp"] }
