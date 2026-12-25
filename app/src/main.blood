@@ -1,0 +1,12 @@
+namespace la
+
+pub fn main() fails { la.win.WinError, std.sys.IoError } {
+    provide { std.sys.Host, la.win.Mem, la.win.CredApi } {
+        la.win.cred_write("la-probe@LeagueAccounts", "la-probe", "pässword")?
+        let back = la.win.cred_read("la-probe@LeagueAccounts")?
+        let gone = la.win.cred_read("la-nope@LeagueAccounts")?
+        let text = if back is .Some(c) { "${c.username} ${c.password}" } else { "none" }
+        std.sys.Stdio.write_out("$text ${gone.is_none()}\n")?
+        la.win.cred_delete("la-probe@LeagueAccounts")?
+    }
+}

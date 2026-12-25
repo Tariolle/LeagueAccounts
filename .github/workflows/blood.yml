@@ -1,0 +1,41 @@
+name: Blood
+
+# Builds the last Rust version (PR 1) once more on Windows, as the benchmark's "before".
+on:
+  pull_request:
+    paths: ["app/**", "bench/**", ".github/workflows/blood.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: blood-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The commit the Blood version starts from.
+  RUST_COMMIT: 6560c3e
+
+jobs:
+  rust-baseline:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      - name: Check out the Rust version
+        run: git checkout --detach $env:RUST_COMMIT
+      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        with:
+          install_args: node
+      - name: Install stable Rust
+        run: rustup toolchain install stable --profile minimal
+      - run: npm ci
+      # The same command as the Release workflow.
+      - run: npx tauri build --no-bundle
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LeagueAccounts-rust
+          path: target/release/LeagueAccounts.exe
+          if-no-files-found: error

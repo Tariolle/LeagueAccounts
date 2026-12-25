@@ -43,7 +43,7 @@ public static class Win {
     [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr window, uint message, IntPtr w, IntPtr l);
     [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr context);
     // The app's large visible window; zero until it is on screen.
-    public static IntPtr Main(uint owner) {
+    public static IntPtr FindMain(uint owner) {
         IntPtr found = IntPtr.Zero;
         EnumWindows((window, _) => {
             uint pid; GetWindowThreadProcessId(window, out pid);
@@ -153,7 +153,7 @@ try {
             while ($clock.ElapsedMilliseconds -lt 30000) {
                 if ($app.HasExited) { throw "The app exited with code $($app.ExitCode)." }
                 if ($window -eq [IntPtr]::Zero) {
-                    $window = [Win]::Main([uint32] $app.Id)
+                    $window = [Win]::FindMain([uint32] $app.Id)
                     if ($window -eq [IntPtr]::Zero) { Start-Sleep -Milliseconds 5; continue }
                     $shown = $clock.ElapsedMilliseconds
                 }
@@ -215,5 +215,5 @@ $report = [ordered]@{
     accounts = $Accounts; runs = $Runs; settleSeconds = $SettleSeconds; idleSeconds = $IdleSeconds
     median = $median; results = $results
 }
-[IO.File]::WriteAllText([IO.Path]::GetFullPath($Out, (Get-Location).Path), ($report | ConvertTo-Json -Depth 5))
+[IO.File]::WriteAllText($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Out), ($report | ConvertTo-Json -Depth 5))
 $report.median | Format-Table -AutoSize

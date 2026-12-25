@@ -1,0 +1,10 @@
+Package {
+    name: "leagueaccounts"
+    version: "4.0.0"
+    entry: "la.main"
+    src: "src"
+    ffi: Ffi {
+        symbols: ["Cred*", "LocalAlloc", "LocalFree", "RtlMoveMemory", "GetLastError", "WinHttp*"]
+        windows: Link { libs: ["advapi32", "kernel32", "winhttp"] }
+    }
+}
