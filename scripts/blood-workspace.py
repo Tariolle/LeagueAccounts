@@ -33,6 +33,7 @@ members = ["la"]
 out.mkdir(parents=True)
 (out / "la").mkdir()
 shutil.copytree(APP / "src", out / "la" / "src")
+shutil.copytree(APP / "assets", out / "la" / "assets")
 (out / "la" / "package.blood").write_text(as_member((APP / "package.blood").read_text("utf-8")), "utf-8")
 for package in sorted((APP / ".blood" / "pkgs").iterdir()):
     if not (package / "package.blood").is_file():

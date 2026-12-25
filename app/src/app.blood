@@ -53,6 +53,8 @@ pub struct Desk {
     pub quit: bool = false
     /// Start the new version when the app closes, minimized or not.
     pub restart: Option<bool> = .None
+    /// The button in the League client is still to be proposed.
+    pub offer: bool = false
     /// When to get out of the way after a login. 0: not at all.
     pub hide_at: u64 = 0
     /// Bring the window in front once it is on screen.
@@ -132,7 +134,9 @@ pub fn Desk.do_work(mut d: Desk, mut s: la.view.State, move work: la.view.Work) 
             la.Hub.ask(.Login { request: la.LoginRequest { key, tft: s.mode == .Tft, close_league, launch_banned } })
         }
         .CancelLogin => la.Hub.cancel_login()
-        _ => {}
+        .EnablePlugin => la.Hub.ask(.EnableButton { window: d.window })
+        .RemovePlugin => la.Hub.ask(.RemoveButton { window: d.window })
+        .PluginDeclined => { s.settings.client_button_declined = true; la.Hub.ask(.DeclineButton) }
     }
 }
 
@@ -228,6 +232,13 @@ pub fn Desk.hear(mut d: Desk, mut s: la.view.State, news: la.News) needs { la.As
             s.update = status.clone()
         }
         .Restart { minimized } => { d.restart = .Some(minimized); d.quit = true }
+        .Button { status, change, offer } => { s.plugin = status; if offer { d.offer = true }; if change is .Some((on, how)) { button_changed(mut s, on, how) } }
+        .SwitchTo { key } => {
+            d.shown = true
+            d.raise = true
+            if s.login is .Some(l) && l.ending.is_some() { s.login = .None }
+            s.start(key, true)
+        }
         .LeagueChecked { key, ask, in_game, launch_banned } => if s.login.is_none() {
             if ask { s.dialogs.push(.CloseLeague { key: key.clone(), in_game, launch_banned }) } else { s.show_login(key, false, launch_banned) }
         }
@@ -249,6 +260,24 @@ pub fn Desk.hear(mut d: Desk, mut s: la.view.State, news: la.News) needs { la.As
             if title == "toast.importFailed" || title == "toast.exportFailed" { s.draft.note = .Some((.Error, s.say(title))) }
         }
     }
+}
+
+fn button_changed(mut s: la.view.State, on: bool, how: la.ButtonChange) {
+    match how {
+        .Done { reloaded } => s.toast(.Success, s.say(if reloaded { "plugin.reloading" } else if on { "plugin.installed" } else { "plugin.removed" }), "")
+        .Refused => if on { s.toast(.Info, s.say("plugin.refused"), "") }
+        .Failed { conflict, incompatible } => s.toast_error("err.plugin_failed", if conflict { "plugin_conflict" } else if incompatible { "plugin_incompatible" } else { "" })
+    }
+}
+
+/// At the start: proposes the button until it is declined, or says that it stopped working. Waits
+/// for other dialogs.
+pub fn Desk.propose(mut d: Desk, mut s: la.view.State) {
+    if !d.offer || !d.shown || s.busy_over() { return }
+    d.offer = false
+    if s.plugin == .Broken { s.dialogs.push(.PluginBroken); return }
+    // A refused question or a failure is worth another try next time.
+    if s.plugin == .Off && !s.settings.client_button_declined && s.riot_found && s.settings.login_method == .Riot && s.settings.switch_on_quit { s.dialogs.push(.PluginOffer { offer: true }) }
 }
 
 /// How long a login's success stays up before the window gets out of the way.

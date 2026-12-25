@@ -6,7 +6,7 @@ pub const PASSWORD_LASTS_MS: u64 = 30_000
 const REFRESH_AT_ONCE: u64 = 4
 
 /// Carries out jobs until the app closes.
-pub fn work(core: Mutex<Core>) needs { Hub, Pc, Assets, la.win.User, la.win.Mem, Http, Renewals, Vault, Log, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+pub fn work(core: Mutex<Core>) needs { Hub, Loader, Pc, Assets, la.win.User, la.win.Mem, Http, Renewals, Vault, Log, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
     loop {
         match Hub.next_job() {
             .Some(job) => if !Hub.stopping() { carry_out(core, move job) }
@@ -15,7 +15,7 @@ pub fn work(core: Mutex<Core>) needs { Hub, Pc, Assets, la.win.User, la.win.Mem,
     }
 }
 
-fn carry_out(core: Mutex<Core>, move job: Job) needs { Hub, Pc, Assets, la.win.User, la.win.Mem, Http, Renewals, Vault, Log, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+fn carry_out(core: Mutex<Core>, move job: Job) needs { Hub, Loader, Pc, Assets, la.win.User, la.win.Mem, Http, Renewals, Vault, Log, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
     match move job {
         .Load => {
             let news = core.with { mut c =>
@@ -51,8 +51,14 @@ fn carry_out(core: Mutex<Core>, move job: Job) needs { Hub, Pc, Assets, la.win.U
         .RestartUpdate { minimized } => restart_update(core, minimized)
         .CheckLeague { key, launch_banned } => check_league(core, key, launch_banned)
         .Login { request } => login(core, request)
+        .EnableButton { window } => enable_button(core, window)
+        .RemoveButton { window } => remove_button(core, window)
+        .DeclineButton => { let _ = change_settings(core) { mut s => s.client_button_declined = true } }
+        .CatchUp => catch_up(core)
         .RememberSignIn { key, info } => remember_sign_in(core, key, info)
         .Opened => {
+            start_button(core)
+            Hub.tell(.Button { status: button_status(core), change: .None, offer: true })
             let program = core.with { mut c => c.program.clone() }
             mark_healthy(InstallPaths.of(program)) catch { std.sys.IoError { kind, .. } => Log.record(.UpdateFailed, Reason.of_io(kind)) }
         }
@@ -273,6 +279,8 @@ pub fn keep_time(core: Mutex<Core>) needs { Hub, la.win.User, la.win.Mem, Log, s
     while Hub.rest(1000) {
         let now = std.sys.Clock.now() / 1_000_000
         wipe_password(core, now)
+        let late = core.with { mut c => if c.catch_up is .Some((clients, at)) && now >= at { c.catch_up = .Some((clients.clone(), now + CATCH_UP_MS)); true } else { false } }
+        if late { Hub.ask(.CatchUp) }
         if now < first || now < looked + 15_000 { continue }
         looked = now
         let wall = now_ms()

@@ -23,6 +23,11 @@ pub enum Job {
     RestartUpdate { minimized: bool }
     CheckLeague { key: AccountKey, launch_banned: bool }
     Login { request: LoginRequest }
+    EnableButton { window: u64 }
+    RemoveButton { window: u64 }
+    /// The offer of the button was declined, and isn't made again.
+    DeclineButton
+    CatchUp
     RememberSignIn { key: AccountKey, info: SignInInfo }
     /// The window is open: this version works.
     Opened
@@ -59,6 +64,11 @@ pub enum News {
     LoginUpdate { progress: Option<UpdateProgress> }
     /// `code` says why, without an `outcome`.
     LoginEnded { outcome: Option<LoginOutcome>, code: str, ban: Option<Ban> }
+    /// The button in the League client. `change`: it was just turned on (or off), and how that went.
+    /// `offer`: the app has just started.
+    Button { status: la.view.PluginStatus, change: Option<(bool, ButtonChange)>, offer: bool }
+    /// An account was picked in the League client.
+    SwitchTo { key: AccountKey }
     /// Something failed outside of a form.
     Failed { title: str, code: str }
 }
@@ -78,6 +88,10 @@ pub struct Core {
     pub updating: bool = false
     /// When to look for one again, on the clock that never goes back.
     pub check_at: u64 = 0
+    /// When the button in the League client last asked something, on the same clock. 0: never.
+    pub button_seen: u64 = 0
+    /// Clients that were open before the button worked, and when to look at them again.
+    pub catch_up: Option<(Vec<u32>, u64)> = .None
     /// The password last copied, until it is wiped.
     pub copied: Option<(str, u64)> = .None
 }

@@ -2,7 +2,7 @@
 namespace la
 
 /// Files are named by their path under `assets/`, such as `icons/app.png`.
-pub service Assets {
+pub shareable service Assets {
     fn read(name: str) -> Vec<u8> from {} fails { Missing }
 }
 

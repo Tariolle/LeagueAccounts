@@ -21,7 +21,8 @@ Package {
             "SetWindowPos", "ShellExecuteW", "Shell_NotifyIconW", "ShowWindow", "BeginUpdateResourceW", "UpdateResourceW", "EndUpdateResourceW", "Sleep", "TrackPopupMenu", "OpenProcess", "GetProcessId", "WaitForSingleObject"
             "CreateToolhelp32Snapshot", "Process32FirstW", "Process32NextW", "QueryFullProcessImageNameW", "NtQueryInformationProcess", "CommandLineToArgvW", "CreateProcessW", "InitializeProcThreadAttributeList", "UpdateProcThreadAttribute", "DeleteProcThreadAttributeList"
             "CreateJobObjectW", "SetInformationJobObject", "SetEnvironmentVariableW", "SendInput", "GetFileAttributesW", "SetFileAttributesW", "GetAsyncKeyState", "WSAStartup", "socket", "bind", "getsockname", "closesocket"
+            "SHGetKnownFolderPath", "CoTaskMemFree", "RegSetKeyValueW", "RegDeleteKeyValueW", "RegDeleteKeyW", "RegQueryInfoKeyW", "GetPrivateProfileStringW", "WritePrivateProfileStringW", "GetFileVersionInfoSizeW", "GetFileVersionInfoW", "VerQueryValueW", "MoveFileExW", "ShellExecuteExW", "GetExitCodeProcess", "listen", "accept", "recv", "send", "setsockopt", "shutdown"
             "la_window_proc"]
-        windows: Link { libs: ["advapi32", "kernel32", "winhttp", "user32", "shell32", "dwmapi", "ws2_32", "ntdll"] }
+        windows: Link { libs: ["advapi32", "kernel32", "winhttp", "user32", "shell32", "dwmapi", "ws2_32", "ntdll", "ole32", "version"] }
     }
 }
