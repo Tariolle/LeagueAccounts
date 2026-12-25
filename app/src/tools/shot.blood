@@ -22,6 +22,7 @@ fn scene(name: str, mut s: la.view.State) {
     if name == "delete" { s.dialogs.push(.Delete { key: s.accounts[0].key() }) }
     if name == "edit" { s.update(.Edit { key: s.accounts[0].key() }) }
     if name == "plugin" { s.dialogs.push(.PluginOffer { offer: true }) }
+    if name == "banned" { for i in 0..s.accounts.len() { if s.accounts[i].ban.is_some() { let key = s.accounts[i].key(); s.start(key, false) } } }
     if name == "keys" { s.dialogs.push(.Shortcuts) }
     if name == "export" { s.dialogs.push(.Export) }
     if name == "home" { s.dialogs.push(.HomeFix { previous: "" }) }

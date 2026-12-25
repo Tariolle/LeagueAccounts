@@ -2,10 +2,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { demoBrowser, demoPage } from "../scripts/demo-browser.mjs";
+import puppeteer from "puppeteer-core";
 
-const wheel = await readFile(new URL("../ui/src/wheel.js", import.meta.url), "utf8");
-const script = (await readFile(new URL("../src/client_plugin.js", import.meta.url), "utf8"))
+const wheel = await readFile(new URL("../app/assets/wheel.js", import.meta.url), "utf8");
+const script = (await readFile(new URL("../app/assets/client_plugin.js", import.meta.url), "utf8"))
   .replace("@@WHEEL@@", () => wheel.replaceAll("export ", "")).replace("@@TOKEN@@", "secret").replace("@@PORTS@@", "47653, 47654").replace("@@OWN@@", "true");
 const CORS = { "access-control-allow-origin": "*", "access-control-allow-headers": "authorization, content-type" };
 const ACCOUNTS = {
@@ -24,9 +24,12 @@ const openDialog = () => {
 };
 
 test("League client plugin", { timeout: 60000 }, async t => {
-  const demo = await demoBrowser();
+  const browser = await puppeteer.launch({
+    executablePath: process.env.CHROME_PATH ?? "C:/Program Files/Google/Chrome/Application/chrome.exe",
+    args: ["--lang=en-US"],
+  });
   async function open(reply) {
-    const page = await demo.browser.newPage();
+    const page = await browser.newPage();
     const sent = [];
     const errors = [];
     page.on("pageerror", error => errors.push(error.message));
@@ -35,14 +38,14 @@ test("League client plugin", { timeout: 60000 }, async t => {
       const url = new URL(request.url());
       if (url.pathname === "/lol-login/v1/session") return request.respond({ contentType: "application/json", body: '{"username":"main01"}' });
       if (url.pathname === "/client") return request.respond({ contentType: "text/html", body: "<body></body>" });
-      if (url.hostname !== "127.0.0.1" || !url.port.startsWith("4765")) return request.continue();
+      if (url.hostname !== "127.0.0.1" || !url.port.startsWith("4765")) return request.abort();
       if (request.method() === "OPTIONS") return request.respond({ status: 204, headers: CORS });
       const answer = reply(url);
       if (!answer) return request.abort();
       sent.push({ port: url.port, path: url.pathname, body: request.postData() ?? "", token: request.headers().authorization });
       return request.respond({ status: answer[0], headers: CORS, contentType: "application/json", body: JSON.stringify(answer[1]) });
     });
-    await page.goto(`${demo.base}client`);
+    await page.goto("http://localhost/client");
     await page.evaluate(async text => {
       const url = URL.createObjectURL(new Blob([text], { type: "text/javascript" }));
       (await import(url)).load();
@@ -109,36 +112,7 @@ test("League client plugin", { timeout: 60000 }, async t => {
       assert.equal(await page.$(".la-switch"), null);
       assert.deepEqual(errors, []);
     });
-    await t.test("the app signs in with the account picked in the client, without asking again", async () => {
-      const page = await demoPage(demo.browser, demo.base);
-      const labels = JSON.parse(await page.$eval("html", el => el.dataset.pluginLabels));
-      assert.ok(labels.switch && labels.inMatch && labels.busy && labels.failed && labels.Diamond);
-      await page.evaluate(() => window.dispatchEvent(new CustomEvent("mock-client-switch", { detail: { accountId: "duoqueen", region: "na" } })));
-      await page.waitForSelector(".login-overlay");
-      assert.match(await page.$eval(".login-account", el => el.textContent), /Piltover Queen/);
-      assert.ok(await page.$('.login-overlay [data-step="closeLeague"]'));
-    });
-    await t.test("proposes it once, says what it involves, and removes it from the settings", async () => {
-      const page = await demoPage(demo.browser, demo.base, "main&plugin=offer");
-      await page.waitForSelector('[data-value="enable"]');
-      assert.ok(await page.$(".modal .warning"));
-      await page.evaluate(() => document.querySelector('[data-value="enable"]').click());
-      await page.waitForFunction(() => !document.querySelector('[data-value="enable"]'));
-      await page.click('[data-action="settings"]');
-      await page.waitForSelector("[data-plugin]");
-      const label = () => page.$eval("[data-plugin]", el => el.textContent);
-      const remove = await label();
-      await page.evaluate(() => document.querySelector("[data-plugin]").click());
-      await page.waitForFunction(text => document.querySelector("[data-plugin]")?.textContent !== text, {}, remove);
-    });
-    await t.test("offers to remove a button that stopped working, and stays quiet otherwise", async () => {
-      const broken = await demoPage(demo.browser, demo.base, "main&plugin=broken");
-      await broken.waitForSelector('[data-value="remove"]');
-      const quiet = await demoPage(demo.browser, demo.base);
-      await new Promise(resolve => setTimeout(resolve, 300));
-      assert.equal(await quiet.$('[data-value="enable"], [data-value="remove"]'), null);
-    });
   } finally {
-    await demo.close();
+    await browser.close();
   }
 });

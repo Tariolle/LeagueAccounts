@@ -1,4 +1,5 @@
 """Widens the letter spacing of the client's fonts, which the interface library can't do itself.
+The client's own files are in the history: `git archive f9a6178 ui/public/league/fonts`.
 
     python scripts/spaced-fonts.py ../ui/public/league/fonts assets/fonts
 """

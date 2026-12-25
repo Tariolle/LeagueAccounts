@@ -1,5 +1,6 @@
 /// Prepares Riot's rank crests: each one is a small drawing in the middle of a large empty canvas.
-/// `blood run la.tools.art.main -- ui/public app/assets`
+/// `blood run la.tools.art.main -- ui/public app/assets`, where `ui/public` is the folder of the
+/// web interface that version 3 had: `git archive f9a6178 ui/public`.
 namespace la.tools.art
 
 /// The part of the 1280x720 canvas that holds every crest.

@@ -3,7 +3,8 @@ name: Blood
 # Tests and builds the Blood version on Windows, opens it with made-up accounts, and measures it.
 on:
   pull_request:
-    paths: ["app/**", "bench/**", "scripts/blood-workspace.py", ".github/workflows/blood.yml"]
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -16,56 +17,33 @@ concurrency:
 env:
   # The workflow run that built the Rust version (bench-rust.yml).
   RUST_RUN: 51791565813
-  BLOOD_VERSION: 0.0.22
-  BLOOD_SHA256: 52292dd17861f8f33edab7b8f395e52487d184c5da01c6e2392d2cb2132cfbff
 
 jobs:
-  build:
+  # `check` is a required status, so it always reports.
+  check:
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Install Blood
         shell: pwsh
-        run: |
-          $zip = "blood-$env:BLOOD_VERSION-windows-x86_64.zip"
-          Invoke-WebRequest "https://github.com/anomalyco/blood/releases/download/v$env:BLOOD_VERSION/$zip" -OutFile $zip
-          if ((Get-FileHash $zip).Hash -ne $env:BLOOD_SHA256) { throw 'Not the expected Blood release.' }
-          Expand-Archive $zip "$env:RUNNER_TEMP/blood"
-          $exe = Get-ChildItem "$env:RUNNER_TEMP/blood" -Recurse -Filter blood.exe | Select-Object -First 1
-          $exe.DirectoryName >> $env:GITHUB_PATH
-      - name: Prepare
+        run: ./scripts/install-blood.ps1
+      - name: Build and test
+        shell: pwsh
+        run: ./scripts/build.ps1 -Test
+      # The two scripts that run inside Riot's own clients.
+      - name: Test the clients' scripts
         shell: pwsh
         run: |
-          Push-Location app; blood pkg fetch; Pop-Location
-          python scripts/blood-workspace.py "$env:RUNNER_TEMP/la/ws"
-      - name: Build
-        shell: pwsh
-        run: |
-          Set-Location "$env:RUNNER_TEMP/la/ws"
-          $exe = "$env:GITHUB_WORKSPACE/LeagueAccounts.exe"
-          $log = blood build la.main -o $exe 2>&1 | Out-String
-          if ($LASTEXITCODE) { Write-Output "::error title=build::$($log.Substring(0, [Math]::Min(3000, $log.Length)) -replace '%','%25' -replace "`r?`n",'%0A')"; exit 1 }
-          $log = blood build la.tools.pack.main -o "$env:RUNNER_TEMP/pack.exe" 2>&1 | Out-String
-          if ($LASTEXITCODE) { Write-Output "::error title=pack::$($log.Substring(0, [Math]::Min(3000, $log.Length)) -replace '%','%25' -replace "`r?`n",'%0A')"; exit 1 }
-          & "$env:RUNNER_TEMP/pack.exe" $exe "$env:GITHUB_WORKSPACE/app/assets" "$env:GITHUB_WORKSPACE/src-tauri/icons/icon.ico"
-          if ($LASTEXITCODE) { Write-Output "::error title=pack::code $LASTEXITCODE"; exit 1 }
+          npm ci
+          npm test
       - uses: actions/upload-artifact@v4
         with:
           name: LeagueAccounts-blood
           path: LeagueAccounts.exe
-      - name: Test
-        shell: pwsh
-        run: |
-          Set-Location "$env:RUNNER_TEMP/la/ws"
-          $log = blood test la 2>&1 | Out-String
-          $code = $LASTEXITCODE
-          $end = $log.Substring([Math]::Max(0, $log.Length - 3000)) -replace '%','%25' -replace "`r?`n",'%0A'
-          Write-Output "::notice title=tests::$end"
-          exit $code
 
   open:
-    needs: build
+    needs: check
     runs-on: windows-latest
     strategy:
       fail-fast: false
@@ -114,7 +92,7 @@ jobs:
   # Both versions one after the other on the same machine. It has no graphics card, so Windows
   # draws with the processor: the figures that count for drawing come from a real PC.
   compare:
-    needs: build
+    needs: check
     runs-on: windows-latest
     timeout-minutes: 40
     permissions:
