@@ -5,7 +5,8 @@ of the same workspace, and refuses the interface package's own files on Windows.
 that app/package.lock names, downloaded and checked by `blood pkg fetch`, are laid beside the app
 as members of one workspace. Their package descriptions are adapted, and app/patches/ui.patch
 makes the interface package redraw only the part of the window that changed: it draws everything
-again for each frame otherwise, which costs a lot of processor time without a graphics card.
+again for each frame otherwise, which costs a lot of processor time without a graphics card. It also
+copies pictures to the graphics card in groups, since a wait for each one delays the window.
 """
 
 import os

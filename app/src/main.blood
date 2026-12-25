@@ -186,6 +186,9 @@ fn window(mut state: la.view.State, prefs: str, opening: Opening) -> (u8, Option
     let (ready, tray): (bool, bool) = (false, false)
     let drawn_at: f32 = 0.0
     let panel = PanelWindow {}
+    // The window opens hidden, where nothing happens: without this the first turn waits two
+    // seconds for an event.
+    r.wake_now()
     while !desk.quit {
         let shown = desk.shown
         let moving = shown && (state.refreshing || !state.pending.is_empty() || state.login.is_some())
