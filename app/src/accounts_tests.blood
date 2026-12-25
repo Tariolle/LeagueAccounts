@@ -247,3 +247,32 @@ test "a file that can't be written is remembered as unsaved, and saved later" {
         assert again.list.len() == 1
     }
 }
+
+test "a file's folder is found in Windows paths too" {
+    assert folder_of("C:\\Users\\a b\\LeagueAccounts\\x.json") == "C:\\Users\\a b\\LeagueAccounts"
+    assert folder_of("/data/x.json") == "/data"
+}
+
+test "accounts and settings are saved to the disk and read back" {
+    provide { std.sys.Host } { provide { Vault.Memory, Log.Null } {
+        let windows = std.os.target() is .Windows
+        let base = std.sys.Env.var_non_empty(if windows { "TEMP" } else { "TMPDIR" }) ?? "/tmp"
+        let slash = if windows { "\\" } else { "/" }
+        let root = "$base${slash}la test é ${std.sys.Process.pid()}"
+        let folder = "$root${slash}League Accounts"
+        defer { let _ = try std.sys.Fs.remove_tree(root) }
+        let accounts = Accounts.at("$folder${slash}league_accounts.json")
+        accounts.load()?
+        let _ = accounts.add([sample("one")])?
+        // Again, over a file that is there.
+        let _ = accounts.add([sample("two")])?
+        accounts.save()?
+        let again = Accounts.at("$folder${slash}league_accounts.json")
+        again.load()?
+        assert again.list.len() == 2
+        for minutes in [45u64, 50] {
+            Settings { interval_minutes: minutes }.save("$folder${slash}settings.json")?
+            assert Settings.load("$folder${slash}settings.json").interval_minutes == minutes
+        }
+    } }
+}

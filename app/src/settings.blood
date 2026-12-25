@@ -81,7 +81,7 @@ pub fn Settings.load(path: str) -> Settings needs { std.sys.Fs } {
 pub fn Settings.save(s: Settings, path: str) needs { std.sys.Fs, Log } fails { Fault } {
     let text = std.json.format_pretty(std.json.encode(s)) catch { _e => fail Fault.of(.InvalidData) }
     try {
-        if (try std.path.parent(path)).ok() is .Some(folder) { std.sys.Fs.make_dir_all(folder)? }
+        std.sys.Fs.make_dir_all(folder_of(path))?
         std.sys.Fs.write_atomic(path, text)?
     } catch {
         std.sys.IoError { kind, .. } => {

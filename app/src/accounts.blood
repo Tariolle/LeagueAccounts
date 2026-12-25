@@ -109,7 +109,7 @@ priv fn Accounts.prepare(a: Accounts, next: [Account]) -> std.sys.AtomicFile nee
     let text = std.json.format_pretty(std.json.encode(stored)) catch { _e => fail Fault.of(.InvalidData) }
     let step: Reason = .SaveFolder
     try {
-        if (try std.path.parent(a.path)).ok() is .Some(folder) && !((try std.sys.Fs.exists(folder)).ok() ?? false) { std.sys.Fs.make_dir_all(folder)? }
+        std.sys.Fs.make_dir_all(folder_of(a.path))?
         step = .SaveCreate
         let file = std.sys.AtomicFile.create(a.path, 0o600)?
         errdefer std.sys.AtomicFile.abort(move file)
