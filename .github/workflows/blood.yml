@@ -67,6 +67,10 @@ jobs:
   open:
     needs: build
     runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        panel: [$false, $true]
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -76,7 +80,7 @@ jobs:
           path: exe
       - name: Picture
         shell: pwsh
-        run: ./bench/picture.ps1 -Exe exe/LeagueAccounts.exe
+        run: ./bench/picture.ps1 -Exe exe/LeagueAccounts.exe -Panel:${{ matrix.panel }}
       # A note holds 4096 characters, and a step ten notes.
       - name: Picture, part 1
         shell: pwsh

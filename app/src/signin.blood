@@ -52,12 +52,15 @@ pub struct LoginRequest {
     pub tft: bool
     pub close_league: bool
     pub launch_banned: bool
+    /// Picked in the switch panel, which never ends a match.
+    pub from_panel: bool = false
 }
 
 /// Signs in, one account at a time.
 fn login(core: Mutex<Core>, r: LoginRequest) needs { Hub, Pc, Http, Renewals, Vault, Log, Assets, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
     let (account, settings) = core.with { mut c => (c.accounts.get(r.key), c.settings.clone()) }
     let .Some(a) = account else { Hub.tell(.LoginEnded { outcome: .None, code: "not_found", ban: .None }); return }
+    if r.from_panel && committed_to_match() { Hub.tell(.LoginEnded { outcome: .None, code: "league_running", ban: .None }); return }
     if !Hub.begin_login() { Hub.tell(.LoginEnded { outcome: .None, code: "login_busy", ban: .None }); return }
     let result: Result<LoginOutcome, LoginError> = provide { Attempt.Live(r.key.clone(), r.launch_banned) } {
         try { Result<LoginOutcome, LoginError>.Ok(sign_in_as(a, settings, r)?) } catch { Stopped { why } => .Err(why) }

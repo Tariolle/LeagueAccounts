@@ -1,0 +1,203 @@
+/// The League client's own "Quit?" dialog, found on screen, so that the switch panel can join it.
+///
+/// The panel is a separate window placed under that dialog; nothing is put into Riot's programs.
+/// The button inside the client replaces it (button.blood). The client does not report its
+/// dialogs, so the dialog is recognized by its frame, and only just after the pointer was on the
+/// client's close button. Pixels are compared in memory and discarded.
+namespace la
+
+/// Lengths are in the client's own pixels at its 1280x720 size: it scales its interface with its
+/// height.
+const CLIENT_HEIGHT: f64 = 720.0
+/// While a client is in front. The pointer crosses its close button quickly; only the pointer is
+/// read then.
+const CLOSE_LOOK_MS: u64 = 80
+const FAR_LOOK_MS: u64 = 250
+/// The dialog opens within this time of the pointer leaving the close button.
+const CLOSE_CLICK_MS: u64 = 2_000
+/// How often the client in front is asked who is signed in.
+const ASK_PLAYER_MS: u64 = 5_000
+/// Without a client in front for this long, the panel is let go.
+const RELEASE_MS: u64 = 60_000
+
+/// What the watch looks at.
+pub shareable service Eyes {
+    fn front() -> u64;
+    /// The window belongs to the League client's interface.
+    fn is_client(window: u64) -> bool;
+    fn is_panel(window: u64) -> bool;
+    /// Where a window is, unless it is hidden.
+    fn bounds(window: u64) -> Option<la.win.Rect>;
+    fn pointer() -> la.win.Point;
+    /// A part of the screen, unless Windows refuses (a locked session).
+    fn capture(area: la.win.Rect) -> Option<Picture>;
+}
+
+/// Part of the screen: four bytes a pixel (blue, green, red, nothing), top row first.
+pub struct Picture { pub w: i32, pub h: i32, pub pixels: Vec<u8> }
+
+fn Picture.at(p: Picture, x: i32, y: i32) -> (i32, i32, i32) {
+    if x < 0 || y < 0 || x >= p.w || y >= p.h { return (0, 0, 0) }
+    let i = ((y * p.w + x) * 4).to_u64()
+    (p.pixels[i + 2].to_i32(), p.pixels[i + 1].to_i32(), p.pixels[i].to_i32())
+}
+
+/// The dialogs' flat background, #010a13.
+fn is_fill(pixel: (i32, i32, i32)) -> bool { let (r, g, b) = pixel; r <= 9 && g >= 4 && g <= 18 && b >= 11 && b <= 29 }
+
+/// The dialogs' frame: a gradient from #463714 down to #785a28.
+fn is_frame(pixel: (i32, i32, i32)) -> bool {
+    let (r, g, b) = pixel
+    r >= 52 && r <= 150 && g * 100 >= r * 68 && g * 100 < r * 86 && b * 2 < r + 12
+}
+
+fn scaled(length: f64, scale: f64) -> i32 { std.f64.round(length * scale).to_i32() }
+
+/// Steps from the middle to a frame on one side, at row `y`.
+fn frame_edge(p: Picture, scale: f64, direction: i32, y: i32) -> Option<i32> {
+    let (cx, inside) = (p.w / 2, direction * scaled(8.0, scale))
+    for step in scaled(140.0, scale)..scaled(215.0, scale) {
+        let x = cx + direction * step
+        if is_frame(p.at(x, y)) && is_fill(p.at(x - inside, y)) { return .Some(step) }
+    }
+    .None
+}
+
+/// The rows above and below the middle must agree, so a line in the artwork is not taken for it.
+fn frame_side(p: Picture, scale: f64, direction: i32) -> Option<i32> {
+    let cy = p.h / 2
+    let first = frame_edge(p, scale, direction, cy)?
+    for offset in [-12.0f64, 12.0, 24.0] {
+        let step = frame_edge(p, scale, direction, cy + scaled(offset, scale))?
+        if step - first > 1 || first - step > 1 { return .None }
+    }
+    .Some(first)
+}
+
+/// Steps along the empty margin at `x`, from the middle to the frame above or below.
+fn frame_end(p: Picture, scale: f64, x: i32, direction: i32) -> Option<i32> {
+    let cy = p.h / 2
+    for step in 1..scaled(110.0, scale) {
+        if is_fill(p.at(x, cy + direction * step)) { continue }
+        if step < scaled(40.0, scale) { return .None }
+        for more in 0i32..3i32 { if is_frame(p.at(x, cy + direction * (step + more))) { return .Some(step) } }
+        return .None
+    }
+    .None
+}
+
+/// Finds the "Quit?" dialog in the middle of a client drawn at `scale`: a framed panel of its
+/// size, centered, around an empty margin. Larger dialogs (settings, the store) and smaller ones
+/// do not match.
+fn find_dialog(p: Picture, scale: f64) -> Option<la.win.Rect> {
+    let slack: i32 = std.num.max(scaled(5.0, scale), 3)
+    let (left, right) = (frame_side(p, scale, -1)?, frame_side(p, scale, 1)?)
+    if left - right > slack || right - left > slack { return .None }
+    let x = p.w / 2 - left + scaled(16.0, scale)
+    let (up, down) = (frame_end(p, scale, x, -1)?, frame_end(p, scale, x, 1)?)
+    if up - down > slack || down - up > slack { return .None }
+    let border: i32 = std.num.max(scaled(2.0, scale), 1)
+    let (at_x, at_y) = (p.w / 2 - left - border + 1, p.h / 2 - up - border + 1)
+    .Some(la.win.Rect { left: at_x, top: at_y, right: at_x + left + right + 2 * border - 1, bottom: at_y + up + down + 2 * border - 1 })
+}
+
+/// Where the panel goes: against the dialog, exactly as wide, as if it was its lower part.
+pub fn panel_place(dialog: la.win.Rect, scale: f64, height: f64) -> la.win.Rect {
+    la.win.Rect { left: dialog.left, top: dialog.bottom, right: dialog.right, bottom: dialog.bottom + scaled(height, scale) }
+}
+
+fn on_close_button(client: la.win.Rect, scale: f64, pointer: la.win.Point) -> bool {
+    let (right, top) = (client.right - pointer.x, pointer.y - client.top)
+    right >= 0 && right <= scaled(40.0, scale) && top >= 0 && top <= scaled(32.0, scale)
+}
+
+/// The dialog's place on screen, when the client is showing it.
+fn dialog_on_screen(client: la.win.Rect, scale: f64) -> Option<la.win.Rect> needs { Eyes } {
+    let (w, h) = ((460.0 * scale).to_i32(), (240.0 * scale).to_i32())
+    let (x, y) = (client.left + (client.w() - w) / 2, client.top + (client.h() - h) / 2)
+    let image = Eyes.capture(la.win.Rect { left: x, top: y, right: x + w, bottom: y + h })?
+    let found = find_dialog(image, scale)?
+    .Some(la.win.Rect { left: x + found.left, top: y + found.top, right: x + found.right, bottom: y + found.bottom })
+}
+
+/// The dialog the panel joins, and the client's scale.
+@derive(Copy, Eq)
+pub struct QuitDialog { pub at: la.win.Rect, pub scale: f64 }
+
+struct Watch {
+    /// The League client in front, or that was when the panel took the focus. 0: none.
+    client: u64 = 0
+    /// When a client was last in front. 0: never.
+    seen: u64 = 0
+    /// The last window in front, so that its program is looked up only once.
+    front: u64 = 0
+    front_is_client: bool = false
+    /// When the pointer was last on the client's close button. 0: never.
+    closing: u64 = 0
+    /// The client that was covered or left while its dialog was open.
+    left: u64 = 0
+    dialog: Option<QuitDialog> = .None
+}
+
+fn Watch.follow_focus(mut w: Watch, now: u64) needs { Eyes } {
+    let front = Eyes.front()
+    if front != w.front { w.front = front; w.front_is_client = front != 0 && Eyes.is_client(front) }
+    if w.front_is_client {
+        w.client = front
+        w.seen = now
+        // Back to a client whose dialog was open: it probably still is.
+        if w.left == front { w.closing = now }
+        w.left = 0
+    } else if front != 0 && !Eyes.is_panel(front) {
+        // Another window in front may leave the dialog in view, and the panel with it.
+        // follow_dialog tells when it does not.
+        if w.client != 0 && w.dialog.is_some() { w.left = w.client } else { w.client = 0 }
+    }
+}
+
+/// Whether the dialog is open. The screen is read only when it can be.
+fn Watch.follow_dialog(mut w: Watch, now: u64) needs { Eyes } {
+    let place: Option<la.win.Rect> = if w.client == 0 { .None } else { Eyes.bounds(w.client) }
+    let .Some(frame) = place else { w.dialog = .None; w.closing = 0; return }
+    let scale = frame.h().to_f64() / CLIENT_HEIGHT
+    if on_close_button(frame, scale, Eyes.pointer()) { w.closing = now }
+    let expected = w.closing != 0 && now < w.closing + CLOSE_CLICK_MS
+    w.dialog = if !expected && w.dialog.is_none() { .None } else if dialog_on_screen(frame, scale) is .Some(at) { .Some(QuitDialog { at, scale }) } else { .None }
+}
+
+/// Watches for the dialog until the app closes, and tells the window where it is.
+pub fn watch_quit_dialog(core: Mutex<Core>) needs { Hub, Eyes, std.sys.Clock } {
+    let w = Watch {}
+    let told: (bool, Option<QuitDialog>) = (false, .None)
+    let ask_at: u64 = 0
+    while Hub.rest(if w.client != 0 { CLOSE_LOOK_MS } else { FAR_LOOK_MS }) {
+        let now = std.sys.Clock.now() / 1_000_000
+        if !switching_enabled(core) || button_alive(core, now) { w = Watch {} } else {
+            w.follow_focus(now)
+            w.follow_dialog(now)
+        }
+        // The panel is ready before the dialog opens, and let go later.
+        let near = w.client != 0 || w.seen != 0 && now < w.seen + RELEASE_MS
+        if w.client != 0 && now >= ask_at {
+            ask_at = now + ASK_PLAYER_MS
+            let free = core.with { mut c => let asked = c.asking_player; c.asking_player = true; !asked }
+            if free { Hub.ask(.WhoPlays) }
+        }
+        if told.0 != near || told.1 != w.dialog { told = (near, w.dialog); Hub.tell(.QuitDialog { near, dialog: w.dialog }) }
+    }
+}
+
+fn who_plays(core: Mutex<Core>) needs { Hub, Pc, Http, std.sys.Fs } {
+    let name = league_username(Pc.running()) ?? ""
+    let changed = core.with { mut c => c.asking_player = false; let other = c.player != name; c.player = name.clone(); other }
+    if changed { Hub.tell(.Playing { name }) }
+}
+
+pub layer Eyes.Windows: Eyes needs { la.win.Gdi, la.win.User, la.win.Kernel, la.win.Mem } {
+    fn front() -> u64 { la.win.User.foreground() }
+    fn is_client(window: u64) -> bool { la.win.program_of(window) == "leagueclientux.exe" }
+    fn is_panel(window: u64) -> bool { window == la.win.titled(la.win.PANEL_TITLE) }
+    fn bounds(window: u64) -> Option<la.win.Rect> { la.win.visible_bounds(window) }
+    fn pointer() -> la.win.Point { let at = la.win.Point { x: -1, y: -1 }; let _ = la.win.User.cursor_at(mut at); at }
+    fn capture(area: la.win.Rect) -> Option<Picture> { la.win.copy_screen(area) }
+}

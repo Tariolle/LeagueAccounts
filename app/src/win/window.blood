@@ -22,6 +22,7 @@ pub const HEARD_SECOND: u64 = 8
 
 pub const WINDOW_CLASS: str = "BloodUiWindowClass"
 pub const WINDOW_TITLE: str = "League Accounts"
+pub const PANEL_TITLE: str = "League Accounts Panel"
 
 const WM_COPYDATA: u32 = 0x4A
 const WM_GETMINMAXINFO: u32 = 0x24

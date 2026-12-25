@@ -4,9 +4,10 @@
 
 .DESCRIPTION
   For a machine whose files can't be fetched: the picture is written as text in the workflow's
-  notes, in parts, by the steps after this one. Uses a throwaway APPDATA and LOCALAPPDATA, like bench.ps1.
+  notes, in parts, by the steps after this one. -Panel shows the switch panel under a stand-in for
+  the League client's "Quit?" dialog (quit-dialog.ps1). Uses a throwaway APPDATA and LOCALAPPDATA, like bench.ps1.
 #>
-param([Parameter(Mandatory)] [string] $Exe, [int] $WaitSeconds = 8)
+param([Parameter(Mandatory)] [string] $Exe, [int] $WaitSeconds = 8, [switch] $Panel)
 $ErrorActionPreference = 'Stop'
 $Exe = (Resolve-Path $Exe).Path
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
@@ -31,6 +32,31 @@ $env:APPDATA, $env:LOCALAPPDATA = $saved
 $null = $app.Handle
 try {
     Start-Sleep -Seconds $WaitSeconds
+    if ($Panel) {
+        Add-Type -Namespace Win -Name Mouse -MemberDefinition @'
+[DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+[DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint x, uint y, uint data, System.UIntPtr extra);
+[DllImport("user32.dll")] public static extern System.IntPtr GetForegroundWindow();
+[DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(System.IntPtr window, out uint process);
+'@
+        $click = { param($x, $y) $null = [Win.Mouse]::SetCursorPos($x, $y); Start-Sleep -Milliseconds 300; [Win.Mouse]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); [Win.Mouse]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero) }
+        $standIn = Join-Path $data 'LeagueClientUx.exe'
+        Copy-Item "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" $standIn
+        $client = Start-Process $standIn -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', "$PSScriptRoot\quit-dialog.ps1" -PassThru
+        Start-Sleep -Seconds 6
+        & $click 600 60
+        Start-Sleep -Seconds 1
+        # Over the client's close button, which would open the dialog.
+        $null = [Win.Mouse]::SetCursorPos(1010, 10)
+        Start-Sleep -Seconds 1
+        $null = [Win.Mouse]::SetCursorPos(700, 500)
+        Start-Sleep -Seconds 3
+        & $click 512 360
+        Start-Sleep -Seconds 2
+        $front = 0
+        $null = [Win.Mouse]::GetWindowThreadProcessId([Win.Mouse]::GetForegroundWindow(), [ref] $front)
+        Write-Output "::notice title=front::$((Get-Process -Id $front).ProcessName), stand-in exited: $($client.HasExited)"
+    }
     $state = if ($app.HasExited) { "exited with $($app.ExitCode)" } else { "running, window $($app.MainWindowHandle)" }
     $log = (Get-ChildItem (Join-Path $roaming 'logs') -ErrorAction SilentlyContinue | Get-Content) -join '%0A'
     Write-Output "::notice title=state::$state%0A$log"
@@ -45,5 +71,6 @@ try {
     $bitmap.Save($memory, $codec, $quality)
     [IO.File]::WriteAllText("$PWD/picture.txt", [Convert]::ToBase64String($memory.ToArray()))
 } finally {
+    if ($client -and -not $client.HasExited) { Stop-Process -Id $client.Id -Force }
     if (-not $app.HasExited) { Stop-Process -Id $app.Id -Force }
 }

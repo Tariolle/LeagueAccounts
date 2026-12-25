@@ -1,0 +1,178 @@
+/// The switch panel: finding the client's "Quit?" dialog, following it, and picking an account.
+namespace la
+
+/// A client's middle at `scale`, with a dialog of the given size.
+fn screen_with(scale: f64, dialog: (f64, f64)) -> Picture {
+    let (w, h) = ((460.0 * scale).to_i32(), (240.0 * scale).to_i32())
+    let border = scaled(2.0, scale)
+    let (half_w, half_h) = ((dialog.0 * scale / 2.0).to_i32(), (dialog.1 * scale / 2.0).to_i32())
+    let pixels: Vec<u8> = Vec.with_capacity((w * h * 4).to_u64())
+    for y in 0i32..h {
+        for x in 0i32..w {
+            let (dx, dy) = (if x > w / 2 { x - w / 2 } else { w / 2 - x }, if y > h / 2 { y - h / 2 } else { h / 2 - y })
+            let color: u32 = if dx > half_w || dy > half_h { 0x252329 }
+                else if dx > half_w - border || dy > half_h - border { if y > h / 2 { 0x785A28 } else { 0x463714 } }
+                else if dx < half_w / 2 && dy < 10 { 0xA09B8C } else { 0x010A13 }
+            pixels.push((color & 0xFF).to_u8()); pixels.push((color >> 8 & 0xFF).to_u8()); pixels.push((color >> 16).to_u8()); pixels.push(0)
+        }
+    }
+    Picture { w, h, pixels }
+}
+
+fn near(a: i32, b: f64) -> bool { std.f64.abs(a.to_f64() - b) <= 4.0 }
+
+test "the quit dialog is found at every client size" {
+    for scale in [0.8f64, 1.0, 1.25, 1.5, 2.0] {
+        let .Some(at) = find_dialog(screen_with(scale, (354.0, 131.0)), scale) else { assert false; return }
+        assert near(at.w(), 354.0 * scale) && near(at.h(), 131.0 * scale)
+    }
+}
+
+test "other sizes and plain screens are no quit dialog" {
+    for size in [(240.0f64, 131.0f64), (450.0, 131.0), (354.0, 60.0), (354.0, 236.0)] { assert find_dialog(screen_with(1.0, size), 1.0).is_none() }
+    for part in [0u8, 255u8] { assert find_dialog(Picture { w: 460, h: 240, pixels: Vec.filled(460 * 240 * 4, part) }, 1.0).is_none() }
+}
+
+test "the panel joins the dialog and grows downward" {
+    let dialog = la.win.Rect { left: 459, top: 293, right: 813, bottom: 424 }
+    assert panel_place(dialog, 1.0, 50.0) == la.win.Rect { left: 459, top: 424, right: 813, bottom: 474 }
+    assert panel_place(dialog, 1.0, 230.0).h() == 230
+}
+
+test "only the corner is the close button" {
+    let client = la.win.Rect { left: 100, top: 50, right: 1380, bottom: 770 }
+    assert on_close_button(client, 1.0, la.win.Point { x: 1362, y: 63 })
+    // The settings button next to it, and just outside the client.
+    for (x, y) in [(1329i32, 63i32), (1390, 63), (1362, 100)] { assert !on_close_button(client, 1.0, la.win.Point { x, y }) }
+}
+
+const CLIENT: u64 = 7
+const OWN_PANEL: u64 = 8
+const OTHER: u64 = 9
+
+struct Sight { front: u64 = 0, open: bool = false, minimized: bool = false, at_close: bool = false, looks: u64 = 0 }
+
+service Stage { fn set(how: fn(mut Sight)); fn looks() -> u64; }
+
+fn new_sight(s: Sight) -> Shared<Mutex<Sight>> { Shared.new_mutex(s.clone()) }
+
+/// A League client that may show its dialog.
+layer Eyes.Test(start: Sight): Eyes, Stage {
+    let state: Shared<Mutex<Sight>> = new_sight(start)
+    fn set(how: fn(mut Sight)) { Shared.with_mutex(state) { mut s => how(mut s) } }
+    fn looks() -> u64 { Shared.with_mutex(state) { mut s => s.looks } }
+    fn front() -> u64 { Shared.with_mutex(state) { mut s => s.front } }
+    fn is_client(window: u64) -> bool { window == CLIENT }
+    fn is_panel(window: u64) -> bool { window == OWN_PANEL }
+    fn bounds(_window: u64) -> Option<la.win.Rect> { Shared.with_mutex(state) { mut s => if s.minimized { .None } else { .Some(la.win.Rect { left: 0, top: 0, right: 1280, bottom: 720 }) } } }
+    fn pointer() -> la.win.Point { Shared.with_mutex(state) { mut s => if s.at_close { la.win.Point { x: 1262, y: 13 } } else { la.win.Point { x: 640, y: 360 } } } }
+    fn capture(_area: la.win.Rect) -> Option<Picture> { Shared.with_mutex(state) { mut s => s.looks += 1; .Some(screen_with(1.0, if s.open { (354.0, 131.0) } else { (240.0, 131.0) })) } }
+}
+
+fn Watch.look(mut w: Watch, now: u64) -> bool needs { Eyes } { w.follow_focus(now); w.follow_dialog(now); w.dialog.is_some() }
+
+test "the dialog is looked for after the close button, and followed" {
+    let start = Sight {}
+    provide { Eyes.Test(start) } {
+        let w = Watch {}
+        Stage.set { mut s => s.front = OTHER }
+        assert !w.look(1000) && w.client == 0
+        Stage.set { mut s => s.front = CLIENT; s.open = true }
+        // Not asked for: the screen isn't even read.
+        assert !w.look(1100) && Stage.looks() == 0
+        Stage.set { mut s => s.at_close = true }
+        assert w.look(1200)
+        Stage.set { mut s => s.at_close = false; s.front = OWN_PANEL }
+        assert w.look(9000)
+        // Another window in front leaves the dialog in view.
+        Stage.set { mut s => s.front = OTHER }
+        assert w.look(9100)
+        Stage.set { mut s => s.minimized = true }
+        assert !w.look(9200)
+        // Back to the client: it is there at once.
+        Stage.set { mut s => s.minimized = false; s.front = CLIENT }
+        assert w.look(9300)
+        Stage.set { mut s => s.open = false }
+        assert !w.look(9400)
+        // Two seconds after the button, it is no longer expected.
+        let looks = Stage.looks()
+        assert !w.look(20_000) && Stage.looks() == looks
+    }
+}
+
+fn panel_state() -> la.view.State {
+    let s = la.view.State {}
+    for (id, tier) in [("one", "Gold"), ("two", "Master"), ("now", "Challenger")] {
+        s.accounts.push(Account { account_id: id.clone(), server: "euw", region_display: "EUW", name: "$id#EUW", tier: tier.clone(), division: "I", lp: "1" })
+    }
+    s.panel.player = "NOW"
+    s.panel.ready = true
+    s.panel.follow(true, .Some(QuitDialog { at: la.win.Rect { left: 0, top: 0, right: 354, bottom: 131 }, scale: 1.0 }))
+    s
+}
+
+test "the panel lists the other accounts and signs in" {
+    let s = panel_state()
+    assert s.panel_shown() && s.panel_height() == 50.0
+    s.panel_act(.Toggle)
+    let list = s.panel_accounts()
+    assert list.len() == 2 && list[0].account_id == "two"
+    assert s.panel_height() == 122.0
+    s.panel_act(.Pick { key: list[0].key() })
+    assert s.panel.busy() && s.work.len() == 1 && s.work[0] is .PanelLogin { .. }
+    // The client closes during the login, and the panel stays.
+    s.panel.follow(false, .None)
+    assert s.panel_shown()
+    s.panel_end("riot_unavailable", .None, false)
+    assert s.panel_shown() && s.panel.face is .Failed { retry: .Some(_), .. }
+    s.panel_act(.Dismiss)
+    s.panel.follow(false, .None)
+    assert !s.panel_shown() && s.panel.face is .Idle
+}
+
+test "a success leaves by itself, and a refused password isn't tried again" {
+    let s = panel_state()
+    let key = s.accounts[0].key()
+    s.panel_act(.Pick { key: key.clone() })
+    s.panel_end("", .None, false)
+    s.panel.tick(s.now + 100)
+    assert s.panel.face is .Done { .. }
+    s.panel.tick(s.now + 3000)
+    assert s.panel.face is .Idle && !s.panel.pinned
+    s.panel_act(.Pick { key })
+    s.panel_end("riot_auth_rejected", .None, true)
+    assert s.panel.face is .Failed { retry: .None, .. }
+}
+
+test "a banned account is explained instead of signed in" {
+    let s = panel_state()
+    s.accounts[0].ban = .Some(Ban { until: .Some(10_000_000) })
+    s.now = 1000
+    s.settings.launch_game = true
+    s.panel_act(.Pick { key: s.accounts[0].key() })
+    assert s.work.is_empty() && s.panel.face is .Failed { retry: .None, .. }
+}
+
+test "the wheel turns by rows, without end" {
+    let s = panel_state()
+    s.accounts = []
+    for i in 0..9 { s.accounts.push(Account { account_id: "id$i", server: "euw", region_display: "EUW", name: "Player$i#EUW" }) }
+    s.panel_act(.Toggle)
+    assert s.panel_height() == 234.0
+    s.now = 1000
+    s.panel_act(.Turn { by: -1.0 })
+    assert s.panel.moving()
+    for i in 0..60 { s.panel.tick(1000 + i * 16) }
+    assert !s.panel.moving()
+    let list = s.panel_accounts()
+    assert la.view.row_at(list, 0.0 - 1.0, 0.0) == .Some(list[8].key())
+    assert la.view.row_at(list, 0.0, 38.0) == .Some(list[1].key())
+    // Dragging isn't picking; a press without moving is.
+    s.panel_act(.Grab { y: 100.0, time: 1 })
+    s.panel_act(.Pull { y: 60.0, time: 20 })
+    s.panel_act(.Release { time: 500, key: .Some(list[3].key()) })
+    assert s.work.is_empty()
+    s.panel_act(.Grab { y: 100.0, time: 1 })
+    s.panel_act(.Release { time: 50, key: .Some(list[3].key()) })
+    assert s.panel.busy()
+}

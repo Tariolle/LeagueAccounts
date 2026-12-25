@@ -2,11 +2,13 @@
 namespace la
 
 const WINDOW: u64 = 1
+/// The switch panel under the League client's "Quit?" dialog.
+const PANEL: u64 = 2
 const WIDE: (f32, f32) = (1440.0, 810.0)
 const LEAST: (f32, f32) = (980.0, 640.0)
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, la.win.User, la.win.Mem, la.win.Kernel, la.win.CredApi, la.win.HttpApi, la.win.PageApi, la.win.LoaderApi, la.win.DoorApi } {
+    provide { std.sys.Host, la.win.User, la.win.Mem, la.win.Kernel, la.win.CredApi, la.win.HttpApi, la.win.PageApi, la.win.LoaderApi, la.win.DoorApi, la.win.Gdi } {
         // Programs started from here must not inherit what only concerns this one.
         la.win.clean_environment()
         let args = std.os.args()
@@ -23,7 +25,7 @@ pub fn main() -> u8 {
         let folder = "$roaming\\LeagueAccounts"
         let program = (try std.sys.Process.self_path()).ok() ?? ""
         let session = log_session(now_ms(), std.sys.Process.pid().to_u64())
-        provide { Log.File("$folder\\logs", session, MAX_LOG_BYTES), Vault.Windows, Http.Windows, Renewals.Live, Hub.Windows, Pc.Windows(read_folders()), Loader.Windows(program.clone()) } {
+        provide { Log.File("$folder\\logs", session, MAX_LOG_BYTES), Vault.Windows, Http.Windows, Renewals.Live, Hub.Windows, Pc.Windows(read_folders()), Loader.Windows(program.clone()), Eyes.Windows } {
             provide { Assets.Program, ui.WindowHost, ui.desktop.Host.Live, std.tasks.PoolTasks } {
                 Log.record(.SessionStarted, .None)
                 let paths = InstallPaths.of(program)
@@ -42,7 +44,7 @@ pub fn main() -> u8 {
 
 /// Answers the exit code, and whether to start the new version, minimized or not.
 fn start(folder: str, program: str, at_startup: bool, minimized: bool) -> (u8, Option<bool>) needs {
-    Hub, Loader, Pc, la.win.DoorApi, std.sys.Random, Assets, Vault, Http, Renewals, Log, la.win.User, la.win.Mem, ui.WindowHost, ui.desktop.Host
+    Hub, Loader, Eyes, Pc, la.win.DoorApi, std.sys.Random, Assets, Vault, Http, Renewals, Log, la.win.User, la.win.Mem, ui.WindowHost, ui.desktop.Host
     std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Process, std.tasks.Tasks
 } {
     let accounts = Accounts.at("$folder\\league_accounts.json")
@@ -78,6 +80,7 @@ fn start(folder: str, program: str, at_startup: bool, minimized: bool) -> (u8, O
         let (door, port) = la.win.open_door(PLUGIN_PORTS) ?? (0, 0)
         let button = fork { if door != 0 { serve_button(core, door, port) } }
         let spare = fork { if door != 0 { serve_button(core, door, port) } }
+        let dialog = fork { watch_quit_dialog(core) }
         let clients = fork { watch_clients(core) }
         result = window(mut state, prefs, if hidden { .Hidden } else if minimized { .Minimized } else { .Shown })
         Hub.stop()
@@ -90,6 +93,7 @@ fn start(folder: str, program: str, at_startup: bool, minimized: bool) -> (u8, O
         std.tasks.Task.join_ok(move three)
         std.tasks.Task.join_ok(move four)
         std.tasks.Task.join_ok(move clients)
+        std.tasks.Task.join_ok(move dialog)
         std.tasks.Task.join_ok(move button)
         std.tasks.Task.join_ok(move spare)
         // Again, for a button that was being turned on just then.
@@ -118,10 +122,10 @@ fn fonts(chinese: bool) -> ui.app.FontSet needs { Assets, std.sys.Fs, std.sys.En
 }
 
 /// This program's own window, among those of the same kind.
-fn own_window() -> u64 needs { la.win.User, la.win.Mem, std.sys.Process } {
+fn own_window(name: str) -> u64 needs { la.win.User, la.win.Mem, std.sys.Process } {
     let pad = la.win.Pad.new(256)
     defer la.win.Pad.close(move pad)
-    let (class, title) = (pad.wide(la.win.WINDOW_CLASS), pad.wide(la.win.WINDOW_TITLE))
+    let (class, title) = (pad.wide(la.win.WINDOW_CLASS), pad.wide(name))
     let found: u64 = 0
     loop {
         found = la.win.User.find_in(0, found, class, title)
@@ -135,6 +139,40 @@ fn own_window() -> u64 needs { la.win.User, la.win.Mem, std.sys.Process } {
 @derive(Copy, Eq)
 enum Opening { Shown, Minimized, Hidden }
 
+/// The switch panel's window: what is on screen now.
+struct PanelWindow {
+    window: u64 = 0
+    mode: la.Mode = .Lol
+    scale: f64 = 0.0
+    at: Option<la.win.Rect> = .None
+}
+
+/// Puts the panel against the dialog, or takes it away. The library only opens its window: it
+/// must appear at its place and size at once.
+fn PanelWindow.follow(mut p: PanelWindow, mut r: ui.app.Runner<u64, la.view.Msg>, mut s: la.view.State) needs { Assets, la.win.User, la.win.Mem, ui.WindowHost, std.sys.Process } {
+    if r.window(PANEL) is .None { p = PanelWindow {}; s.panel.ready = false; s.panel.art = la.view.Art.new(); return }
+    if p.window == 0 { p.window = own_window(la.win.PANEL_TITLE); if p.window == 0 { return } }
+    let .Some(dialog) = s.panel.dialog else { p.hide(); return }
+    if p.scale != dialog.scale || p.mode != s.mode || !s.panel.ready {
+        p.scale = dialog.scale
+        p.mode = s.mode
+        let mode = s.mode
+        let _ = r.with_window(PANEL) { w => let _: Option<()> = try s.panel.art.load_panel(mut w, mode, dialog.scale.to_f32()) }
+        s.panel.ready = true
+        r.invalidate_all()
+    }
+    if !s.panel_shown() { p.hide(); return }
+    let at = panel_place(dialog.at, dialog.scale, s.panel_height().to_f64())
+    if p.at == .Some(at) { return }
+    p.at = .Some(at)
+    la.win.place_panel(p.window, at, dialog.scale)
+    r.invalidate_all()
+}
+
+fn PanelWindow.hide(mut p: PanelWindow) needs { la.win.User } {
+    if p.at.is_some() { p.at = .None; let _ = la.win.User.show(p.window, 0) }
+}
+
 /// Shows the window until the app is closed.
 fn window(mut state: la.view.State, prefs: str, opening: Opening) -> (u8, Option<bool>) needs {
     Hub, Assets, Log, la.win.User, la.win.Mem, ui.WindowHost, ui.desktop.Host, std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Process
@@ -146,11 +184,14 @@ fn window(mut state: la.view.State, prefs: str, opening: Opening) -> (u8, Option
     let desk = la.app.Desk { window: 0, prefs: prefs.clone(), scale: 100 }
     let (ready, tray): (bool, bool) = (false, false)
     let drawn_at: f32 = 0.0
+    let panel = PanelWindow {}
     while !desk.quit {
         let shown = desk.shown
         let moving = shown && (state.refreshing || !state.pending.is_empty() || state.login.is_some())
         let counting = shown && !state.refreshing && state.settings.next_refresh_at().is_some() && la.win.User.is_iconic(desk.window) == 0
         let waiting = shown && (desk.hide_at > 0 || !state.toasts.is_empty() || state.tip.is_some())
+        let (near, tall, leaving) = (state.panel.near || state.panel.pinned, state.panel_height(), state.panel.leaves_at != 0)
+        let (switching, turning) = (state.panel.busy() && state.panel_shown(), state.panel.moving() && state.panel_shown())
         let going = r.next(mut state,
             { _s, sh =>
                 sh.window_with(WINDOW, la.win.WINDOW_TITLE, ui.app.WindowSpec {
@@ -164,14 +205,22 @@ fn window(mut state: la.view.State, prefs: str, opening: Opening) -> (u8, Option
                 sh.on_change { _info => .Resized }
                 // Every frame costs time: once a second only while a countdown is on screen.
                 if counting { sh.every("count", std.time.seconds(1), .Tick) } else if shown { sh.every("clock", std.time.seconds(60), .Tick) }
+                if near {
+                    sh.window_with(PANEL, la.win.PANEL_TITLE, ui.app.WindowSpec {
+                        kind: .FloatingPanel { size: ui.app.Size { w: la.view.PANEL_WIDTH, h: tall }, close: .Ask, visible: false }
+                        capacity: 1024
+                    })
+                    if switching || turning { sh.every("turn", std.time.millis(if switching { 33 } else { 16 }), .Tick) }
+                    if leaving { sh.every("leave", std.time.millis(250), .Tick) }
+                }
                 if moving { sh.every("spin", std.time.millis(33), .Tick) } else if waiting { sh.every("wait", std.time.millis(100), .Tick) }
             },
-            { _id, s, v => la.view.draw(s, mut v) },
+            { id, s, v => if id == PANEL { la.view.draw_panel(s, mut v) } else { la.view.draw(s, mut v) } },
             { s, move m, _c => s.update(move m) })
         if !going { break }
         state.now = now_ms()
         if desk.window == 0 {
-            desk.window = own_window()
+            desk.window = own_window(la.win.WINDOW_TITLE)
             if desk.window == 0 { return (1, .None) }
             la.win.take_frame(desk.window)
             desk.scale = state.settings.ui_scale
@@ -233,6 +282,8 @@ fn window(mut state: la.view.State, prefs: str, opening: Opening) -> (u8, Option
         let zoomed = la.win.User.is_zoomed(desk.window) != 0
         if zoomed != state.maximized { state.maximized = zoomed; changed = true }
         state.tick()
+        state.panel.tick(state.now)
+        panel.follow(mut r, mut state)
         if state.toast_ids != before { changed = true }
         if !ready { ready = true; if opening == .Shown { heard = heard | la.win.HEARD_OPEN }; if opening == .Minimized { desk.shown = true; let _ = la.win.User.show(desk.window, 7) } }
         if heard & (la.win.HEARD_OPEN | la.win.HEARD_SECOND) != 0 {

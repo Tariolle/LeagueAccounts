@@ -28,6 +28,7 @@ pub enum Job {
     /// The offer of the button was declined, and isn't made again.
     DeclineButton
     CatchUp
+    WhoPlays
     RememberSignIn { key: AccountKey, info: SignInInfo }
     /// The window is open: this version works.
     Opened
@@ -67,6 +68,10 @@ pub enum News {
     /// The button in the League client. `change`: it was just turned on (or off), and how that went.
     /// `offer`: the app has just started.
     Button { status: la.view.PluginStatus, change: Option<(bool, ButtonChange)>, offer: bool }
+    /// The League client's "Quit?" dialog came, moved or went. `near`: a client is open.
+    QuitDialog { near: bool, dialog: Option<QuitDialog> }
+    /// Who is signed in to the client, empty when that isn't known.
+    Playing { name: str }
     /// An account was picked in the League client.
     SwitchTo { key: AccountKey }
     /// Something failed outside of a form.
@@ -92,6 +97,9 @@ pub struct Core {
     pub button_seen: u64 = 0
     /// Clients that were open before the button worked, and when to look at them again.
     pub catch_up: Option<(Vec<u32>, u64)> = .None
+    /// Who the client said is signed in, and whether it is being asked.
+    pub player: str = ""
+    pub asking_player: bool = false
     /// The password last copied, until it is wiped.
     pub copied: Option<(str, u64)> = .None
 }

@@ -1,0 +1,86 @@
+/// Reading a part of the screen, and where other programs' windows are.
+namespace la.win
+
+pub shareable extern service Gdi {
+    fn screen(window: u64) -> u64 = "GetDC";
+    fn screen_done(window: u64, dc: u64) -> i32 = "ReleaseDC";
+    fn memory(dc: u64) -> u64 = "CreateCompatibleDC";
+    fn memory_done(dc: u64) -> i32 = "DeleteDC";
+    fn bitmap(dc: u64, w: i32, h: i32) -> u64 = "CreateCompatibleBitmap";
+    fn drop(object: u64) -> i32 = "DeleteObject";
+    fn pick(dc: u64, object: u64) -> u64 = "SelectObject";
+    fn copy(target: u64, x: i32, y: i32, w: i32, h: i32, source: u64, sx: i32, sy: i32, how: u32) -> i32 = "BitBlt";
+    fn bits(dc: u64, bitmap: u64, first: u32, rows: u32, pixels: u64, info: u64, colors: u32) -> i32 = "GetDIBits";
+    fn dwm_bounds(window: u64, attribute: u32, mut rect: Rect, size: u32) -> i32 = "DwmGetWindowAttribute";
+}
+
+/// Copies a part of the screen.
+pub fn copy_screen(area: Rect) -> Option<la.Picture> needs { Gdi, Mem } {
+    let (w, h) = (area.w(), area.h())
+    if w <= 0 || h <= 0 { return .None }
+    let size = (w * h * 4).to_u64()
+    let pad = Pad.new(size + 64)
+    defer Pad.close(move pad)
+    let screen = Gdi.screen(0)
+    if screen == 0 { return .None }
+    defer { let _ = Gdi.screen_done(0, screen) }
+    let memory = Gdi.memory(screen)
+    if memory == 0 { return .None }
+    defer { let _ = Gdi.memory_done(memory) }
+    let bitmap = Gdi.bitmap(screen, w, h)
+    if bitmap == 0 { return .None }
+    defer { let _ = Gdi.drop(bitmap) }
+    let before = Gdi.pick(memory, bitmap)
+    let drawn = Gdi.copy(memory, 0, 0, w, h, screen, area.left, area.top, 0x00CC_0020) != 0
+    // The bitmap must be free before its pixels are read.
+    let _ = Gdi.pick(memory, before)
+    if !drawn { return .None }
+    let info = pad.reserve(40)
+    pad.put_u32(info, 40)
+    pad.put_u32(info + 4, w.to_u32())
+    // Negative: rows from top to bottom.
+    pad.put_u32(info + 8, (0x1_0000_0000 - h.to_u64()).to_u32())
+    pad.put_u32(info + 12, 1 | 32 << 16)
+    let pixels = pad.reserve(size)
+    if Gdi.bits(screen, bitmap, 0, h.to_u32(), pixels, info, 0) != h { return .None }
+    .Some(la.Picture { w, h, pixels: read_bytes(pixels, size) })
+}
+
+/// The part of a window that is drawn, without its invisible borders. `.None` when it is hidden.
+pub fn visible_bounds(window: u64) -> Option<Rect> needs { Gdi, User } {
+    if User.is_visible(window) == 0 || User.is_iconic(window) != 0 { return .None }
+    let rect = Rect {}
+    let found = Gdi.dwm_bounds(window, 9, mut rect, 16) == 0 || User.window_rect(window, mut rect) != 0
+    if found && rect.w() > 0 && rect.h() > 0 { .Some(rect) } else { .None }
+}
+
+/// The file name, in small letters, of the program a window belongs to.
+pub fn program_of(window: u64) -> str needs { User, Kernel, Mem } {
+    let process: u32 = 0
+    let _ = User.window_thread(window, mut process)
+    if process == 0 { return "" }
+    let (_, name) = la.split_path(process_path(process) ?? "")
+    name
+}
+
+/// This app's window with this title. 0: none.
+pub fn titled(title: str) -> u64 needs { User, Mem } {
+    let pad = Pad.new(256)
+    defer Pad.close(move pad)
+    let (class, name) = (pad.wide(WINDOW_CLASS), pad.wide(title))
+    User.find(class, name)
+}
+
+/// Puts the switch panel at its place without taking the focus, a point being `scale` pixels
+/// whatever the screen's own scaling.
+pub fn place_panel(window: u64, at: Rect, scale: f64) needs { User, Mem } {
+    let pad = Pad.new(16)
+    let square = pad.reserve(4)
+    pad.put_u32(square, 1)
+    let _ = User.dwm_set(window, 33, square, 4)
+    Pad.close(move pad)
+    let dpi = std.f64.round(scale * 96.0).to_u64()
+    let _ = User.send(window, WM_DPICHANGED, dpi << 16 | dpi, 0)
+    // Always on top, shown, and not activated.
+    let _ = User.place(window, 0xFFFF_FFFF_FFFF_FFFF, at.left, at.top, at.w(), at.h(), 0x70)
+}

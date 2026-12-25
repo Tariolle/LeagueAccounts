@@ -133,6 +133,8 @@ pub fn Desk.do_work(mut d: Desk, mut s: la.view.State, move work: la.view.Work) 
             d.hide_at = 0
             la.Hub.ask(.Login { request: la.LoginRequest { key, tft: s.mode == .Tft, close_league, launch_banned } })
         }
+        .PanelLogin { key } => la.Hub.ask(.Login { request: la.LoginRequest { key, tft: s.mode == .Tft, close_league: true, launch_banned: false, from_panel: true } })
+        .ShowApp => { d.shown = true; d.raise = true }
         .CancelLogin => la.Hub.cancel_login()
         .EnablePlugin => la.Hub.ask(.EnableButton { window: d.window })
         .RemovePlugin => la.Hub.ask(.RemoveButton { window: d.window })
@@ -233,6 +235,8 @@ pub fn Desk.hear(mut d: Desk, mut s: la.view.State, news: la.News) needs { la.As
         }
         .Restart { minimized } => { d.restart = .Some(minimized); d.quit = true }
         .Button { status, change, offer } => { s.plugin = status; if offer { d.offer = true }; if change is .Some((on, how)) { button_changed(mut s, on, how) } }
+        .QuitDialog { near, dialog } => s.panel.follow(near, dialog)
+        .Playing { name } => { s.panel.player = name.clone() }
         .SwitchTo { key } => {
             d.shown = true
             d.raise = true
@@ -242,8 +246,10 @@ pub fn Desk.hear(mut d: Desk, mut s: la.view.State, news: la.News) needs { la.As
         .LeagueChecked { key, ask, in_game, launch_banned } => if s.login.is_none() {
             if ask { s.dialogs.push(.CloseLeague { key: key.clone(), in_game, launch_banned }) } else { s.show_login(key, false, launch_banned) }
         }
-        .LoginStep { step } => if move s.login.clone() is .Some(l) { let next = l; next.reach(step, s.words); s.login = .Some(next) }
-        .LoginUpdate { progress } => if move s.login.clone() is .Some(l) {
+        .LoginStep { step } => if for_panel(s) { s.panel_step(step) } else if move s.login.clone() is .Some(l) { let next = l; next.reach(step, s.words); s.login = .Some(next) }
+        .LoginUpdate { progress } => if for_panel(s) {
+            if progress is .Some(p) && p.permille is .Some(permille) { s.panel_update((permille + 5) / 10) }
+        } else if move s.login.clone() is .Some(l) {
             let next = l
             next.updating = progress.is_some()
             next.percent = .None
@@ -285,7 +291,15 @@ const HIDE_AFTER_MS: u64 = 1200
 /// Trying again can't fix these, and repeating a refused password can lock the account.
 const FINAL: [str; 5] = ["riot_auth_rejected", "riot_rate_limited", "riot_client_missing", "no_password", "not_found"]
 
+fn is_final(code: str) -> bool { for f in FINAL { if f == code { return true } }; false }
+
+/// The switch panel's login is the one running.
+fn for_panel(s: la.view.State) -> bool { s.panel.busy() }
+
 fn Desk.end_login(mut d: Desk, mut s: la.view.State, outcome: Option<la.LoginOutcome>, code: str, ban: Option<la.Ban>) {
+    // One the main window asked for meanwhile was refused.
+    let refused = code == "login_busy" && s.login.is_some()
+    if for_panel(s) && !refused { s.panel_end(if outcome.is_some() { "" } else { code.clone() }, ban, is_final(code)); return }
     let .Some(login) = s.login.clone() else { return }
     let l = login
     if outcome is .Some(done) {
@@ -305,12 +319,9 @@ fn Desk.end_login(mut d: Desk, mut s: la.view.State, outcome: Option<la.LoginOut
         return
     }
     if ban is .Some(b) {
-        let text = if b.until is .Some(until) { s.words.say_with("ban.stopped", [la.slot("date", s.words.date_time(until, s.offset_s)), la.slot("time", s.words.ban_left(until, s.now))]) } else { s.say("ban.stoppedPermanent") }
-        l.end(.Error, s.say("ban.title"), text, false)
+        l.end(.Error, s.say("ban.title"), s.ban_text(b), false)
     } else {
-        let last = false
-        for f in FINAL { if f == code { last = true } }
-        l.end(.Error, s.say("login.failed"), s.words.error(code), !last)
+        l.end(.Error, s.say("login.failed"), s.words.error(code), !is_final(code))
     }
     s.login = .Some(l)
     // Closed to the notification area meanwhile: the error must be seen.

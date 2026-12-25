@@ -125,6 +125,9 @@ pub enum WindowAct { Minimize, Maximize, Close }
 /// What the program must do for the window, outside of it.
 @derive(Eq)
 pub enum Work {
+    /// Brings the main window back.
+    ShowApp
+    PanelLogin { key: la.AccountKey }
     Window { act: WindowAct }
     SavePrefs
     Refresh { force: bool }
@@ -198,6 +201,7 @@ pub enum Msg {
     CloseToast { id: u64 }
     HoldToast { id: u64 }
     CloseUpdate
+    Panel { act: PanelAct }
     CancelLogin
     CloseLogin
     RetryLogin
@@ -236,6 +240,7 @@ pub struct State {
     pub plugin: PluginStatus = .Off
     pub riot_found: bool = true
     pub login: Option<Login> = .None
+    pub panel: Panel = Panel {}
     pub toasts: Vec<Toast> = []
     pub toast_ids: u64 = 0
     pub update: UpdateView = UpdateView {}
@@ -752,6 +757,7 @@ pub fn State.update(mut s: State, move msg: Msg) {
             for i in 0..s.toasts.len() { if s.toasts[i].id == id { s.toasts[i].ends = std.num.max(s.toasts[i].ends, s.now + 2000) } }
         }
         .CloseUpdate => { let _ = s.update_closed.insert(s.update.key()) }
+        .Panel { act } => s.panel_act(act)
         .CancelLogin => s.cancel_login()
         .CloseLogin => { s.login = .None }
         .KeepLocale => s.close_dialog()

@@ -4,6 +4,8 @@ namespace la.tools.shot
 
 const NOW: u64 = 1_798_203_900_000
 
+fn few(list: [la.Account]) -> Vec<la.Account> { let out: Vec<la.Account> = []; for i in 0..5 { out.push(list[i].clone()) }; out }
+
 fn scene(name: str, mut s: la.view.State) {
     if name == "tft" { s.mode = .Tft }
     if name == "list" { s.list = true }
@@ -26,6 +28,14 @@ fn scene(name: str, mut s: la.view.State) {
     if name == "welcome" { s.dialogs.push(.Welcome) }
     if name == "add" { s.update(.OpenAdd) }
     if name == "many" { s.update(.OpenAdd); s.update(.AddTab { many: true }) }
+    if name.starts_with("panel") {
+        s.panel.near = true
+        if name == "panel-list" { s.panel_act(.Toggle) }
+        if name == "panel-few" { s.accounts = few(s.accounts); s.panel_act(.Toggle) }
+        if name == "panel-busy" || name == "panel-done" || name == "panel-failed" { s.panel_act(.Pick { key: s.accounts[0].key() }); s.panel_step(.SignIn) }
+        if name == "panel-done" { s.panel_end("", .None, false) }
+        if name == "panel-failed" { s.panel_end("riot_client_failed", .None, false) }
+    }
     if name == "login" || name == "done" || name == "failed" {
         s.show_login(s.accounts[0].key(), false, false)
         if s.login is .Some(l) {
@@ -39,9 +49,10 @@ fn scene(name: str, mut s: la.view.State) {
 }
 
 fn turn(mut r: ui.app.Runner<u64, la.view.Msg>, mut state: la.view.State) needs { ui.WindowHost } {
+    let (panel, tall) = (state.panel.near, state.panel_height())
     let _ = r.next(mut state,
-        { _s, sh => sh.window_with(1, "League Accounts", ui.app.WindowSpec { kind: .Standard { initial_size: ui.app.Size { w: 1440.0, h: 810.0 } }, capacity: 4096 }) },
-        { _id, s, v => la.view.draw(s, mut v) },
+        { _s, sh => sh.window_with(1, "League Accounts", ui.app.WindowSpec { kind: .Standard { initial_size: ui.app.Size { w: if panel { la.view.PANEL_WIDTH } else { 1440.0 }, h: if panel { tall } else { 810.0 } } }, capacity: 4096 }) },
+        { _id, s, v => if s.panel.near { la.view.draw_panel(s, mut v) } else { la.view.draw(s, mut v) } },
         { s, move m, _c => s.update(move m) })
 }
 
@@ -59,7 +70,7 @@ fn shoot(assets: str, out: str, name: str, lang: la.Lang, scale: u64) needs { ui
         turn(mut r, mut state)
         if pass == 0 {
             let _ = r.with_window(1) { w =>
-                try { state.art.load(mut w, scale.to_f64().to_f32())? } catch {
+                try { if state.panel.near { state.panel.art.load_panel(mut w, .Lol, scale.to_f64().to_f32())? } else { state.art.load(mut w, scale.to_f64().to_f32())? } } catch {
                     la.Missing { name } => std.sys.Stdio.eprintln("missing $name")
                     _ => std.sys.Stdio.eprintln("a picture can't be read")
                 }

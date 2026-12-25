@@ -55,6 +55,7 @@ fn carry_out(core: Mutex<Core>, move job: Job) needs { Hub, Loader, Pc, Assets, 
         .RemoveButton { window } => remove_button(core, window)
         .DeclineButton => { let _ = change_settings(core) { mut s => s.client_button_declined = true } }
         .CatchUp => catch_up(core)
+        .WhoPlays => who_plays(core)
         .RememberSignIn { key, info } => remember_sign_in(core, key, info)
         .Opened => {
             start_button(core)
