@@ -5,7 +5,7 @@
 .DESCRIPTION
   Starts the executable several times with a throwaway APPDATA and LOCALAPPDATA
   holding synthetic accounts, so that no real account, setting or password is
-  read or changed. Rank refreshes and update checks are off, so nothing is
+  read or changed. No rank refresh is due and update checks are off, so nothing is
   downloaded. Processes the app starts (WebView2) are counted with it.
 
   Run it once per build, on the same PC, with the same power plan and no other
@@ -21,7 +21,10 @@ param(
     [int] $Runs = 5,
     [int] $Accounts = 25,
     [int] $SettleSeconds = 10,
-    [int] $IdleSeconds = 20
+    [int] $IdleSeconds = 20,
+    # Shows the countdown to the next automatic refresh, which changes every second. Its first
+    # refresh is an hour away, so nothing is downloaded either.
+    [switch] $Countdown
 )
 $ErrorActionPreference = 'Stop'
 $Exe = (Resolve-Path $Exe).Path
@@ -139,7 +142,7 @@ try {
         $utf8 = [Text.UTF8Encoding]::new($false)
         [IO.File]::WriteAllText((Join-Path $roaming 'league_accounts.json'), (ConvertTo-Json @($list) -Depth 4), $utf8)
         [IO.File]::WriteAllText((Join-Path $roaming 'settings.json'), (@{
-            autoRefresh = $false; autoUpdate = $false; clientButtonDeclined = $true; uiLanguage = 'en'; switchOnQuit = $true
+            autoRefresh = [bool] $Countdown; intervalMinutes = 60; lastFullRefresh = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds(); autoUpdate = $false; clientButtonDeclined = $true; uiLanguage = 'en'; switchOnQuit = $true
         } | ConvertTo-Json), $utf8)
 
         $env:APPDATA = Join-Path $data 'Roaming'
@@ -212,7 +215,7 @@ $report = [ordered]@{
         memoryGb = [math]::Round($os.TotalVisibleMemorySize / 1MB, 1)
         windows = "$($os.Caption) $($os.BuildNumber)"
     }
-    accounts = $Accounts; runs = $Runs; settleSeconds = $SettleSeconds; idleSeconds = $IdleSeconds
+    countdown = [bool] $Countdown; accounts = $Accounts; runs = $Runs; settleSeconds = $SettleSeconds; idleSeconds = $IdleSeconds
     median = $median; results = $results
 }
 [IO.File]::WriteAllText($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Out), ($report | ConvertTo-Json -Depth 5))

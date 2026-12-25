@@ -1,0 +1,428 @@
+/// Riot's programs on this computer: which ones run, who is signed in to them, and what their
+/// local web services answer.
+namespace la
+
+@derive(Copy, Eq)
+pub enum Game { League, Tft }
+
+pub fn Game.product(g: Game) -> str { match g { .League => "league_of_legends", .Tft => "teamfighttactics" } }
+
+/// The value under these names, or null.
+fn json_get(v: std.json.Value, path: [str]) -> std.json.Value {
+    let at = v.clone()
+    for name in path { at = (try at.get(name)).ok() ?? std.json.Value.Null }
+    at
+}
+
+fn json_text(v: std.json.Value, path: [str]) -> str { json_get(v, path).as_str() ?? "" }
+
+fn json_number(v: std.json.Value, path: [str]) -> Option<u64> {
+    let found = json_get(v, path)
+    if found.is_number() { (try std.num.parse_u64(found.encode())).ok() } else { .None }
+}
+
+fn json_bool(v: std.json.Value, path: [str]) -> Option<bool> { if json_get(v, path) is .Bool { value } { .Some(value) } else { .None } }
+
+fn json_items(v: std.json.Value, path: [str]) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    if json_get(v, path) is .List { items } { for i in 0..items.len() { out.push(items.get(i).clone()) } }
+    out
+}
+
+fn json_read(text: str) -> std.json.Value { json_at(text, 0) ?? std.json.Value.Null }
+
+/// Same name, whatever the case. Riot's usernames don't depend on it.
+fn same_name(a: str, b: str) -> bool { !a.is_empty() && std.text.eq_ignore_ascii_case(a, b) }
+
+/// The folder and the file name of a Windows path, in lower case.
+fn split_path(path: str) -> (str, str) {
+    let p = std.text.ascii_lower_str(path.replace("/", "\\"))
+    let at = (try p.rfind("\\")).ok()
+    let .Some(i) = at else { return ("", p) }
+    let folder = p[..i].clone()
+    let name = p[i + 1..].clone()
+    (folder, name)
+}
+
+fn parent_of(path: str) -> str { let p = path.replace("/", "\\"); let at = (try p.rfind("\\")).ok() ?? 0; p[..at].clone() }
+
+fn file_there(path: str) -> bool needs { std.sys.Fs } { (try std.sys.Fs.exists(path)).ok() ?? false }
+
+/// Where `RiotClientServices.exe` is, from Riot's own list of installations.
+pub fn riot_client_path() -> Option<str> needs { Pc, std.sys.Fs } {
+    let list = (try std.sys.Fs.read_text("${Pc.folder("ProgramData")}\\Riot Games\\RiotClientInstalls.json")).ok() ?? ""
+    let known = json_read(list)
+    let path = json_text(known, ["rc_default"])
+    if path.is_empty() { path = json_text(known, ["rc_live"]) }
+    if !path.is_empty() && file_there(path) { return .Some(path) }
+    let usual = "C:\\Riot Games\\Riot Client\\RiotClientServices.exe"
+    if file_there(usual) { .Some(usual) } else { .None }
+}
+
+/// Whether Riot's own data says the game is installed.
+pub fn game_installed(game: Game) -> bool needs { Pc, std.sys.Fs } {
+    file_there("${Pc.folder("ProgramData")}\\Riot Games\\Metadata\\${game.product()}.live")
+}
+
+/// Where the League client is installed.
+pub fn league_folder() -> Option<str> needs { Pc, std.sys.Fs } {
+    let text = (try std.sys.Fs.read_text(product_settings_path("league_of_legends"))).ok()?
+    let folder = install_path(text)?
+    if file_there(folder) { .Some(folder) } else { .None }
+}
+
+fn install_path(settings: str) -> Option<str> {
+    for line in lines_of(settings) {
+        if !line.starts_with("product_install_full_path:") { continue }
+        let path = line[26..].clone().replace("\"", "").replace("'", "").replace("\\\\", "\\").trim().clone()
+        return if path.is_empty() { .None } else { .Some(path) }
+    }
+    .None
+}
+
+/// A program's local web service, as its lockfile describes it.
+pub struct LocalApi { pub port: u64, pub process: u32, pub password: str }
+
+/// Reads `name:process:port:password:protocol`.
+pub fn LocalApi.parse(lockfile: str) -> Option<LocalApi> {
+    let parts = lockfile.trim().split(":")
+    if parts.len() != 5 { return .None }
+    let port = (try std.num.parse_u64(parts[2])).ok()?
+    let process = (try std.num.parse_u64(parts[1])).ok()?
+    if port == 0 || port > 65_535 || process > 0xFFFF_FFFF { return .None }
+    .Some(LocalApi { port, process: process.to_u32(), password: parts[3].clone() })
+}
+
+/// The Riot Client's.
+pub fn riot_api() -> Option<LocalApi> needs { Pc, std.sys.Fs } {
+    LocalApi.parse((try std.sys.Fs.read_text("${Pc.folder("LOCALAPPDATA")}\\Riot Games\\Riot Client\\Config\\lockfile")).ok()?)
+}
+
+/// The Riot Client's, unless its lockfile was left by one that is gone: its port may belong to
+/// another program by now, which must not be sent the password again and again.
+pub fn running_riot_api() -> Option<LocalApi> needs { Pc, std.sys.Fs } {
+    let api = riot_api()?
+    let (_, name) = split_path(Pc.path_of(api.process)?)
+    if name == "riotclientservices.exe" || name == "riot client.exe" { .Some(api) } else { .None }
+}
+
+/// Sends a request. `.None` when nothing answers.
+fn LocalApi.ask(a: LocalApi, method: Method, path: str, body: str) -> Option<Response> needs { Http } { let answer: Option<Response> = try a.send(method, path, body); answer }
+
+fn LocalApi.send(a: LocalApi, method: Method, path: str, body: str) -> Response needs { Http } fails { Fault } {
+    let headers: Vec<(str, str)> = [("Authorization", "Basic ${std.enc.base64_str("riot:${a.password}", .Standard)}")]
+    if !body.is_empty() { headers.push(("Content-Type", "application/json")) }
+    Http.send(Request { method, url: "https://127.0.0.1:${a.port}$path", headers, body: bytes_of(body), timeout_ms: 3000 })?
+}
+
+/// The JSON of a successful answer.
+fn LocalApi.get(a: LocalApi, path: str) -> Option<std.json.Value> needs { Http } {
+    let answer = a.ask(.Get, path, "")?
+    if answer.status == 200 { .Some(json_read(answer.text())) } else { .None }
+}
+
+fn succeeded(answer: Option<Response>) -> bool { if answer is .Some(r) { r.status >= 200 && r.status < 300 } else { false } }
+
+/// How far a sign-in to the Riot Client is.
+@derive(Copy, Eq)
+pub enum Session { SignedIn, SignedOut, Unknown { why: Reason } }
+
+const SESSION_PATH: str = "/player-session-lifecycle/v1/session"
+
+/// This answers before Riot's sign-in service is up. Only its own word that a login is awaited
+/// says that the form is ready; an error or a missing authorization doesn't.
+fn session_of(answer: Option<std.json.Value>) -> Session {
+    let .Some(body) = answer else { return .Unknown { why: .AuthUnavailable } }
+    if !json_text(body, ["puuid"]).is_empty() { return .SignedIn }
+    let state = json_text(body, ["loginState"])
+    if state == "PendingLoginStrategy" { return .SignedOut }
+    .Unknown { why: if state.is_empty() { .AuthUnavailable } else if json_bool(body, ["actionRequired"]) == .Some(true) { .AuthInteraction } else { .AuthStarting } }
+}
+
+pub fn LocalApi.session(a: LocalApi) -> Session needs { Http } { session_of(a.get(SESSION_PATH)) }
+
+/// Whether the session can be handed to a game. New terms, a region or a Riot ID may still need
+/// the player first; a game started before that can't sign in.
+fn session_ready(answer: Option<std.json.Value>) -> Reason {
+    let .Some(body) = answer else { return .AuthUnavailable }
+    let state = json_text(body, ["loginState"])
+    // Signed out meanwhile. The login form also needs an action, so this comes first.
+    if state == "PendingLoginStrategy" && json_text(body, ["puuid"]).is_empty() { return .SessionEnded }
+    if json_bool(body, ["actionRequired"]) == .Some(true) { return .SessionActionRequired }
+    if state == "PendingProductContext" { .None } else { .SessionPending }
+}
+
+/// What Riot says about the signed-in account.
+pub fn LocalApi.userinfo(a: LocalApi) -> Option<std.json.Value> needs { Http } {
+    let body = a.get("/rso-auth/v1/authorization/userinfo")?
+    // The information is itself JSON, inside a text.
+    let info = json_get(body, ["userInfo"])
+    .Some(if info.as_str() is .Some(text) { json_read(text) } else { info })
+}
+
+/// The name the Riot Client is signed in with.
+pub fn LocalApi.username(a: LocalApi) -> Option<str> needs { Http } {
+    let name = json_text(a.userinfo()?, ["username"])
+    if name.is_empty() { .None } else { .Some(name) }
+}
+
+/// The name the League client itself is signed in with.
+pub fn LocalApi.game_username(a: LocalApi) -> Option<str> needs { Http } {
+    let body = a.get("/lol-login/v1/session")?
+    let name = json_text(body, ["username"])
+    if json_text(body, ["state"]) == "SUCCEEDED" && !name.is_empty() { .Some(name) } else { .None }
+}
+
+/// `Name#TAG` from the League client's own record.
+fn riot_id_of(body: std.json.Value) -> Option<str> {
+    let (name, tag) = (json_text(body, ["gameName"]).trim().clone(), json_text(body, ["tagLine"]).trim().clone())
+    // Riot shows the tag in capitals but answers in small letters.
+    if name.is_empty() || tag.is_empty() { .None } else { .Some("$name#${std.text.upper(tag)}") }
+}
+
+/// What the League client says about losing rank by not playing.
+@derive(Copy, Eq)
+pub enum QueueDecay {
+    /// This rank can decay, but the answer doesn't say when.
+    Unavailable
+    NoDecay
+    Banked { days: u32 }
+}
+
+@derive(Copy, Eq)
+pub struct DecayRead { pub observation: DecayObservation, pub solo: QueueDecay, pub flex: QueueDecay, pub flex_limit: Option<u32> }
+
+@derive(Copy, Eq)
+pub enum DecayReading {
+    Ranked { read: DecayRead }
+    /// No queue has a rank: unranked, or not loaded yet. One such answer must not erase anything.
+    NoTier
+}
+
+fn can_decay(queue: std.json.Value) -> bool {
+    let tier = std.text.upper(json_text(queue, ["tier"]))
+    tier == "DIAMOND" || tier == "MASTER" || tier == "GRANDMASTER" || tier == "CHALLENGER"
+}
+
+fn queue_decay(queue: Option<std.json.Value>) -> QueueDecay {
+    let .Some(q) = queue else { return .NoDecay }
+    if !can_decay(q) { return .NoDecay }
+    let days = json_get(q, ["warnings", "daysUntilDecay"])
+    if !days.is_number() { return .Unavailable }
+    // A negative count means that nothing is lost.
+    if json_number(q, ["warnings", "daysUntilDecay"]) is .Some(n) && n <= 0xFFFF_FFFF { .Banked { days: n.to_u32() } } else { .NoDecay }
+}
+
+/// How many days a rank without banked days can lose points before it surely leaves Diamond: 50 a
+/// day through Diamond, and 75 a day above it first.
+fn days_in_diamond(queue: std.json.Value) -> Option<u32> {
+    let lp = json_number(queue, ["leaguePoints"])?
+    if lp > 1_000_000 { return .None }
+    if std.text.upper(json_text(queue, ["tier"])) == "DIAMOND" {
+        let above: u64 = match json_text(queue, ["division"]) { "IV" => 0, "III" => 1, "II" => 2, "I" => 3, _ => return .None }
+        return .Some(((above * 100 + lp) / 50 + 1).to_u32())
+    }
+    if can_decay(queue) { .Some((lp / 75 + 1 + 399 / 50 + 1).to_u32()) } else { .None }
+}
+
+fn decay_of(body: std.json.Value, at: u64) -> Option<DecayReading> {
+    let queues = json_items(body, ["queues"])
+    if queues.is_empty() { return .None }
+    let ranked = false
+    let (solo, flex): (Option<std.json.Value>, Option<std.json.Value>) = (.None, .None)
+    for q in queues {
+        if !json_text(q, ["tier"]).is_empty() { ranked = true }
+        let kind = json_text(q, ["queueType"])
+        if kind == "RANKED_SOLO_5x5" { solo = .Some(q.clone()) } else if kind == "RANKED_FLEX_SR" { flex = .Some(q.clone()) }
+    }
+    if !ranked { return .Some(.NoTier) }
+    let (solo_decay, flex_decay) = (queue_decay(solo), queue_decay(flex))
+    // Nothing has its count yet: the client is still loading.
+    if (solo_decay == .Unavailable || flex_decay == .Unavailable) && !(solo_decay is .Banked { .. }) && !(flex_decay is .Banked { .. }) { return .None }
+    let games: Option<u32> = .None
+    for q in [solo, flex.clone()] {
+        if q is .Some(queue) && json_number(queue, ["wins"]) is .Some(wins) { games = .Some((games ?? 0) + (wins + (json_number(queue, ["losses"]) ?? 0)).to_u32()) }
+    }
+    let limit: Option<u32> = if flex_decay is .Banked { .. } && flex is .Some(queue) { days_in_diamond(queue) } else { .None }
+    .Some(.Ranked { read: DecayRead { observation: DecayObservation { read_at: at, seen_at: at, games }, solo: solo_decay, flex: flex_decay, flex_limit: limit } })
+}
+
+/// The League suspension among Riot's restrictions. Those on chat or ranked still allow playing.
+fn league_ban(info: std.json.Value, now: u64) -> Option<Ban> {
+    let ban: Option<Ban> = .None
+    for r in json_items(info, ["ban", "restrictions"]) {
+        if json_text(r, ["scope"]) != "lol" { continue }
+        let kind = json_text(r, ["type"])
+        let until: Option<u64> = .None
+        if kind == "TIME_BAN" {
+            until = json_number(r, ["dat", "expirationMillis"])
+            if !(until is .Some(end) && end > now) { continue }
+        } else if kind != "PERMANENT_BAN" { continue }
+        // The longest counts, and nothing is longer than a permanent one.
+        if ban is .Some(other) { until = if other.until is .Some(a) && until is .Some(b) { .Some(std.num.max(a, b)) } else { .None } }
+        ban = .Some(Ban { until })
+    }
+    ban
+}
+
+/// The region to switch the Riot Client to, so that League signs in where the account plays.
+fn league_region(info: std.json.Value, regions: std.json.Value, current: str) -> Option<str> {
+    let platforms: Vec<str> = []
+    let accounts: Vec<std.json.Value> = [json_get(info, ["lol"])]
+    for more in json_items(info, ["lol_region"]) { accounts.push(more.clone()) }
+    for a in accounts {
+        let id = json_text(a, ["cpid"])
+        if !id.is_empty() && json_bool(a, ["active"]) != .Some(false) { platforms.push(id) }
+    }
+    if platforms.is_empty() || platforms.contains(json_text(regions, [current.clone(), "rso_platform_id"])) { return .None }
+    let platform = platforms[0].clone()
+    // A few regions are named like their platform (KR), most aren't (EUW).
+    if !json_text(regions, [platform.clone(), "rso_platform_id"]).is_empty() { return if platform == current { .None } else { .Some(platform) } }
+    if regions is .Object { keys, .. } {
+        for i in 0..keys.len() { if json_text(regions, [keys.get(i).clone(), "rso_platform_id"]) == platform { return if keys.get(i) == current { .None } else { .Some(keys.get(i).clone()) } } }
+    }
+    .None
+}
+
+/// Closing one of these only leaves the lobby.
+const CLIENT_PROGRAMS: [str; 5] = ["leagueclient.exe", "leagueclientux.exe", "leagueclientuxrender.exe", "tftclient.exe", "tftclient-win64-shipping.exe"]
+/// Closing this one abandons the match.
+const MATCH_PROGRAM: str = "league of legends.exe"
+
+fn runs(programs: [la.win.Running], name: str) -> bool { for p in programs { if p.name == name { return true } }; false }
+
+fn league_open(programs: [la.win.Running]) -> bool {
+    for name in CLIENT_PROGRAMS { if runs(programs, name) { return true } }
+    runs(programs, MATCH_PROGRAM)
+}
+
+/// The services of all open League clients. `.None` as soon as one can't be trusted.
+fn league_apis(programs: [la.win.Running]) -> Option<Vec<LocalApi>> needs { Pc, std.sys.Fs } {
+    let out: Vec<LocalApi> = []
+    for p in programs {
+        if p.name != "leagueclient.exe" { continue }
+        let folder = parent_of(Pc.path_of(p.process)?)
+        let api = LocalApi.parse((try std.sys.Fs.read_text("$folder\\lockfile")).ok()?)?
+        // Left there by another one.
+        if api.process != p.process { return .None }
+        out.push(api)
+    }
+    .Some(out)
+}
+
+/// The name every open League client is signed in with.
+fn league_username(programs: [la.win.Running]) -> Option<str> needs { Pc, Http, std.sys.Fs } {
+    let name: Option<str> = .None
+    for api in league_apis(programs)? {
+        let next = api.game_username()?
+        if name is .Some(before) && !same_name(before, next) { return .None }
+        name = .Some(next)
+    }
+    name
+}
+
+pub struct GameStatus {
+    pub client_open: bool = false
+    pub in_match: bool = false
+    /// Who the Riot Client is signed in as.
+    pub riot_user: Option<str> = .None
+    /// Who the game's own client is signed in as.
+    pub game_user: Option<str> = .None
+}
+
+pub fn GameStatus.open(g: GameStatus) -> bool { g.client_open || g.in_match }
+
+pub fn GameStatus.is(g: GameStatus, name: str) -> bool { same_name(g.riot_user.clone() ?? "", name) && (!g.open() || same_name(g.game_user.clone() ?? "", name)) }
+
+pub fn game_status() -> GameStatus needs { Pc, Http, std.sys.Fs } {
+    let programs = Pc.running()
+    let riot_user: Option<str> = if riot_api() is .Some(api) && api.session() == .SignedIn { api.username() } else { .None }
+    // TFT's own client has no service: it signs in through the Riot Client that started it.
+    let tft = runs(programs, "tftclient.exe") || runs(programs, "tftclient-win64-shipping.exe")
+    let game_user: Option<str> = if runs(programs, "leagueclient.exe") { league_username(programs) } else if tft { riot_user.clone() } else { .None }
+    let in_match = runs(programs, MATCH_PROGRAM)
+    let client_open = false
+    for name in CLIENT_PROGRAMS { if runs(programs, name) { client_open = true } }
+    GameStatus { client_open, in_match, riot_user, game_user }
+}
+
+pub fn in_match() -> bool needs { Pc } { runs(Pc.running(), MATCH_PROGRAM) }
+
+pub fn game_client_open() -> bool needs { Pc } {
+    let programs = Pc.running()
+    runs(programs, "leagueclient.exe") || runs(programs, "tftclient.exe") || runs(programs, "tftclient-win64-shipping.exe")
+}
+
+const PHASE_PATH: str = "/lol-gameflow/v1/gameflow-phase"
+
+/// Whether leaving now could count as abandoning: a match, or what comes just before it.
+pub fn committed_to_match() -> bool needs { Pc, Http, std.sys.Fs } {
+    let programs = Pc.running()
+    if runs(programs, MATCH_PROGRAM) { return true }
+    for api in league_apis(programs) ?? [] {
+        let phase = json_text(api.get(PHASE_PATH) ?? std.json.Value.Null, [])
+        for busy in ["ReadyCheck", "ChampSelect", "GameStart", "InProgress", "Reconnect"] { if phase == busy { return true } }
+    }
+    false
+}
+
+/// The open League clients. One that was started again has another number.
+pub fn league_client_ids() -> Vec<u32> needs { Pc } {
+    let out: Vec<u32> = []
+    for p in Pc.running() { if p.name == "leagueclient.exe" { out.push(p.process) } }
+    out.sort()
+    out
+}
+
+/// Restarts only the League client's interface; it stays signed in. False when no client is open,
+/// or when one is anywhere near a match.
+pub fn reload_league_interface() -> bool needs { Pc, Http, std.sys.Fs } {
+    let apis = league_apis(Pc.running()) ?? []
+    for api in apis {
+        let phase = json_text(api.get(PHASE_PATH) ?? std.json.Value.Null, [])
+        if phase != "None" && phase != "Lobby" && phase != "EndOfGame" { return false }
+    }
+    for api in apis { if !succeeded(api.ask(.Post, "/riotclient/kill-and-restart-ux", "")) { return false } }
+    !apis.is_empty()
+}
+
+/// The Riot ID of this account, when it is the one playing.
+pub fn riot_id_for(name: str) -> Option<str> needs { Pc, Http, std.sys.Fs } {
+    let programs = Pc.running()
+    if !same_name(league_username(programs)?, name) { return .None }
+    let id: Option<str> = .None
+    for api in league_apis(programs)? {
+        let next = riot_id_of(api.get("/lol-summoner/v1/current-summoner")?)?
+        if id is .Some(before) && !std.text.eq_ignore_ascii_case(before, next) { return .None }
+        id = .Some(next)
+    }
+    id
+}
+
+/// Who the Riot Client is signed in as, and whether Riot knows a checked phone number.
+pub fn phone_status() -> Option<(str, bool)> needs { Pc, Http, std.sys.Fs } {
+    let api = running_riot_api()?
+    if api.session() != .SignedIn { return .None }
+    let info = api.userinfo()?
+    let name = json_text(info, ["username"])
+    if name.is_empty() { return .None }
+    .Some((name, json_bool(info, ["phone_number_verified"])?))
+}
+
+/// Who the League client is signed in as, and what it says about decay. Riot tells that only to
+/// the player's own client.
+pub fn decay_status() -> Option<(str, DecayReading)> needs { Pc, Http, std.sys.Fs, std.sys.Clock } {
+    let name: Option<str> = .None
+    let reading: Option<DecayReading> = .None
+    for api in league_apis(Pc.running())? {
+        let next = api.game_username()?
+        if name is .Some(before) && !same_name(before, next) { return .None }
+        if reading.is_none() {
+            if api.get("/lol-ranked/v1/current-ranked-stats") is .Some(stats) { reading = decay_of(stats, now_ms()) }
+            // The ranks are this account's only if it is still signed in.
+            if !same_name(api.game_username()?, next) { return .None }
+        }
+        name = .Some(next)
+    }
+    .Some((name?, reading?))
+}

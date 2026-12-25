@@ -1,0 +1,93 @@
+/// Vietnamese accounts: Riot's "update your profile" step asks a server that often never answers.
+/// With its two addresses blocked in Windows' `hosts` file during the sign-in, Riot gives up at
+/// once and goes on. Writing that file needs administrator rights.
+namespace la
+
+const PROFILE_HOSTS: [str; 2] = ["login.pp.m.zing.vn", "vn-api.vnggames.app"]
+/// Marks this app's lines, so that only those are removed.
+const HOSTS_MARK: str = "# LeagueAccounts VN skip"
+
+fn hosts_path() -> str needs { Pc } { "${Pc.folder("SystemRoot")}\\System32\\drivers\\etc\\hosts" }
+
+fn line_ending(text: str) -> str { if text.contains("\r\n") || text.is_empty() { "\r\n" } else { "\n" } }
+
+/// The words of a line, whatever is between them.
+fn words_of(line: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for w in line.replace("\t", " ").replace("\r", " ").split(" ") { if !w.is_empty() { out.push(w.clone()) } }
+    out
+}
+
+fn hosts_blocked(text: str) -> bool {
+    for host in PROFILE_HOSTS {
+        let found = false
+        for line in text.split("\n") {
+            let words = words_of(line)
+            if words.len() > 1 && words[0] == "127.0.0.1" && words.contains(host) { found = true }
+        }
+        if !found { return false }
+    }
+    true
+}
+
+/// `text` with both addresses blocked.
+fn block_hosts(text: str) -> str {
+    if hosts_blocked(text) { return text.clone() }
+    let end = line_ending(text)
+    let out = text.clone()
+    if !out.is_empty() && !out.ends_with("\n") { out.push(end) }
+    for host in PROFILE_HOSTS { out.push("127.0.0.1 $host $HOSTS_MARK$end") }
+    out
+}
+
+/// `text` without this app's lines.
+fn unblock_hosts(text: str) -> str {
+    let out = ""
+    let lines = text.split("\n")
+    for i in 0..lines.len() {
+        if lines[i].contains(HOSTS_MARK) { continue }
+        out.push(lines[i])
+        if i + 1 < lines.len() { out.push("\n") }
+    }
+    out
+}
+
+pub fn skip_profile_step() -> bool needs { Pc, Log, std.sys.Fs } {
+    let path = hosts_path()
+    let done = try {
+        let text = std.sys.Fs.read_text(path)?
+        let blocked = block_hosts(text)
+        if blocked != text { std.sys.Fs.write(path, bytes_of(blocked))?; Log.record(.HostsPatched, .None) }
+        true
+    } catch { _ => false }
+    if !done { Log.record(.LoginWaiting, .HostsPatchFailed); restore_hosts() }
+    done
+}
+
+/// Also run at every start: the app may have been closed in the middle of a sign-in.
+pub fn restore_hosts() needs { Pc, Log, std.sys.Fs } {
+    let path = hosts_path()
+    try {
+        let text = std.sys.Fs.read_text(path)?
+        if text.contains(HOSTS_MARK) { std.sys.Fs.write(path, bytes_of(unblock_hosts(text)))?; Log.record(.HostsRestored, .None) }
+    } catch { _ => () }
+}
+
+test "blocking and unblocking hosts leaves the file as it was" {
+    for text in ["# comment\r\n127.0.0.1 localhost\r\n", "# comment\n127.0.0.1 localhost\n", ""] {
+        let blocked = block_hosts(text)
+        assert hosts_blocked(blocked)
+        assert !hosts_blocked(text)
+        assert block_hosts(blocked) == blocked
+        assert unblock_hosts(blocked) == text
+    }
+    let open_end = "# comment\r\n127.0.0.1 localhost"
+    assert unblock_hosts(block_hosts(open_end)) == "$open_end\r\n"
+}
+
+test "lines of the user's own are kept" {
+    let own = "127.0.0.1 login.pp.m.zing.vn\n"
+    assert unblock_hosts(own) == own
+    assert !hosts_blocked(own)
+    assert !hosts_blocked("# 127.0.0.1 login.pp.m.zing.vn vn-api.vnggames.app\n")
+}

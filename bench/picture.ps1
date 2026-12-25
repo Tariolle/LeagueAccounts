@@ -4,7 +4,7 @@
 
 .DESCRIPTION
   For a machine whose files can't be fetched: the picture is written as text in the workflow's
-  notes, in parts. Uses a throwaway APPDATA and LOCALAPPDATA, like bench.ps1.
+  notes, in parts, by the steps after this one. Uses a throwaway APPDATA and LOCALAPPDATA, like bench.ps1.
 #>
 param([Parameter(Mandatory)] [string] $Exe, [int] $WaitSeconds = 8)
 $ErrorActionPreference = 'Stop'
@@ -43,10 +43,7 @@ try {
     $quality.Param[0] = [Drawing.Imaging.EncoderParameter]::new([Drawing.Imaging.Encoder]::Quality, [long] 60)
     $memory = [IO.MemoryStream]::new()
     $bitmap.Save($memory, $codec, $quality)
-    $text = [Convert]::ToBase64String($memory.ToArray())
-    for ($i = 0; $i * 60000 -lt $text.Length; $i++) {
-        Write-Output "::notice title=picture $i::$($text.Substring($i * 60000, [Math]::Min(60000, $text.Length - $i * 60000)))"
-    }
+    [IO.File]::WriteAllText("$PWD/picture.txt", [Convert]::ToBase64String($memory.ToArray()))
 } finally {
     if (-not $app.HasExited) { Stop-Process -Id $app.Id -Force }
 }

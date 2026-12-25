@@ -15,3 +15,10 @@ pub fn zero_pad(value: u64, width: u64) -> str {
     text.push_u64(value)
     text
 }
+
+/// The bytes of `text`, for a file.
+pub fn bytes_of(text: str) -> Vec<u8> {
+    let out: Vec<u8> = []
+    out.push_bytes(text)
+    out
+}

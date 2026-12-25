@@ -135,3 +135,67 @@ priv fn fault_now() -> HttpFault needs { Mem } {
         _ => .Request
     }
 }
+
+pub shareable extern service PageApi {
+    fn set_nothing(handle: u64, option: u32, buffer: u64, size: u32) -> i32 = "WinHttpSetOption";
+    fn upgrade(request: u64, context: u64) -> u64 = "WinHttpWebSocketCompleteUpgrade";
+    fn say(socket: u64, kind: u32, text: u64, size: u32) -> u32 = "WinHttpWebSocketSend";
+    fn hear(socket: u64, buffer: u64, size: u32, mut got: u32, mut kind: u32) -> u32 = "WinHttpWebSocketReceive";
+}
+
+const OPTION_UPGRADE: u32 = 114
+const PAGE_MESSAGE: u32 = 2
+const PAGE_PART: u32 = 3
+
+/// An open line to a page's debugger on this computer.
+@derive(Copy)
+pub struct PageLine { priv session: u64, priv connection: u64, priv request: u64, priv socket: u64 }
+
+/// Opens a line to `ws://127.0.0.1:<port><path>`. An answer may take up to `wait_ms`.
+pub fn PageLine.open(port: u64, path: str, wait_ms: u64) -> PageLine needs { Mem, HttpApi, PageApi } fails { HttpFault } {
+    let pad = Pad.new(512 + path.len() * 2)
+    defer Pad.close(move pad)
+    let (agent, host, verb, path_at) = (pad.wide("LeagueAccounts"), pad.wide("127.0.0.1"), pad.wide("GET"), pad.wide(path))
+    let line = PageLine { session: HttpApi.open(agent, DIRECT, 0, 0, 0), connection: 0, request: 0, socket: 0 }
+    let wait = wait_ms.to_i32()
+    if line.session != 0 { line.connection = HttpApi.connect(line.session, host, port.to_u32(), 0) }
+    if line.connection != 0 { line.request = HttpApi.open_request(line.connection, verb, path_at, 0, 0, 0, 0) }
+    if line.request != 0 {
+        let _ = HttpApi.set_timeouts(line.request, 2000, 2000, 2000, wait)
+        if PageApi.set_nothing(line.request, OPTION_UPGRADE, 0, 0) != 0 && HttpApi.send(line.request, 0, 0, 0, 0, 0, 0) != 0 && HttpApi.receive(line.request, 0) != 0 {
+            line.socket = PageApi.upgrade(line.request, 0)
+        }
+    }
+    if line.socket == 0 { line.close(); fail .Connection }
+    line
+}
+
+pub fn PageLine.close(l: PageLine) needs { HttpApi } {
+    close_handle(l.socket)
+    close_handle(l.request)
+    close_handle(l.connection)
+    close_handle(l.session)
+}
+
+pub fn PageLine.say(l: PageLine, text: str) -> bool needs { Mem, PageApi } {
+    let pad = Pad.new(text.len() + 32)
+    let at = pad.bytes(text)
+    let sent = PageApi.say(l.socket, PAGE_MESSAGE, at, text.len().to_u32()) == 0
+    Pad.close(move pad)
+    sent
+}
+
+/// The next message, or nothing when the page is gone or silent for too long.
+pub fn PageLine.hear(l: PageLine) -> Option<str> needs { Mem, PageApi } {
+    let pad = Pad.new(READ_SIZE + 16)
+    defer Pad.close(move pad)
+    let buffer = pad.reserve(READ_SIZE)
+    let out: Vec<u8> = []
+    loop {
+        let (got, kind): (u32, u32) = (0, 0)
+        if PageApi.hear(l.socket, buffer, READ_SIZE.to_u32(), mut got, mut kind) != 0 || kind != PAGE_MESSAGE && kind != PAGE_PART { return .None }
+        out.push_bytes(read_bytes(buffer, got.to_u64()))
+        if out.len() > 4_194_304 { return .None }
+        if kind == PAGE_MESSAGE { return .Some(std.text.from_utf8_lossy(out)) }
+    }
+}

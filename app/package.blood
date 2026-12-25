@@ -18,7 +18,10 @@ Package {
             "IsWindow", "IsWindowVisible", "IsZoomed", "LoadImageW", "LoadResource", "LockResource", "MonitorFromWindow", "OpenClipboard"
             "PostMessageW", "RegCloseKey", "RegCreateKeyExW", "RegDeleteValueW", "RegOpenKeyExW", "RegQueryValueExW", "RegSetValueExW", "RegisterClipboardFormatW"
             "RegisterWindowMessageW", "SendMessageTimeoutW", "SendMessageW", "SetClipboardData", "SetForegroundWindow", "SetPropW", "SetWindowLongPtrW"
-            "SetWindowPos", "ShellExecuteW", "Shell_NotifyIconW", "ShowWindow", "BeginUpdateResourceW", "UpdateResourceW", "EndUpdateResourceW", "Sleep", "TrackPopupMenu", "OpenProcess", "GetProcessId", "WaitForSingleObject", "la_window_proc"]
-        windows: Link { libs: ["advapi32", "kernel32", "winhttp", "user32", "shell32", "dwmapi"] }
+            "SetWindowPos", "ShellExecuteW", "Shell_NotifyIconW", "ShowWindow", "BeginUpdateResourceW", "UpdateResourceW", "EndUpdateResourceW", "Sleep", "TrackPopupMenu", "OpenProcess", "GetProcessId", "WaitForSingleObject"
+            "CreateToolhelp32Snapshot", "Process32FirstW", "Process32NextW", "QueryFullProcessImageNameW", "NtQueryInformationProcess", "CommandLineToArgvW", "CreateProcessW", "InitializeProcThreadAttributeList", "UpdateProcThreadAttribute", "DeleteProcThreadAttributeList"
+            "CreateJobObjectW", "SetInformationJobObject", "SetEnvironmentVariableW", "SendInput", "GetFileAttributesW", "SetFileAttributesW", "GetAsyncKeyState", "WSAStartup", "socket", "bind", "getsockname", "closesocket"
+            "la_window_proc"]
+        windows: Link { libs: ["advapi32", "kernel32", "winhttp", "user32", "shell32", "dwmapi", "ws2_32", "ntdll"] }
     }
 }

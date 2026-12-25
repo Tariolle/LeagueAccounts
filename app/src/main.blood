@@ -127,6 +127,7 @@ fn window(mut state: la.view.State, prefs: str, opening: Opening) -> (u8, Option
     while !desk.quit {
         let shown = desk.shown
         let moving = shown && (state.refreshing || !state.pending.is_empty() || state.login.is_some())
+        let counting = shown && !state.refreshing && state.settings.next_refresh_at().is_some() && la.win.User.is_iconic(desk.window) == 0
         let waiting = shown && (!state.toasts.is_empty() || state.tip.is_some())
         let going = r.next(mut state,
             { _s, sh =>
@@ -139,7 +140,8 @@ fn window(mut state: la.view.State, prefs: str, opening: Opening) -> (u8, Option
                 })
                 sh.on_close(.Do { work: .Window { act: .Close } })
                 sh.on_change { _info => .Resized }
-                if shown { sh.every("clock", std.time.seconds(1), .Tick) }
+                // Every frame costs time: once a second only while a countdown is on screen.
+                if counting { sh.every("count", std.time.seconds(1), .Tick) } else if shown { sh.every("clock", std.time.seconds(60), .Tick) }
                 if moving { sh.every("spin", std.time.millis(33), .Tick) } else if waiting { sh.every("wait", std.time.millis(100), .Tick) }
             },
             { _id, s, v => la.view.draw(s, mut v) },
