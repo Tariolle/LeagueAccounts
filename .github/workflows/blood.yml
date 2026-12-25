@@ -55,28 +55,12 @@ jobs:
       matrix:
         show: ['', '-Panel', '-SignIn']
     timeout-minutes: 20
-    permissions:
-      contents: read
-      actions: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/download-artifact@v4
         with:
           name: LeagueAccounts-blood
           path: exe
-      - uses: actions/download-artifact@v4
-        if: matrix.show == '-SignIn'
-        with:
-          name: LeagueAccounts-blood
-          path: before
-          run-id: 51823842101
-          github-token: ${{ github.token }}
-      - name: The build that stops
-        if: matrix.show == '-SignIn'
-        shell: pwsh
-        run: |
-          try { ./bench/picture.ps1 -Exe before/LeagueAccounts.exe -SignIn; $said = 'passed' } catch { $said = "$_" }
-          Write-Output "::notice title=before::$said"
       - name: Picture
         shell: pwsh
         run: ./bench/picture.ps1 -Exe exe/LeagueAccounts.exe ${{ matrix.show }}
