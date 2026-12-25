@@ -61,14 +61,8 @@ const CSS = `
 // While the client starts, that core shows Rose's name and picture over the client's own. As this
 // is not Rose, but its library at work for League Accounts, the screen says so. Done at once, and
 // not in load(): the screen is gone by then.
-if (OWN) {
-  const splash = new CSSStyleSheet();
-  splash.replaceSync(`
-html body div[id^="index_loading_div"]::before { background: url("data:image/webp;base64,@@SPLASH@@") center / contain no-repeat; border-radius: 0; }
-html body div[id^="index_loading_div"]::after { content: "League Accounts"; white-space: nowrap; }
-`);
-  document.adoptedStyleSheets = [...document.adoptedStyleSheets, splash];
-}
+@@INTRO@@
+if (OWN) intro();
 
 function element(tag, className, text) {
   const node = document.createElement(tag);

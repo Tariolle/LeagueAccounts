@@ -137,8 +137,8 @@ test "the plugin's script is ours alone to change" {
         let token = new_token() ?? ""
         assert token.len() == 64
         assert install_plugin(plugins, "old", true)
-        // The client's starting screen gets the app's picture only from the app's own core.
-        assert std.sys.Fs.read_text("$plugins\\LeagueAccounts\\index.js")?.contains("data:image/webp;base64,UklGR")
+        // The client's starting screen is the app's only with the app's own core.
+        assert std.sys.Fs.read_text("$plugins\\LeagueAccounts\\index.js")?.contains("function intro(")
         assert install_plugin(plugins, token, false)
         let file = "$plugins\\LeagueAccounts\\index.js"
         let text = std.sys.Fs.read_text(file)?
@@ -147,7 +147,7 @@ test "the plugin's script is ours alone to change" {
         assert text.contains("const PORTS = [47653, 47654, 47655];")
         assert text.contains("const OWN = false;")
         assert !text.contains("@@")
-        assert !text.contains("UklGR")
+        assert !text.contains("function intro(")
         assert text.contains("function wheel(")
         assert text.split("export ").len() == 2
         assert remove_plugin(plugins)

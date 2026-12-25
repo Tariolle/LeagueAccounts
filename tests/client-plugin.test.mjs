@@ -5,9 +5,10 @@ import { readFile } from "node:fs/promises";
 import puppeteer from "puppeteer-core";
 
 const wheel = await readFile(new URL("../app/assets/wheel.js", import.meta.url), "utf8");
+const intro = await readFile(new URL("../app/assets/intro.js", import.meta.url), "utf8");
 const script = (await readFile(new URL("../app/assets/client_plugin.js", import.meta.url), "utf8"))
   .replace("@@WHEEL@@", () => wheel.replaceAll("export ", "")).replace("@@TOKEN@@", "secret").replace("@@PORTS@@", "47653, 47654").replace("@@OWN@@", "true")
-  .replace("@@SPLASH@@", (await readFile(new URL("../app/assets/client_splash.webp", import.meta.url))).toString("base64"));
+  .replace("@@INTRO@@", () => intro.replaceAll("export ", ""));
 // What the library that loads the plugin puts on the client's starting screen, read from the library.
 const roseScreen = (await readFile(new URL("../app/assets/pengu/core.dll", import.meta.url), "latin1")).match(/body\{position:relative\}#pengu-root\{.*?text-transform:uppercase\}/)[0];
 const CORS = { "access-control-allow-origin": "*", "access-control-allow-headers": "authorization, content-type" };
@@ -115,21 +116,36 @@ test("League client plugin", { timeout: 60000 }, async t => {
       assert.equal(await page.$(".la-switch"), null);
       assert.deepEqual(errors, []);
     });
-    await t.test("puts the app's icon and name on the client's starting screen", async () => {
-      const look = async text => {
+    await t.test("shows the app's own starting screen in place of the library's", async () => {
+      const look = async (text, late) => {
         const page = await browser.newPage();
-        await page.setContent(`<style>body { margin: 0; } #index_loading_div_1 { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; }</style><div id="index_loading_div_1"><img></div>`);
+        const errors = [];
+        page.on("pageerror", error => errors.push(error.message));
+        await page.setContent("<style>body { margin: 0; } #index_loading_div_1 { position: fixed; inset: 0; }</style>");
+        const screen = () => page.evaluate(() => { document.body.insertAdjacentHTML("beforeend", '<div id="index_loading_div_1"><img></div>'); });
+        if (!late) await screen();
         // The library's style comes later than the plugin's, and must still lose.
         await page.evaluate(async text => { await import(URL.createObjectURL(new Blob([text], { type: "text/javascript" }))); }, text);
         await page.addStyleTag({ content: roseScreen });
-        return page.evaluate(() => {
-          const [picture, name] = ["::before", "::after"].map(part => getComputedStyle(document.querySelector("#index_loading_div_1"), part));
-          return { picture: picture.backgroundImage.slice(0, 27), width: picture.width, radius: picture.borderRadius, name: name.content };
+        if (late) await screen();
+        const result = await page.evaluate(() => {
+          const shown = part => { const style = getComputedStyle(document.querySelector("#index_loading_div_1"), part); return style.display === "none" ? "" : style.content; };
+          return {
+            before: shown("::before"), after: shown("::after"), intros: document.querySelectorAll("#index_loading_div_1 > .la-intro").length,
+            // Anything else would stop whenever the client is busy.
+            moves: [...new Set(document.getAnimations().flatMap(({ effect }) => effect.getKeyframes().flatMap(Object.keys)))].filter(key => !["offset", "computedOffset", "easing", "composite"].includes(key)).sort(),
+          };
         });
+        assert.deepEqual(errors, []);
+        await page.close();
+        return result;
       };
-      assert.deepEqual(await look(script), { picture: 'url("data:image/webp;base64', width: "144px", radius: "0px", name: '"League Accounts"' });
+      const ours = { before: "", after: "", intros: 1, moves: ["opacity", "transform"] };
+      assert.deepEqual(await look(script, false), ours);
+      assert.deepEqual(await look(script, true), ours);
       // Someone's own Rose or Pengu Loader keeps its screen.
-      assert.equal((await look(script.replace("const OWN = true", "const OWN = false"))).name, '"Rose"');
+      const theirs = await look(script.replace("const OWN = true", "const OWN = false"), false);
+      assert.deepEqual([theirs.after, theirs.intros], ['"Rose"', 0]);
     });
   } finally {
     await browser.close();

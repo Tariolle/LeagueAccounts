@@ -23,6 +23,10 @@ Account frames adapt the live client's `lol-parties` `.tft-player-card`, `.inner
 
 The sign-in screen plays the client's own `hextech-loading-animation` (Lottie `loader_large_v2`, 300×300, 70 frames at 30 fps), which the client embeds in `rcp-fe-lol-shared-components.js`. `app/src/view/loader.blood` draws the same shapes and timings at the rate of the screen. Framed dropdowns, the context menu, the ranked countdown and the settings layout follow the live client's `lol-uikit-framed-dropdown`, `lol-uikit-context-menu`, ranked ladder header and settings dialog, inspected on 2026-10-12.
 
+## Starting screen
+
+The name on the League client's starting screen (`app/assets/intro.js`) is drawn from the shapes of Cinzel Black by Natanael Gama, under the [SIL Open Font License 1.1](https://openfontlicense.org).
+
 ## CJK fonts
 
 Chinese text needs glyphs the League typekit does not ship. Two open-source families cover it, both under the [SIL Open Font License 1.1](https://openfontlicense.org), which permits bundling and subsetting:
