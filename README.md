@@ -20,7 +20,7 @@ One-click login, live ranks and ban countdowns, with passwords kept in Windows C
 - **One-click login** to LoL or TFT through the Riot Client, with a prompt before closing an open client or match.
 - **Live ranks** for both games via OP.GG (hover a rank for its last update time).
 - **Duo finder:** filter by [visible Solo/Duo ranks](https://support.riotgames.com/en-us/league-of-legends/gameplay/ranked-tiers-divisions-and-queues) on the same server (hidden MMR still applies; KR disallows Master duos).
-- **Switch from the client:** quitting League offers **Switch account** right under its own dialog, while the app stays hidden in the notification area.
+- **Switch from the client:** quitting League offers **Switch account** right under its own dialog, while the app stays hidden in the notification area. **Settings › Button inside the client** puts it in the dialog itself, as an optional [Pengu Loader](https://pengu.lol) plugin. Riot does not approve client mods and [its terms](https://www.riotgames.com/en/terms-of-service) forbid unauthorized ones, so this is at your own risk.
 - **Ban check & decay countdown:** see remaining ban time before launching, and track [Diamond+ decay](docs/rank-decay.md).
 - **Extras:** bulk add (`username--Name#TAG--password` or `username--password`), launch with Windows, keyboard shortcuts, import/export, automatic updates, 8 languages.
 

@@ -37,6 +37,8 @@ Account data lives in `%APPDATA%\LeagueAccounts` and is untouched.
 
 `/companion.html?user=mainacc01` previews the panel shown under the League client's quit dialog, and `?scene=login-failed` makes every login fail.
 
+`src/client_plugin.js` is the optional plugin for the League client. The app writes it to Pengu Loader's plugins folder with a token, and serves it on `127.0.0.1` (`src/client_plugin.rs`): names and ranks out, the picked account in. Passwords must never go through it.
+
 ## Translations
 
 Every dictionary lives in `ui/src/i18n.ts`. English (`en`) is the reference:

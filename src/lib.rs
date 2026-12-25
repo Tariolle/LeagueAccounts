@@ -7,6 +7,7 @@
 
 pub mod account_manager;
 pub mod autotype;
+pub mod client_plugin;
 pub mod clipboard;
 pub mod credentials;
 pub mod game_locale;

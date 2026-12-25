@@ -10,6 +10,7 @@ license = "MIT"
 
 [dependencies]
 arboard = "3.6"
+getrandom = "0.3"
 html-escape = "0.2"
 keyring = { version = "3.6", features = ["windows-native"] }
 regex = "1.12"

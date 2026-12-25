@@ -95,6 +95,7 @@ const settings: Settings = {
   launchGame: true,
   hideAfterLogin: true,
   switchOnQuit: true,
+  clientPlugin: false,
   autoUpdate: true,
   uiScale: 100,
   uiLanguage: "en",
@@ -309,8 +310,12 @@ export function installMock(): void {
     openHomeFixAuthor: async () => {},
     setUiLanguage: async () => {},
     openPenguLoader: async () => {},
+    setPluginLabels: async (labels: Record<string, string>) => { document.documentElement.dataset.pluginLabels = JSON.stringify(labels); },
+    installClientPlugin: async () => (settings.clientPlugin = true),
+    removeClientPlugin: async () => { settings.clientPlugin = false; },
   } satisfies typeof api);
   Object.assign(events, {
+    onClientSwitch: async (handler: Handler<Key>) => (window.addEventListener("mock-client-switch", (event) => handler((event as CustomEvent<Key>).detail)), unlisten()),
     onLoginStep: async (handler: Handler<LoginStep>) => (listeners.step.push(handler), unlisten()),
     onLoginUpdate: async (handler: Handler<LoginUpdate | null>) => (listeners.progress.push(handler), unlisten()),
     onCompanionState: async (handler: Handler<CompanionState>) => (listeners.companion.push(handler), unlisten()),

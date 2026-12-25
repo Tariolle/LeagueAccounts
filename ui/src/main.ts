@@ -28,6 +28,7 @@ import {
   rankLabel,
   rankOf,
   type Mode,
+  TIERS,
 } from "./ranks";
 
 type View = "grid" | "list";
@@ -547,7 +548,8 @@ async function confirmBannedLogin(account: AccountView, ban: Ban): Promise<boole
   return answer === "login";
 }
 
-async function login(account: AccountView): Promise<void> {
+/** `closeLeague` skips the question: the account was picked in the client itself. */
+async function login(account: AccountView, closeLeague = false): Promise<void> {
   if (loginBusy) return;
   loginBusy = true;
   try {
@@ -555,7 +557,7 @@ async function login(account: AccountView): Promise<void> {
     const launching = state.settings?.loginMethod !== "previous" && Boolean(state.settings?.launchGame);
     const ban = launching ? activeBan(account) : null;
     if (ban && !(await confirmBannedLogin(account, ban))) return;
-    await runLogin(account, false, ban !== null);
+    await runLogin(account, closeLeague, ban !== null);
   } finally {
     loginBusy = false;
     activeLogin = null;
@@ -951,6 +953,10 @@ async function openSettingsModal(): Promise<void> {
         ${toggle("startMinimized", current.startMinimized, t("settings.minimized"), t("settings.minimizedHint"))}
         ${toggle("hideAfterLogin", current.hideAfterLogin, t("settings.hideAfterLogin"), t("settings.hideAfterLoginHint"))}
         ${toggle("switchOnQuit", current.switchOnQuit, t("settings.switchOnQuit"), t("settings.switchOnQuitHint"))}
+        <div class="plugin-row">
+          <span class="toggle-text"><strong>${esc(t("plugin.title"))}</strong><span>${esc(t("plugin.hint"))}</span></span>
+          <button type="button" class="btn btn-ghost" data-plugin></button>
+        </div>
       </section>
       <section class="settings-section">
         <h3>${esc(t("settings.refresh"))}</h3>
@@ -1010,6 +1016,10 @@ async function openSettingsModal(): Promise<void> {
           input.closest(".toggle-row")?.classList.toggle("disabled", !riot);
         });
       };
+      const plugin = $<HTMLButtonElement>("[data-plugin]", root);
+      const showPlugin = () => { plugin.textContent = t(state.settings?.clientPlugin ? "plugin.remove" : "plugin.install"); };
+      plugin.addEventListener("click", () => void toggleClientPlugin().then(showPlugin));
+      showPlugin();
       const toolResult = $<HTMLElement>(".settings-tool-result", root);
       const showToolResult = (kind: "success" | "error", text: string) => {
         toolResult.dataset.kind = kind;
@@ -1068,6 +1078,50 @@ async function openSettingsModal(): Promise<void> {
       return true;
     },
   });
+}
+
+/** Install the League client plugin, after saying what it involves, or remove it. */
+async function toggleClientPlugin(): Promise<void> {
+  if (!state.settings) return;
+  if (state.settings.clientPlugin) {
+    const removed = await guard(() => api.removeClientPlugin(), "err.plugin_failed");
+    if (!removed.ok) return;
+    state.settings.clientPlugin = false;
+    toast("success", t("plugin.removed"));
+    return;
+  }
+  const answer = await modal({
+    title: t("plugin.title"),
+    body: `
+      <div class="warning">${icon("alert", 18)}<p>${esc(t("plugin.risk"))}</p></div>
+      <p class="hint">${esc(t("plugin.steps"))}</p>
+      <div class="fix-links"><button type="button" class="btn btn-ghost" data-pengu-link>${esc(t("locale.fixPengu"))}</button></div>`,
+    defaultValue: "cancel",
+    actions: [
+      { label: t("common.cancel"), value: "cancel" },
+      { label: t("plugin.choose"), value: "choose", kind: "primary" },
+    ],
+    onOpen: (root) => {
+      $("[data-pengu-link]", root).addEventListener("click", () => void guard(() => api.openPenguLoader(), "toast.browserFailed"));
+    },
+  });
+  if (answer !== "choose") return;
+  const installed = await guard(() => api.installClientPlugin(t("plugin.choose")), "err.plugin_failed");
+  if (!installed.ok || !installed.value) return;
+  state.settings.clientPlugin = true;
+  toast("success", t("plugin.installed"));
+}
+
+/** The plugin runs in the League client, without these dictionaries. */
+function sendPluginLabels(): void {
+  const tiers = Object.keys(TIERS).map((tier) => [tier, tierName(tier)]);
+  void api.setPluginLabels({
+    ...Object.fromEntries(tiers),
+    switch: t("panel.switch"),
+    inMatch: t("login.inGameTitle"),
+    busy: t("err.login_busy"),
+    failed: t("err.unknown"),
+  }).catch(() => {});
 }
 
 // ---------------------------------------------------------------- add drawer
@@ -1412,6 +1466,7 @@ async function welcomeLanguage(): Promise<void> {
 /** Translate static markup and the option lists built in code. */
 function applyLanguage(): void {
   applyStatic();
+  sendPluginLabels();
   const friendTier = $<HTMLSelectElement>("#friend-tier");
   const selectedTier = friendTier.value || state.friendTier;
   friendTier.innerHTML =
@@ -1685,6 +1740,10 @@ async function wireWindow(): Promise<void> {
 }
 
 async function wireEvents(): Promise<void> {
+  await events.onClientSwitch((key) => {
+    const account = state.accounts.find((entry) => keyId(entry) === keyId(key));
+    if (account) void login(account, true);
+  });
   await events.onLoginStep((step) => activeLogin?.step(step));
   await events.onLoginUpdate((progress) => activeLogin?.update(progress));
   await events.onRefreshStarted(({ total }) => {

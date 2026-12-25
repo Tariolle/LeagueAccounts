@@ -34,6 +34,8 @@ export interface Settings {
   hideAfterLogin: boolean;
   /** Offer the other accounts in the League client's "Quit?" dialog. */
   switchOnQuit: boolean;
+  /** The plugin that puts that offer inside the client is installed. */
+  clientPlugin: boolean;
   /** Install new releases automatically; when off, only notify. */
   autoUpdate: boolean;
   /** Interface size in percent; the window zooms and resizes with it. */
@@ -46,7 +48,7 @@ export interface Settings {
 
 // `uiLanguage` is set through its own command, not the Settings form, so it is
 // not part of what the form submits.
-export type SettingsInput = Omit<Settings, "riotClientFound" | "tftInstalled" | "uiLanguage">;
+export type SettingsInput = Omit<Settings, "clientPlugin" | "riotClientFound" | "tftInstalled" | "uiLanguage">;
 
 export interface Schedule {
   enabled: boolean;
@@ -337,6 +339,11 @@ export const api = {
   /** Make room for the account list, in CSS pixels; 0 closes it. */
   companionMenu: (height: number) => call<void>("companion_menu", { height }),
   companionDismiss: () => call<void>("companion_dismiss"),
+  /** Texts shown by the League client plugin. */
+  setPluginLabels: (labels: Record<string, string>) => call<void>("set_plugin_labels", { labels }),
+  /** False when no folder was picked. */
+  installClientPlugin: (title: string) => call<boolean>("install_client_plugin", { title }),
+  removeClientPlugin: () => call<void>("remove_client_plugin"),
   gameStatus: (key: Key) => call<GameStatus>("game_status", { key }),
   updateStatus: () => call<UpdateStatus>("update_status"),
   checkUpdate: () => call<UpdateStatus>("check_update"),
@@ -359,6 +366,9 @@ export const api = {
 };
 
 export const events = {
+  /** An account was picked in the League client. */
+  onClientSwitch: (handler: (key: Key) => void): Promise<UnlistenFn> =>
+    listen<Key>("client-switch", (event) => handler(event.payload)),
   onLoginStep: (handler: (step: LoginStep) => void): Promise<UnlistenFn> =>
     listen<LoginStep>("login-step", (event) => handler(event.payload)),
   onLoginUpdate: (handler: (update: LoginUpdate | null) => void): Promise<UnlistenFn> =>

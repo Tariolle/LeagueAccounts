@@ -1,6 +1,7 @@
 //! Shared state, persisted settings, rank refreshes and the auto-refresh
 //! scheduler.
 
+use crate::client_plugin::{ClientPlugin, Installed};
 use crate::companion::Companion;
 use crate::login_control::LoginControl;
 use crate::scale::{MAX_UI_SCALE, MIN_UI_SCALE};
@@ -39,6 +40,9 @@ pub struct Settings {
     pub hide_after_login: bool,
     /// Offer the other accounts in the League client's "Quit?" dialog.
     pub switch_on_quit: bool,
+    /// The plugin that puts that offer inside the client, once installed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub client_plugin: Option<Installed>,
     /// Check for new releases at launch and every few hours, and offer them;
     /// when off, GitHub is contacted only from Settings › Check now. Settings
     /// from before automatic updates stored this as "check for updates".
@@ -79,6 +83,7 @@ impl Default for Settings {
             launch_game: true,
             hide_after_login: true,
             switch_on_quit: true,
+            client_plugin: None,
             auto_update: true,
             ui_scale: 100,
             ui_language: String::new(),
@@ -135,6 +140,7 @@ pub struct Shared {
     pub login: Arc<LoginControl>,
     pub updater: Updater,
     pub companion: Companion,
+    pub client_plugin: ClientPlugin,
 }
 
 pub fn now_ms() -> u64 {

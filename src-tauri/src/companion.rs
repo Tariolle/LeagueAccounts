@@ -2,7 +2,7 @@
 //! "Quit?" dialog and signs in to another saved account.
 //!
 //! It is a separate window placed under that dialog; nothing is injected into
-//! Riot's processes. The client does not report its dialogs, so the dialog is
+//! Riot's processes. The optional client plugin replaces it (client_plugin.rs). The client does not report its dialogs, so the dialog is
 //! recognized on screen, by its frame, and only just after the pointer was on
 //! the client's close button. Pixels are compared in memory and discarded.
 
@@ -523,7 +523,7 @@ impl Watcher {
 
     fn tick(&mut self) {
         let pinned = self.shared.companion.lock().pinned;
-        if !pinned && !enabled(&self.shared) {
+        if !pinned && (!enabled(&self.shared) || self.shared.client_plugin.is_alive()) {
             self.client = None;
             self.release();
             return;

@@ -6,6 +6,7 @@
 //! metadata; copy/login commands read the password on the Rust side.
 
 mod background;
+mod client_plugin;
 mod companion;
 mod decay;
 mod login_control;
@@ -59,6 +60,8 @@ struct SettingsView {
     launch_game: bool,
     hide_after_login: bool,
     switch_on_quit: bool,
+    /// The League client plugin is installed.
+    client_plugin: bool,
     auto_update: bool,
     ui_scale: u32,
     /// Empty until the welcome dialog has been answered once.
@@ -210,6 +213,7 @@ fn settings_view(app: &AppHandle, state: &Shared) -> SettingsView {
         launch_game: settings.launch_game,
         hide_after_login: settings.hide_after_login,
         switch_on_quit: settings.switch_on_quit,
+        client_plugin: settings.client_plugin.is_some(),
         auto_update: settings.auto_update,
         ui_scale: settings.ui_scale,
         ui_language: settings.ui_language.clone(),
@@ -863,6 +867,26 @@ fn companion_menu(state: AppState<'_>, height: f64) {
     state.companion.set_menu(height);
 }
 
+/// Texts for the League client plugin, in the interface language.
+#[tauri::command]
+fn set_plugin_labels(state: AppState<'_>, labels: std::collections::HashMap<String, String>) {
+    state.client_plugin.set_labels(labels);
+}
+
+/// Ask for Pengu Loader's plugins folder and install there. False when the
+/// dialog was closed.
+#[tauri::command]
+async fn install_client_plugin(state: AppState<'_>, title: String) -> CommandResult<bool> {
+    let state = Arc::clone(&state);
+    blocking(move || client_plugin::install(&state, title)).await
+}
+
+#[tauri::command]
+async fn remove_client_plugin(state: AppState<'_>) -> CommandResult<()> {
+    let state = Arc::clone(&state);
+    blocking(move || client_plugin::remove(&state)).await
+}
+
 #[tauri::command]
 fn companion_dismiss(state: AppState<'_>) {
     state.companion.dismiss();
@@ -1111,6 +1135,9 @@ fn main() {
             companion_ready,
             companion_menu,
             companion_dismiss,
+            set_plugin_labels,
+            install_client_plugin,
+            remove_client_plugin,
             game_status,
             export_data,
             import_data,
@@ -1164,6 +1191,7 @@ fn main() {
         login,
         updater,
         companion: Companion::default(),
+        client_plugin: client_plugin::ClientPlugin::default(),
     });
             app.manage(Arc::clone(&shared));
             // Without the icon, hiding falls back to minimizing.
@@ -1183,6 +1211,7 @@ fn main() {
                 }
             }
             spawn_scheduler(app.handle().clone(), Arc::clone(&shared));
+            client_plugin::spawn(app.handle().clone(), Arc::clone(&shared));
             companion::spawn(app.handle().clone(), Arc::clone(&shared));
             decay::spawn_watcher(app.handle().clone(), Arc::clone(&shared));
             updater::spawn(app.handle().clone(), Arc::clone(&shared));
