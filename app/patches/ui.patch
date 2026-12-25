@@ -1,0 +1,221 @@
+--- a/win/d3d12_win.c
++++ b/win/d3d12_win.c
+@@ -530,6 +530,14 @@
+     ImageInst                  *imgs;
+     uint32_t                    prev_clip_count;
+     uint32_t                    icon_run_prefix;
++
++    // What the last frame drew, and what each back buffer has missed since it was drawn.
++    uint8_t                    *last_frame;
++    size_t                      last_len;
++    size_t                      last_cap;
++    uint32_t                    last_n[6];
++    D3D12_RECT                  missed[SWAPCHAIN_BUFFERS];
++    bool                        redraw_all;
+ };
+ 
+ static D3D12_CPU_DESCRIPTOR_HANDLE srv_cpu(UiGpu *g, uint32_t slot) {
+@@ -684,6 +692,7 @@
+ }
+ 
+ static void drop_targets(UiGpu *g) {
++    g->redraw_all = true;
+     for (uint32_t i = 0u; i < SWAPCHAIN_BUFFERS; i++) COM_RELEASE(g->sc_bufs[i]);
+     COM_RELEASE(g->target_tex);
+     COM_RELEASE(g->readback_buf);
+@@ -782,7 +791,8 @@
+         scd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+         scd.BufferCount = SWAPCHAIN_BUFFERS;
+         scd.Scaling = DXGI_SCALING_STRETCH;
+-        scd.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
++        // Back buffers keep their pixels, so a frame redraws only what changed since each was drawn.
++        scd.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
+         scd.AlphaMode = (g->surf.kind == UI_WIN_SURFACE_DCOMP)
+             ? DXGI_ALPHA_MODE_PREMULTIPLIED
+             : DXGI_ALPHA_MODE_IGNORE;
+@@ -1065,6 +1075,7 @@
+         ui_text_destroy(g->text);
+         g->text = NULL;
+     }
++    free(g->last_frame);
+     free(g->strokes);
+     free(g->imgs);
+     free(g->clips);
+@@ -1379,6 +1390,89 @@
+     if (g) g->icon_run_prefix = count;
+ }
+ 
++// -----------------------------------------------------------------------------
++// What changed between two frames
++// -----------------------------------------------------------------------------
++static float half_to_float(uint32_t h) {
++    uint32_t e = (h >> 10) & 0x1Fu, m = h & 0x3FFu;
++    if (e == 0u) return (float)m / 16777216.0f;
++    return ldexpf((float)(m + 1024u), (int)e - 25);
++}
++
++static void grow_rect(D3D12_RECT *r, float x0, float y0, float x1, float y1) {
++    LONG l = (LONG)floorf(x0) - 1, t = (LONG)floorf(y0) - 1, rr = (LONG)ceilf(x1) + 1, b = (LONG)ceilf(y1) + 1;
++    if (r->right <= r->left) { *r = (D3D12_RECT){ l, t, rr, b }; return; }
++    if (l < r->left) r->left = l;
++    if (t < r->top) r->top = t;
++    if (rr > r->right) r->right = rr;
++    if (b > r->bottom) r->bottom = b;
++}
++
++// Grows `r` by the pixels one instance can touch. The first four lanes of quads and images are
++// their rect in points; glyphs start with their place in pixels.
++static void grow_by(D3D12_RECT *r, uint32_t kind, const uint8_t *at, float scale) {
++    float f[4];
++    memcpy(f, at, sizeof(f));
++    if (kind == 0u) {
++        // As in quad_vs: only a plain rect casts a shadow.
++        uint32_t what;
++        uint16_t sh[4];
++        memcpy(&what, at + offsetof(QuadInst, kind), sizeof(what));
++        memcpy(sh, at + offsetof(QuadInst, shadow), sizeof(sh));
++        float blur = half_to_float(sh[0]), dy = half_to_float(sh[1] & 0x7FFFu), alpha = half_to_float(sh[3]);
++        float pad = (what == 0u && blur > 0.01f && alpha > 0.001f) ? blur * 2.4f + dy + 2.0f : 1.5f;
++        grow_rect(r, (f[0] - pad) * scale, (f[1] - pad) * scale, (f[0] + f[2] + pad) * scale, (f[1] + f[3] + pad) * scale);
++    } else if (kind == 1u) {
++        uint32_t size;
++        memcpy(&size, at + offsetof(GlyphInst, size), sizeof(size));
++        grow_rect(r, f[0], f[1], f[0] + half_to_float(size & 0xFFFFu) + 1.0f, f[1] + half_to_float(size >> 16) + 1.0f);
++    } else {
++        grow_rect(r, f[0] * scale, f[1] * scale, (f[0] + f[2]) * scale, (f[1] + f[3]) * scale);
++    }
++}
++
++// Compares this frame with the last one and keeps it. True when every change lies within
++// `changed`; false when the whole window must be drawn.
++static bool find_changes(
++    UiGpu *g, const uint32_t n[6], const StrokeInst *strokes, D3D12_RECT *changed
++) {
++    // Quads, glyphs and images are compared one by one; clips, triangles and strokes as a whole.
++    const void *src[6] = { g->quads, g->glyphs, g->imgs, g->clips, g->tris, strokes };
++    const size_t each[6] = { sizeof(QuadInst), sizeof(GlyphInst), sizeof(ImageInst), sizeof(ClipRect), sizeof(TriInst), sizeof(StrokeInst) };
++    size_t len = 0u;
++    for (int k = 0; k < 6; k++) len += (size_t)n[k] * each[k];
++    bool known = !g->redraw_all && g->last_frame && g->last_len == len && memcmp(n, g->last_n, sizeof(g->last_n)) == 0;
++    size_t at = 0u;
++    for (int k = 0; k < 6 && known; k++) {
++        size_t part = (size_t)n[k] * each[k];
++        if (part > 0u && memcmp(g->last_frame + at, src[k], part) != 0) {
++            if (k > 2) known = false;
++            for (uint32_t i = 0u; i < n[k] && known; i++) {
++                const uint8_t *a = g->last_frame + at + (size_t)i * each[k], *b = (const uint8_t *)src[k] + (size_t)i * each[k];
++                if (memcmp(a, b, each[k]) == 0) continue;
++                grow_by(changed, (uint32_t)k, a, g->scale);
++                grow_by(changed, (uint32_t)k, b, g->scale);
++            }
++        }
++        at += part;
++    }
++    if (len > g->last_cap) {
++        uint8_t *more = realloc(g->last_frame, len + len / 4u);
++        if (!more) { g->last_len = 0u; g->redraw_all = true; return false; }
++        g->last_frame = more;
++        g->last_cap = len + len / 4u;
++    }
++    at = 0u;
++    for (int k = 0; k < 6; k++) {
++        size_t part = (size_t)n[k] * each[k];
++        if (part > 0u) memcpy(g->last_frame + at, src[k], part);
++        at += part;
++    }
++    g->last_len = len;
++    memcpy(g->last_n, n, sizeof(g->last_n));
++    return known;
++}
++
+ uint64_t ui_gpu_render(
+     UiGpu *g,
+     const QuadInst *quads, uint32_t quad_count,
+@@ -1591,6 +1685,8 @@
+     }
+     ID3D12Resource *rt_res = NULL;
+     D3D12_CPU_DESCRIPTOR_HANDLE rtv;
++    D3D12_RECT whole = { 0, 0, (LONG)g->px_w, (LONG)g->px_h };
++    D3D12_RECT scissor = whole;
+     if (use_offscreen) {
+         if (!g->target_tex) {
+             (void)ID3D12GraphicsCommandList_Close(g->cmd);
+@@ -1612,6 +1708,21 @@
+         }
+         rt_res = g->sc_bufs[bb];
+         rtv = rtv_cpu(g, bb);
++        const uint32_t counts[6] = { qn, gn, in_n, upload_cn, tn, sn };
++        D3D12_RECT changed = { 0, 0, 0, 0 };
++        bool part = find_changes(g, counts, s_src, &changed);
++        g->redraw_all = false;
++        for (UINT i = 0u; i < SWAPCHAIN_BUFFERS; i++) {
++            if (!part) g->missed[i] = whole;
++            else if (changed.right > changed.left) grow_rect(&g->missed[i], (float)changed.left, (float)changed.top, (float)changed.right, (float)changed.bottom);
++        }
++        scissor = g->missed[bb];
++        if (scissor.left < 0) scissor.left = 0;
++        if (scissor.top < 0) scissor.top = 0;
++        if (scissor.right > whole.right) scissor.right = whole.right;
++        if (scissor.bottom > whole.bottom) scissor.bottom = whole.bottom;
++        if (scissor.right <= scissor.left || scissor.bottom <= scissor.top) scissor = (D3D12_RECT){ 0, 0, 1, 1 };
++        g->missed[bb] = (D3D12_RECT){ 0, 0, 0, 0 };
+         barrier_transition(g->cmd, rt_res, D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_RENDER_TARGET);
+     }
+ 
+@@ -1657,10 +1768,9 @@
+         clear_rgba[3] = 1.0f;
+     }
+     ID3D12GraphicsCommandList_OMSetRenderTargets(g->cmd, 1u, &rtv, FALSE, NULL);
+-    ID3D12GraphicsCommandList_ClearRenderTargetView(g->cmd, rtv, clear_rgba, 0u, NULL);
++    ID3D12GraphicsCommandList_ClearRenderTargetView(g->cmd, rtv, clear_rgba, 1u, &scissor);
+ 
+     D3D12_VIEWPORT vp = { 0.0f, 0.0f, (float)g->px_w, (float)g->px_h, 0.0f, 1.0f };
+-    D3D12_RECT scissor = { 0, 0, (LONG)g->px_w, (LONG)g->px_h };
+     ID3D12GraphicsCommandList_RSSetViewports(g->cmd, 1u, &vp);
+     ID3D12GraphicsCommandList_RSSetScissorRects(g->cmd, 1u, &scissor);
+     ID3D12GraphicsCommandList_IASetPrimitiveTopology(g->cmd, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+@@ -1693,6 +1803,7 @@
+ 
+     if (FAILED(ID3D12GraphicsCommandList_Close(g->cmd))) {
+         if (atlas_dirty && dy1 > dy0) ui_text_mark_dirty_range(g->text, dy0, dy1);
++        g->redraw_all = true;
+         return 0uLL;
+     }
+     ID3D12CommandList *lists[1] = { (ID3D12CommandList *)g->cmd };
+@@ -1738,10 +1849,12 @@
+ // Faces, Uploaded Images & External Textures
+ // -----------------------------------------------------------------------------
+ bool ui_gpu_register_face(UiGpu *g, uint32_t face, const uint8_t *spec, uint64_t spec_len, uint32_t weight) {
++    if (g) g->redraw_all = true;
+     return g ? ui_text_register_face(g->text, face, spec, spec_len, weight) : false;
+ }
+ 
+ uint32_t ui_gpu_upload_image(UiGpu *g, uint32_t image, const uint8_t *rgba, uint64_t len, uint32_t w, uint32_t h) {
++    if (g) g->redraw_all = true;
+     if (!g || !rgba || w == 0u || h == 0u || w > MAX_IMAGE_DIM || h > MAX_IMAGE_DIM) return 0u;
+     uint64_t need = (uint64_t)w * (uint64_t)h * 4uLL;
+     if (len < need) return 0u;
+@@ -1767,6 +1880,7 @@
+ }
+ 
+ void ui_gpu_release_image(UiGpu *g, uint32_t image) {
++    if (g) g->redraw_all = true;
+     if (!g || image == 0u || image > MAX_IMAGES) return;
+     wait_gpu_idle(g);
+     COM_RELEASE(g->images[image - 1u].tex);
+@@ -1778,6 +1892,7 @@
+     const uint8_t *pixels, uint64_t pixels_len,
+     uint32_t w, uint32_t h, uint32_t row_bytes, uint32_t order
+ ) {
++    if (g) g->redraw_all = true;
+     if (!g || slot == 0u || slot > UI_MAX_EXTERNAL || !pixels || w == 0u || h == 0u || w > MAX_IMAGE_DIM || h > MAX_IMAGE_DIM) {
+         return false;
+     }
+@@ -1794,6 +1909,7 @@
+ }
+ 
+ bool ui_gpu_clear_external_texture(UiGpu *g, uint32_t slot) {
++    if (g) g->redraw_all = true;
+     if (!g || slot == 0u || slot > UI_MAX_EXTERNAL) return false;
+     wait_gpu_idle(g);
+     COM_RELEASE(g->externals[slot - 1u].tex);

@@ -5,3 +5,6 @@ ui/public/league/** -text -whitespace
 vendor/pengu-loader/core.dll binary
 vendor/pengu-loader/LICENSE -text
 vendor/pengu-loader/LICENSE-ROSE -text
+
+# Applied to files with Unix line endings.
+*.patch -text
