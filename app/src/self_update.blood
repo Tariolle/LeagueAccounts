@@ -140,3 +140,76 @@ test "an old copy may go only a day after its successor worked" {
     assert !Receipt { healthy: false, ..r.clone() }.aged(1000 + ROLLBACK_MS)
     assert !Receipt { installed_at_ms: 0, ..r }.aged(ROLLBACK_MS * 2)
 }
+
+/// A folder with the running program, and the paths of its update.
+fn update_folder(old: str, staged: str, receipt: Option<Receipt>) -> InstallPaths needs { std.sys.Fs } fails { std.sys.IoError } {
+    let p = InstallPaths.of("/data/My Accounts.exe")
+    std.sys.Fs.make_dir_all("/data")?
+    std.sys.Fs.write(p.exe, bytes_of("current"))?
+    if !old.is_empty() { std.sys.Fs.write(p.old, bytes_of(old))? }
+    if !staged.is_empty() { std.sys.Fs.write(p.staged, bytes_of(staged))? }
+    if receipt is .Some(r) { r.save(p.receipt)? }
+    p
+}
+
+test "an update takes the program's place and keeps the previous version" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        std.sys.Clock.sleep(std.time.millis(1000))
+        let p = update_folder("", "new", .None)?
+        swap(p, "9.9.9")?
+        assert std.sys.Fs.read_text(p.exe)? == "new"
+        assert std.sys.Fs.read_text(p.old)? == "current"
+        assert !there(p.staged)
+        assert installed_target(p) == .Some("9.9.9")
+        // Another version doesn't vouch for this one.
+        mark_healthy(p)?
+        assert Receipt.read(p.receipt).map({ move r => r.healthy }) == .Some(false)
+        let own = Receipt { target_version: VERSION.clone(), installed_at_ms: 1000, healthy: false }
+        own.save(p.receipt)?
+        mark_healthy(p)?
+        assert Receipt.read(p.receipt).map({ move r => r.healthy }) == .Some(true)
+    }
+}
+
+test "an update that can't be installed leaves everything as it was" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        std.sys.Clock.sleep(std.time.millis((ROLLBACK_MS * 3).to_i64()))
+        let now = now_ms()
+        let works = Receipt { target_version: "4.0.0", installed_at_ms: now - ROLLBACK_MS * 2, healthy: true }
+        let cases: Vec<(str, str, str, Option<Receipt>)> = [
+            ("", "", "9.9.9", .None), ("", "", "9.9.9", .Some(works.clone())), ("", "new", "  ", .None), ("rollback", "new", "9.9.9", .None)
+            ("rollback", "new", "9.9.9", .Some(Receipt { healthy: false, ..works.clone() }))
+            ("rollback", "new", "9.9.9", .Some(Receipt { installed_at_ms: now, ..works.clone() }))
+        ]
+        for (old, staged, version, receipt) in cases {
+            std.sys.Fs.remove_tree("/data")?
+            let p = update_folder(old, staged, receipt.clone())?
+            let done = try { swap(p, version)?; true } catch { std.sys.IoError { .. } => false }
+            assert !done
+            assert std.sys.Fs.read_text(p.exe)? == "current"
+            assert Receipt.read(p.receipt) == receipt
+            assert there(p.old) == !old.is_empty()
+            assert there(p.staged) == !staged.is_empty()
+        }
+        std.sys.Fs.remove_tree("/data")?
+        let p = update_folder("rollback", "new", .Some(works))?
+        swap(p, "9.9.9")?
+        assert std.sys.Fs.read_text(p.old)? == "current"
+        assert !there("${p.old}.spare")
+    }
+}
+
+test "only what an update no longer needs is removed" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        std.sys.Clock.sleep(std.time.millis((ROLLBACK_MS * 3).to_i64()))
+        let works = Receipt { target_version: "4.0.0", installed_at_ms: now_ms() - ROLLBACK_MS * 2, healthy: true }
+        let p = update_folder("rollback", "", .Some(Receipt { healthy: false, ..works.clone() }))?
+        std.sys.Fs.write("/data/notes.old.exe", bytes_of("keep"))?
+        clean_up(p, false)
+        assert there(p.old)
+        works.save(p.receipt)?
+        clean_up(p, false)
+        assert !there(p.old)
+        assert there(p.exe) && there("/data/notes.old.exe")
+    }
+}
