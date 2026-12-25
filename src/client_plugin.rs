@@ -4,8 +4,9 @@
 //! Loading the plugin is Pengu Loader's job; this app only writes one script to
 //! its plugins folder. The endpoint listens on 127.0.0.1, answers only the
 //! League client's own pages carrying the plugin's token, and knows two things:
-//! the names to list, and which one was picked. Passwords and login names never
-//! go through it.
+//! the names to list, and which one was picked. Passwords never go through it. A
+//! login name does in two cases: the client tells which account is signed in, and
+//! an account without a Riot ID has no other name to show.
 
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
