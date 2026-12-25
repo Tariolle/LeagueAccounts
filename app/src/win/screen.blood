@@ -81,6 +81,6 @@ pub fn place_panel(window: u64, at: Rect, scale: f64) needs { User, Mem } {
     Pad.close(move pad)
     let dpi = std.f64.round(scale * 96.0).to_u64()
     let _ = User.send(window, WM_DPICHANGED, dpi << 16 | dpi, 0)
-    // Always on top, shown, and not activated.
-    let _ = User.place(window, 0xFFFF_FFFF_FFFF_FFFF, at.left, at.top, at.w(), at.h(), 0x70)
+    // Always on top, and not activated.
+    let _ = User.place(window, 0xFFFF_FFFF_FFFF_FFFF, at.left, at.top, at.w(), at.h(), 0x30)
 }

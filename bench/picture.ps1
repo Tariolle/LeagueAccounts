@@ -32,13 +32,13 @@ $env:APPDATA, $env:LOCALAPPDATA = $saved
 $null = $app.Handle
 try {
     Start-Sleep -Seconds $WaitSeconds
-    if ($Panel) {
-        Add-Type -Namespace Win -Name Mouse -MemberDefinition @'
+    Add-Type -Namespace Win -Name Mouse -MemberDefinition @'
 [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
 [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint x, uint y, uint data, System.UIntPtr extra);
 [DllImport("user32.dll")] public static extern System.IntPtr GetForegroundWindow();
 [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(System.IntPtr window, out uint process);
 '@
+    if ($Panel) {
         $click = { param($x, $y) $null = [Win.Mouse]::SetCursorPos($x, $y); Start-Sleep -Milliseconds 300; [Win.Mouse]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); [Win.Mouse]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero) }
         $standIn = Join-Path $data 'LeagueClientUx.exe'
         Copy-Item "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" $standIn
@@ -56,6 +56,9 @@ try {
         $front = 0
         $null = [Win.Mouse]::GetWindowThreadProcessId([Win.Mouse]::GetForegroundWindow(), [ref] $front)
         Write-Output "::notice title=front::$((Get-Process -Id $front).ProcessName), stand-in exited: $($client.HasExited)"
+    } else {
+        # Only what changes is drawn again: whatever that forgets stays behind the pointer.
+        foreach ($at in (200, 240), (500, 300), (820, 260), (500, 600), (200, 560), (520, 200), (640, 100), (300, 420)) { $null = [Win.Mouse]::SetCursorPos($at[0], $at[1]); Start-Sleep -Milliseconds 500 }
     }
     $state = if ($app.HasExited) { "exited with $($app.ExitCode)" } else { "running, window $($app.MainWindowHandle)" }
     $log = (Get-ChildItem (Join-Path $roaming 'logs') -ErrorAction SilentlyContinue | Get-Content) -join '%0A'

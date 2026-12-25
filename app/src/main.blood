@@ -147,8 +147,8 @@ struct PanelWindow {
     at: Option<la.win.Rect> = .None
 }
 
-/// Puts the panel against the dialog, or takes it away. The library only opens its window: it
-/// must appear at its place and size at once.
+/// Puts the panel against the dialog, or takes it away. It gets its place and size while it is
+/// still hidden, and the next turn shows it.
 fn PanelWindow.follow(mut p: PanelWindow, mut r: ui.app.Runner<u64, la.view.Msg>, mut s: la.view.State) needs { Assets, la.win.User, la.win.Mem, ui.WindowHost, std.sys.Process } {
     if r.window(PANEL) is .None { p = PanelWindow {}; s.panel.ready = false; s.panel.art = la.view.Art.new(); return }
     if p.window == 0 { p.window = own_window(la.win.PANEL_TITLE); if p.window == 0 { return } }
@@ -167,6 +167,7 @@ fn PanelWindow.follow(mut p: PanelWindow, mut r: ui.app.Runner<u64, la.view.Msg>
     p.at = .Some(at)
     la.win.place_panel(p.window, at, dialog.scale)
     r.invalidate_all()
+    r.wake_now()
 }
 
 fn PanelWindow.hide(mut p: PanelWindow) needs { la.win.User } {
@@ -191,6 +192,7 @@ fn window(mut state: la.view.State, prefs: str, opening: Opening) -> (u8, Option
         let counting = shown && !state.refreshing && state.settings.next_refresh_at().is_some() && la.win.User.is_iconic(desk.window) == 0
         let waiting = shown && (desk.hide_at > 0 || !state.toasts.is_empty() || state.tip.is_some())
         let (near, tall, leaving) = (state.panel.near || state.panel.pinned, state.panel_height(), state.panel.leaves_at != 0)
+        let on_dialog = panel.at.is_some()
         let (switching, turning) = (state.panel.busy() && state.panel_shown(), state.panel.moving() && state.panel_shown())
         let going = r.next(mut state,
             { _s, sh =>
@@ -207,7 +209,7 @@ fn window(mut state: la.view.State, prefs: str, opening: Opening) -> (u8, Option
                 if counting { sh.every("count", std.time.seconds(1), .Tick) } else if shown { sh.every("clock", std.time.seconds(60), .Tick) }
                 if near {
                     sh.window_with(PANEL, la.win.PANEL_TITLE, ui.app.WindowSpec {
-                        kind: .FloatingPanel { size: ui.app.Size { w: la.view.PANEL_WIDTH, h: tall }, close: .Ask, visible: false }
+                        kind: .FloatingPanel { size: ui.app.Size { w: la.view.PANEL_WIDTH, h: tall }, close: .Ask, visible: on_dialog }
                         capacity: 1024
                     })
                     if switching || turning { sh.every("turn", std.time.millis(if switching { 33 } else { 16 }), .Tick) }
