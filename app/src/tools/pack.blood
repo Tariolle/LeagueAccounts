@@ -1,0 +1,136 @@
+/// Puts the app's files, icon, version and manifest inside the built program:
+/// `blood run la.tools.pack.main -- LeagueAccounts.exe assets icon.ico`
+namespace la.tools.pack
+
+const ENGLISH: u32 = 1033
+
+const MANIFEST: str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><assembly xmlns=\"urn:schemas-microsoft-com:asm.v1\" manifestVersion=\"1.0\"><dependency><dependentAssembly><assemblyIdentity type=\"win32\" name=\"Microsoft.Windows.Common-Controls\" version=\"6.0.0.0\" processorArchitecture=\"*\" publicKeyToken=\"6595b64144ccf1df\" language=\"*\"/></dependentAssembly></dependency><trustInfo xmlns=\"urn:schemas-microsoft-com:asm.v3\"><security><requestedPrivileges><requestedExecutionLevel level=\"asInvoker\" uiAccess=\"false\"/></requestedPrivileges></security></trustInfo><compatibility xmlns=\"urn:schemas-microsoft-com:compatibility.v1\"><application><supportedOS Id=\"{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}\"/></application></compatibility><application xmlns=\"urn:schemas-microsoft-com:asm.v3\"><windowsSettings><dpiAwareness xmlns=\"http://schemas.microsoft.com/SMI/2016/WindowsSettings\">PerMonitorV2</dpiAwareness><longPathAware xmlns=\"http://schemas.microsoft.com/SMI/2016/WindowsSettings\">true</longPathAware></windowsSettings></application></assembly>"
+
+/// Every file under `root`, by its path from there.
+fn files(root: str, folder: str, mut out: Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let names: Vec<str> = []
+    for entry in std.sys.Fs.list(if folder.is_empty() { root } else { "$root/$folder" })? { names.push(entry.name.clone()) }
+    names.sort()
+    for name in names {
+        let path = if folder.is_empty() { name.clone() } else { "$folder/$name" }
+        if (try std.sys.Fs.list("$root/$path")).ok().is_some() { files(root, path, mut out)? } else if path != "manifest.json" { out.push(path) }
+    }
+}
+
+fn bundle(root: str) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let names: Vec<str> = []
+    files(root, "", mut names)?
+    let list = ""
+    let body: Vec<u8> = []
+    for name in names {
+        let bytes = std.sys.Fs.read("$root/$name")?
+        list.push("$name|${bytes.len()}\n")
+        body.push_bytes(bytes)
+    }
+    let out = std.bytes.Bytes.new()
+    out.push_u32_le(list.len().to_u32())
+    out.push_bytes(list)
+    out.push_bytes(body)
+    let whole: Vec<u8> = []
+    whole.push_bytes(out)
+    whole
+}
+
+fn word(bytes: [u8], at: u64) -> u64 { bytes[at].to_u64() | bytes[at + 1].to_u64() << 8 }
+
+/// A length-prefixed part of the version block: its size, its value's size, and its name.
+fn version_part(name: str, kind: u64, value: [u8], value_size: u64, parts: [u8]) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    out.push_u16_le(0)
+    out.push_u16_le(value_size.to_u16())
+    out.push_u16_le(kind.to_u16())
+    for unit in std.utf16.utf8_to_utf16(name) { out.push_u16_le(unit) }
+    out.push_u16_le(0)
+    while out.len() % 4 != 0 { out.push_u16_le(0) }
+    out.push_bytes(value)
+    while out.len() % 4 != 0 { out.push_u16_le(0) }
+    out.push_bytes(parts)
+    let whole: Vec<u8> = []
+    whole.push_bytes(out)
+    whole[0] = (whole.len() & 0xFF).to_u8()
+    whole[1] = (whole.len() >> 8).to_u8()
+    while whole.len() % 4 != 0 { whole.push(0) }
+    whole
+}
+
+fn version_block() -> Vec<u8> {
+    let numbers: Vec<u64> = []
+    for part in la.VERSION.split(".") { numbers.push((try std.num.parse_u64(part)).ok() ?? 0) }
+    let fixed = std.bytes.Bytes.new()
+    let version = [numbers[0] << 16 | numbers[1], numbers[2] << 16]
+    let words: [u64; 13] = [0xFEEF_04BD, 0x10000, version[0], version[1], version[0], version[1], 0x3F, 0, 0x40004, 1, 0, 0, 0]
+    for w in words { fixed.push_u32_le(w.to_u32()) }
+    let texts: Vec<u8> = []
+    let known: [(str, str); 6] = [("CompanyName", "League Accounts"), ("FileDescription", "League Accounts"), ("FileVersion", la.VERSION), ("OriginalFilename", "LeagueAccounts.exe"), ("ProductName", "League Accounts"), ("ProductVersion", la.VERSION)]
+    for (name, value) in known {
+        let wide = std.bytes.Bytes.new()
+        for unit in std.utf16.utf8_to_utf16(value) { wide.push_u16_le(unit) }
+        wide.push_u16_le(0)
+        texts.push_bytes(version_part(name, 1, wide, wide.len() / 2, []))
+    }
+    let table = version_part("040904b0", 1, [], 0, texts)
+    let strings = version_part("StringFileInfo", 1, [], 0, table)
+    let language = std.bytes.Bytes.new()
+    language.push_u32_le(0x04B0_0409)
+    strings.push_bytes(version_part("VarFileInfo", 1, [], 0, version_part("Translation", 0, language, 4, [])))
+    version_part("VS_VERSION_INFO", 0, fixed, 52, strings)
+}
+
+fn put(update: u64, kind: u64, number: u64, data: [u8]) needs { la.win.Stamp, la.win.Mem } fails { la.win.WinError } {
+    let pad = la.win.Pad.new(data.len() + 16)
+    defer la.win.Pad.close(move pad)
+    let at = pad.bytes(data)
+    if la.win.Stamp.put(update, kind, number, ENGLISH, at, data.len().to_u32()) == 0 { fail la.win.WinError { code: la.win.Mem.last_error() } }
+}
+
+/// Marks the program as one with a window, so that Windows opens no console for it.
+fn windowed(program: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let bytes = std.sys.Fs.read(program)?
+    let header = word(bytes, 0x3C) | word(bytes, 0x3E) << 16
+    bytes[header + 0x5C] = 2
+    std.sys.Fs.write(program, bytes)?
+}
+
+fn pack(program: str, assets: str, icon: str) needs { std.sys.Fs, la.win.Stamp, la.win.Mem } fails { std.sys.IoError, la.win.WinError } {
+    windowed(program)?
+    let everything = bundle(assets)?
+    let ico = std.sys.Fs.read(icon)?
+    let pad = la.win.Pad.new((program.len() + 1) * 2 + 16)
+    let name = pad.wide(program)
+    let update = la.win.Stamp.begin(name, 0)
+    la.win.Pad.close(move pad)
+    if update == 0 { fail la.win.WinError { code: la.win.Mem.last_error() } }
+    put(update, 10, la.BUNDLE, everything)?
+    // An icon file is a list of pictures; Windows keeps each on its own, with the list beside them.
+    let group: Vec<u8> = []
+    group.push_bytes(ico[0..6])
+    for i in 0..word(ico, 4) {
+        let at = 6 + i * 16
+        let size = word(ico, at + 8) | word(ico, at + 10) << 16
+        let from = word(ico, at + 12) | word(ico, at + 14) << 16
+        put(update, 3, i + 1, ico[from..from + size])?
+        group.push_bytes(ico[at..at + 12])
+        group.push((i + 1).to_u8())
+        group.push(0)
+    }
+    put(update, 14, 1, group)?
+    put(update, 16, 1, version_block())?
+    put(update, 24, 1, MANIFEST)?
+    if la.win.Stamp.end(update, 0) == 0 { fail la.win.WinError { code: la.win.Mem.last_error() } }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, la.win.Mem, la.win.Stamp } {
+        let args = std.os.args()
+        if args.len() != 3 { return 2 }
+        try { pack(args[0], args[1], args[2])?; 0 } catch {
+            std.sys.IoError { .. } => { std.sys.Stdio.eprintln("can't read the files"); 1 }
+            la.win.WinError { code } => { std.sys.Stdio.eprintln("Windows refused: $code"); 1 }
+        }
+    }
+}

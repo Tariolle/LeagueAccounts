@@ -1,12 +1,208 @@
+/// The program: one window, the work behind it, and the icon in the notification area.
 namespace la
 
-pub fn main() fails { la.win.WinError, std.sys.IoError } {
-    provide { std.sys.Host, la.win.Mem, la.win.CredApi } {
-        la.win.cred_write("la-probe@LeagueAccounts", "la-probe", "pässword")?
-        let back = la.win.cred_read("la-probe@LeagueAccounts")?
-        let gone = la.win.cred_read("la-nope@LeagueAccounts")?
-        let text = if back is .Some(c) { "${c.username} ${c.password}" } else { "none" }
-        std.sys.Stdio.write_out("$text ${gone.is_none()}\n")?
-        la.win.cred_delete("la-probe@LeagueAccounts")?
+const WINDOW: u64 = 1
+const WIDE: (f32, f32) = (1440.0, 810.0)
+const LEAST: (f32, f32) = (980.0, 640.0)
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, la.win.User, la.win.Mem, la.win.CredApi, la.win.HttpApi } {
+        let args = std.os.args()
+        let at_startup = args.contains("--autostart")
+        if !la.win.only_copy(at_startup) { return 0 }
+        let roaming = std.sys.Env.var_non_empty("APPDATA") ?? "."
+        let folder = "$roaming\\LeagueAccounts"
+        let session = log_session(now_ms(), std.sys.Process.pid().to_u64())
+        provide { Log.File("$folder\\logs", session, MAX_LOG_BYTES), Vault.Windows, Http.Windows, Renewals.Live, Hub.Windows } {
+            provide { Assets.Program, ui.WindowHost, ui.desktop.Host.Live, std.tasks.PoolTasks } {
+                Log.record(.SessionStarted, .None)
+                let code = start(folder, at_startup)
+                Log.record(if code == 0 { .SessionEnded } else { .AppRunFailed }, if code == 0 { .None } else { .Other })
+                code
+            }
+        }
     }
+}
+
+fn start(folder: str, at_startup: bool) -> u8 needs {
+    Hub, Assets, Vault, Http, Renewals, Log, la.win.User, la.win.Mem, ui.WindowHost, ui.desktop.Host
+    std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Process, std.tasks.Tasks
+} {
+    let accounts = Accounts.at("$folder\\league_accounts.json")
+    // A file that can't be read is said in the window, and never written over.
+    accounts.load() catch { Fault { .. } => () }
+    let settings = Settings.load("$folder\\settings.json")
+    let program = (try std.sys.Process.self_path()).ok() ?? ""
+    let state = la.view.State { accounts: accounts.list.clone(), load_failed: accounts.load_failed, settings: settings.clone(), now: now_ms() }
+    let prefs = "$folder\\interface.json"
+    la.app.Prefs.load(prefs).apply(mut state)
+    let chosen = Lang.of_code(settings.ui_language)
+    let lang = chosen ?? Lang.of_system(la.win.system_language())
+    la.app.speak(mut state, lang)
+    state.offset_s = la.win.utc_offset_s()
+    if chosen.is_none() { state.draft.language = lang; state.dialogs.push(.Welcome) }
+    if !Log.healthy() { state.toast(.Info, state.say("toast.noLogging"), state.say("toast.noLoggingText")) }
+    let hidden = at_startup && settings.start_minimized
+    let core = Mutex.new(Core { accounts, settings, settings_path: "$folder\\settings.json", program })
+    let code: u8 = 0
+    scope {
+        let clock = fork { keep_time(core) }
+        let one = fork { work(core) }
+        let two = fork { work(core) }
+        let three = fork { work(core) }
+        code = window(mut state, prefs, hidden)
+        Hub.stop()
+        Renewals.stop()
+        std.tasks.Task.join_ok(move clock)
+        std.tasks.Task.join_ok(move one)
+        std.tasks.Task.join_ok(move two)
+        std.tasks.Task.join_ok(move three)
+    }
+    let _ = Mutex.into_inner(move core)
+    code
+}
+
+/// Puts the fonts where Windows can open them, and names them for the window.
+fn fonts(chinese: bool) -> ui.app.FontSet needs { Assets, std.sys.Fs, std.sys.Env } {
+    let local = std.sys.Env.var_non_empty("LOCALAPPDATA") ?? "."
+    let folder = "$local\\LeagueAccounts\\fonts\\$VERSION"
+    let set = ui.app.FontSet.new()
+    try { std.sys.Fs.make_dir_all(folder)? } catch { std.sys.IoError { .. } => () }
+    for (face, file) in la.view.font_files(chinese) {
+        let path = "$folder\\$file"
+        if (try Assets.read("fonts/$file")).ok() is .Some(bytes) {
+            let there = (try std.sys.Fs.stat(path)).ok()
+            let same = if there is .Some(stat) { stat.len == bytes.len() } else { false }
+            if !same { try { std.sys.Fs.write(path, bytes.clone())? } catch { std.sys.IoError { .. } => () } }
+        }
+        set.add(face, path)
+    }
+    set
+}
+
+/// This program's own window, among those of the same kind.
+fn own_window() -> u64 needs { la.win.User, la.win.Mem, std.sys.Process } {
+    let pad = la.win.Pad.new(256)
+    defer la.win.Pad.close(move pad)
+    let (class, title) = (pad.wide(la.win.WINDOW_CLASS), pad.wide(la.win.WINDOW_TITLE))
+    let found: u64 = 0
+    loop {
+        found = la.win.User.find_in(0, found, class, title)
+        if found == 0 { return 0 }
+        let process: u32 = 0
+        let _ = la.win.User.window_thread(found, mut process)
+        if process == std.sys.Process.pid() { return found }
+    }
+}
+
+/// Shows the window until the app is closed. Answers the exit code.
+fn window(mut state: la.view.State, prefs: str, hidden: bool) -> u8 needs {
+    Hub, Assets, Log, la.win.User, la.win.Mem, ui.WindowHost, ui.desktop.Host, std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Process
+} {
+    let r = ui.app.Runner.open<u64, la.view.Msg>()
+    defer r.close()
+    r.set_quit_policy(.Explicit)
+    r.set_fonts(fonts(state.words.lang.chinese()))
+    let desk = la.app.Desk { window: 0, prefs: prefs.clone(), scale: 100 }
+    let (ready, tray): (bool, bool) = (false, false)
+    let drawn_at: f32 = 0.0
+    while !desk.quit {
+        let shown = desk.shown
+        let moving = shown && (state.refreshing || !state.pending.is_empty() || state.login.is_some())
+        let waiting = shown && (!state.toasts.is_empty() || state.tip.is_some())
+        let going = r.next(mut state,
+            { _s, sh =>
+                sh.window_with(WINDOW, la.win.WINDOW_TITLE, ui.app.WindowSpec {
+                    kind: .Standard {
+                        initial_size: ui.app.Size { w: WIDE.0, h: WIDE.1 }, min: .Some(ui.app.Size { w: LEAST.0, h: LEAST.1 })
+                        close: .Ask, visible: shown
+                    }
+                    capacity: 4096
+                })
+                sh.on_close(.Do { work: .Window { act: .Close } })
+                sh.on_change { _info => .Resized }
+                if shown { sh.every("clock", std.time.seconds(1), .Tick) }
+                if moving { sh.every("spin", std.time.millis(33), .Tick) } else if waiting { sh.every("wait", std.time.millis(100), .Tick) }
+            },
+            { _id, s, v => la.view.draw(s, mut v) },
+            { s, move m, _c => s.update(move m) })
+        if !going { break }
+        state.now = now_ms()
+        if desk.window == 0 {
+            desk.window = own_window()
+            if desk.window == 0 { return 1 }
+            la.win.take_frame(desk.window)
+            desk.scale = state.settings.ui_scale
+            la.win.set_scale(desk.window, desk.scale, (LEAST.0.to_f64(), LEAST.1.to_f64()), .Some((WIDE.0.to_f64(), WIDE.1.to_f64())))
+            la.win.center(desk.window)
+            tray = la.win.tray(desk.window, true)
+            Hub.window_is(desk.window)
+            Hub.ask(.ReadSettings { open: false })
+        }
+        let before = state.toast_ids
+        let changed = false
+        while Hub.hear() is .Some(news) { desk.hear(mut state, news); changed = true }
+        while !state.work.is_empty() {
+            let next: Option<la.view.Work> = try state.work.remove(0)
+            if move next is .Some(work) { desk.do_work(mut state, move work); changed = true }
+        }
+        let heard = la.win.take_heard(desk.window)
+        if heard & la.win.HEARD_TASKBAR != 0 { tray = la.win.tray(desk.window, true) }
+        if heard & la.win.HEARD_MENU != 0 {
+            let picked = la.win.tray_menu(desk.window, la.app.tray_words(state.words.lang))
+            if picked == 1 { heard = heard | la.win.HEARD_OPEN }
+            if picked == 2 { desk.quit = true }
+        }
+        if !desk.shown && desk.window != 0 && ready && !tray && !desk.quit {
+            // Without its icon the window could not be brought back.
+            desk.shown = true
+            let _ = la.win.User.show(desk.window, 6)
+        }
+        if desk.scale != state.settings.ui_scale {
+            let size = la.win.window_points(desk.window)
+            desk.scale = state.settings.ui_scale
+            la.win.set_scale(desk.window, desk.scale, (LEAST.0.to_f64(), LEAST.1.to_f64()), .Some(size))
+            changed = true
+        }
+        if desk.restyle { desk.restyle = false; r.set_fonts(fonts(state.words.lang.chinese())); changed = true }
+        if r.window(WINDOW) is .Some(info) {
+            state.width = info.w
+            let scale = (la.win.pixels(desk.window)).to_f32()
+            if scale != drawn_at {
+                drawn_at = scale
+                state.art = la.view.Art.new()
+                let _ = r.with_window(WINDOW) { w => let _: Option<()> = try state.art.load(mut w, scale) }
+                changed = true
+            }
+            let (banned, login) = state.late_art()
+            if !banned.is_empty() || login.is_some() {
+                let more = false
+                let _ = r.with_window(WINDOW) { w => let added: Option<bool> = try state.art.load_late(mut w, banned, login, scale); more = added ?? false }
+                if more { changed = true }
+            }
+            if state.login is .Some(l) && l.ending.is_none() && desk.shown {
+                let _ = r.with_window(WINDOW) { w => let _: Option<()> = try state.art.animate(mut w, state.now) }
+                changed = true
+            } else { state.art.rest() }
+        }
+        let zoomed = la.win.User.is_zoomed(desk.window) != 0
+        if zoomed != state.maximized { state.maximized = zoomed; changed = true }
+        state.tick()
+        if state.toast_ids != before { changed = true }
+        if !ready { ready = true; if !hidden { heard = heard | la.win.HEARD_OPEN } }
+        if heard & (la.win.HEARD_OPEN | la.win.HEARD_SECOND) != 0 {
+            desk.shown = true
+            changed = true
+            r.wake_now()
+        }
+        if changed { r.invalidate_all() }
+        if desk.shown && shown && heard & (la.win.HEARD_OPEN | la.win.HEARD_SECOND) != 0 || desk.shown && !shown && ready { desk.raise = true }
+        if desk.raise && shown { desk.raise = false; la.win.bring_up(desk.window) }
+    }
+    if desk.window != 0 {
+        let _ = la.win.tray(desk.window, false)
+        let _ = la.win.User.show(desk.window, 0)
+        Hub.window_is(0)
+    }
+    0
 }

@@ -18,7 +18,7 @@ Package {
             "IsWindow", "IsWindowVisible", "IsZoomed", "LoadImageW", "LoadResource", "LockResource", "MonitorFromWindow", "OpenClipboard"
             "PostMessageW", "RegCloseKey", "RegCreateKeyExW", "RegDeleteValueW", "RegOpenKeyExW", "RegQueryValueExW", "RegSetValueExW", "RegisterClipboardFormatW"
             "RegisterWindowMessageW", "SendMessageTimeoutW", "SendMessageW", "SetClipboardData", "SetForegroundWindow", "SetPropW", "SetWindowLongPtrW"
-            "SetWindowPos", "ShellExecuteW", "Shell_NotifyIconW", "ShowWindow", "SizeofResource", "Sleep", "TrackPopupMenu", "la_window_proc"]
+            "SetWindowPos", "ShellExecuteW", "Shell_NotifyIconW", "ShowWindow", "BeginUpdateResourceW", "UpdateResourceW", "EndUpdateResourceW", "Sleep", "TrackPopupMenu", "la_window_proc"]
         windows: Link { libs: ["advapi32", "kernel32", "winhttp", "user32", "shell32", "dwmapi"] }
     }
 }

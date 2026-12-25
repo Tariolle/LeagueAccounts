@@ -17,3 +17,42 @@ pub layer Assets.Folder(root: str): Assets needs { std.sys.Fs } {
         }
     }
 }
+
+/// The number of the file inside the program that holds them all.
+pub const BUNDLE: u64 = 100
+
+/// Reads them from inside the program. Each is copied out only when it is asked for.
+pub layer Assets.Program: Assets needs { la.win.User, la.win.Mem } {
+    let bundle: Bundle = open_bundle()
+    fn read(name: str) -> Vec<u8> fails { Missing } {
+        let .Some((at, size)) = bundle.files.lookup(name) else { fail Missing { name: name.clone() } }
+        la.win.read_bytes(bundle.at + at, size)
+    }
+}
+
+/// Where the files start in memory, and each one's place and size after that.
+priv struct Bundle { at: u64 = 0, files: Map<str, (u64, u64)> = Map.new() }
+
+/// The bundle is the length of its list on four bytes, the list (`name|size` lines), then the
+/// files in that order.
+pub fn bundle_files(list: str) -> Vec<(str, u64, u64)> {
+    let out: Vec<(str, u64, u64)> = []
+    let at: u64 = 0
+    for line in list.split("\n") {
+        let parts = line.split("|")
+        if parts.len() != 2 { continue }
+        let size = (try std.num.parse_u64(parts[1])).ok() ?? 0
+        out.push((parts[0].clone(), at, size))
+        at += size
+    }
+    out
+}
+
+priv fn open_bundle() -> Bundle needs { la.win.User, la.win.Mem } {
+    let start = la.win.resource_at(BUNDLE)
+    if start == 0 { return Bundle {} }
+    let size = la.win.read_u32(start).to_u64()
+    let files: Map<str, (u64, u64)> = Map.new()
+    for (name, at, len) in bundle_files(std.text.from_utf8_lossy(la.win.read_bytes(start + 4, size))) { files.insert(name.clone(), (at, len)) }
+    Bundle { at: start + 4 + size, files }
+}

@@ -51,6 +51,8 @@ pub struct Desk {
     /// Whether the window is on screen.
     pub shown: bool = false
     pub quit: bool = false
+    /// Bring the window in front once it is on screen.
+    pub raise: bool = false
     pub scale: u64 = 100
     /// Set when the texts' language or the size changed: fonts and pictures must follow.
     pub restyle: bool = false

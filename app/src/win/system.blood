@@ -137,13 +137,10 @@ pub fn system_language() -> str needs { User, Mem } {
     if User.languages(0, name, 0) == 0 { "" } else { read_wide(name, 85) }
 }
 
-/// A file kept inside the program by its number.
-pub fn resource(number: u64) -> Option<Vec<u8>> needs { User, Mem } {
+/// Where a file kept inside the program is in memory, by its number. 0 when there is none.
+pub fn resource_at(number: u64) -> u64 needs { User } {
     let found = User.find_resource(0, number, 10)
-    if found == 0 { return .None }
-    let at = User.lock_resource(User.load_resource(0, found))
-    if at == 0 { return .None }
-    .Some(read_bytes(at, User.resource_size(0, found).to_u64()))
+    if found == 0 { 0 } else { User.lock_resource(User.load_resource(0, found)) }
 }
 
 /// How far the PC's clock is from UTC now, in seconds.

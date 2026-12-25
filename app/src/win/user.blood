@@ -74,11 +74,17 @@ pub shareable extern service User {
     fn find_resource(module: u64, name: u64, kind: u64) -> u64 = "FindResourceW";
     fn load_resource(module: u64, resource: u64) -> u64 = "LoadResource";
     fn lock_resource(data: u64) -> u64 = "LockResource";
-    fn resource_size(module: u64, resource: u64) -> u32 = "SizeofResource";
     fn reg_open(root: u64, path: u64, options: u32, access: u32, mut key: u64) -> i32 = "RegOpenKeyExW";
     fn reg_create(root: u64, path: u64, reserved: u32, class: u64, options: u32, access: u32, security: u64, mut key: u64, disposition: u64) -> i32 = "RegCreateKeyExW";
     fn reg_get(key: u64, name: u64, reserved: u64, mut kind: u32, data: u64, mut size: u32) -> i32 = "RegQueryValueExW";
     fn reg_set(key: u64, name: u64, reserved: u32, kind: u32, data: u64, size: u32) -> i32 = "RegSetValueExW";
     fn reg_delete(key: u64, name: u64) -> i32 = "RegDeleteValueW";
     fn reg_close(key: u64) -> i32 = "RegCloseKey";
+}
+
+/// Writing files into another program, to build this one.
+pub extern service Stamp {
+    fn begin(program: u64, clear: i32) -> u64 = "BeginUpdateResourceW";
+    fn put(update: u64, kind: u64, number: u64, language: u32, data: u64, size: u32) -> i32 = "UpdateResourceW";
+    fn end(update: u64, discard: i32) -> i32 = "EndUpdateResourceW";
 }

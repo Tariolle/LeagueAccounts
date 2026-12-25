@@ -41,7 +41,7 @@ const ICON_ID: u64 = 1
 fn heard(window: u64, what: u64) needs { User } { let _ = User.set_prop(window, HEARD, User.prop(window, HEARD) | what) }
 
 /// How many pixels make a point, for a window at `scale` percent.
-fn pixels(window: u64) -> f64 needs { User } {
+pub fn pixels(window: u64) -> f64 needs { User } {
     let scale = User.prop(window, SCALE)
     User.dpi(window).to_f64() / 96.0 * (if scale == 0 { 100 } else { scale }).to_f64() / 100.0
 }
@@ -161,6 +161,14 @@ pub fn set_scale(window: u64, percent: u64, least: (f64, f64), size: Option<(f64
         let _ = User.place(window, 0, x, y, w, h, 0x34)
     }
     let _ = User.call_proc(User.prop(window, PREVIOUS), window, WM_DPICHANGED, dpi << 16 | dpi, 0)
+}
+
+/// The window's size in points.
+pub fn window_points(window: u64) -> (f64, f64) needs { User } {
+    let now = Rect {}
+    let _ = User.window_rect(window, mut now)
+    let point = pixels(window)
+    (now.w().to_f64() / point, now.h().to_f64() / point)
 }
 
 /// Puts the window in the middle of its screen.
