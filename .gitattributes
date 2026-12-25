@@ -1,3 +1,6 @@
 # The asset manifest hashes original Riot files byte-for-byte.
 # Preserve their line endings on every platform, including SVG artwork.
 ui/public/league/** -text -whitespace
+
+vendor/pengu-loader/core.dll binary
+vendor/pengu-loader/LICENSE -text

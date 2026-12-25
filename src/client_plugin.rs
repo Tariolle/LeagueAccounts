@@ -1,8 +1,8 @@
 //! "Switch account" inside the League client, as a Pengu Loader plugin, and the
 //! local endpoint it talks to.
 //!
-//! Loading the plugin is Pengu Loader's job; this app only writes one script to
-//! its plugins folder. The endpoint listens on 127.0.0.1, answers only the
+//! Loading the plugin is Pengu Loader's job (pengu.rs); this part writes one
+//! script to its plugins folder. The endpoint listens on 127.0.0.1, answers only the
 //! League client's own pages carrying the plugin's token, and knows two things:
 //! the names to list, and which one was picked. Passwords never go through it. A
 //! login name does in two cases: the client tells which account is signed in, and
@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 const SCRIPT: &str = include_str!("client_plugin.js");
@@ -25,9 +25,12 @@ const MAX_REQUEST: usize = 16 * 1024;
 const REQUEST_TIME: Duration = Duration::from_secs(2);
 
 /// The script's text for this installation.
-fn script(token: &str) -> String {
+fn script(token: &str, own: bool) -> String {
     let ports = PORTS.map(|port| port.to_string()).join(", ");
-    SCRIPT.replace("@@TOKEN@@", token).replace("@@PORTS@@", &ports)
+    SCRIPT
+        .replace("@@TOKEN@@", token)
+        .replace("@@PORTS@@", &ports)
+        .replace("@@OWN@@", if own { "true" } else { "false" })
 }
 
 pub fn new_token() -> io::Result<String> {
@@ -40,24 +43,15 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-/// Pengu Loader's plugins folder, from the folder that was picked: itself, or
-/// Pengu Loader's own folder.
-pub fn plugins_folder(picked: &Path) -> Option<PathBuf> {
-    if picked.file_name().is_some_and(|name| name.eq_ignore_ascii_case("plugins")) {
-        return picked.is_dir().then(|| picked.to_path_buf());
-    }
-    let inside = picked.join("plugins");
-    inside.is_dir().then_some(inside)
-}
-
 /// Write the plugin, or update it. A foreign file of the same name is kept.
-pub fn install(plugins: &Path, token: &str) -> io::Result<()> {
+/// `own`: it is loaded by the core this app brought, not by the user's Pengu Loader.
+pub fn install(plugins: &Path, token: &str, own: bool) -> io::Result<()> {
     if !plugins.is_dir() {
         return Err(io::ErrorKind::NotFound.into());
     }
     let folder = plugins.join(FOLDER);
     let file = folder.join("index.js");
-    let text = script(token);
+    let text = script(token, own);
     match std::fs::read_to_string(&file) {
         Ok(current) if current == text => return Ok(()),
         Ok(current) if !current.starts_with(MARKER) => return Err(io::ErrorKind::AlreadyExists.into()),
@@ -296,20 +290,18 @@ mod tests {
     #[test]
     fn installs_updates_and_removes_only_its_own_script() {
         let root = tempfile::tempdir().unwrap();
-        assert_eq!(plugins_folder(root.path()), None);
         let plugins = root.path().join("plugins");
         std::fs::create_dir(&plugins).unwrap();
-        assert_eq!(plugins_folder(root.path()).as_ref(), Some(&plugins));
-        assert_eq!(plugins_folder(&plugins).as_ref(), Some(&plugins));
 
         let token = new_token().unwrap();
         assert_eq!(token.len(), 64);
-        install(&plugins, "old").unwrap();
-        install(&plugins, &token).unwrap();
+        install(&plugins, "old", true).unwrap();
+        install(&plugins, &token, false).unwrap();
         let file = plugins.join(FOLDER).join("index.js");
         let text = std::fs::read_to_string(&file).unwrap();
         assert!(text.contains(&format!("const TOKEN = \"{token}\";")));
         assert!(text.contains("const PORTS = [47653, 47654, 47655];"));
+        assert!(text.contains("const OWN = false;"));
         assert!(!text.contains("@@"));
         remove(&plugins).unwrap();
         assert!(!plugins.join(FOLDER).exists());
@@ -317,7 +309,7 @@ mod tests {
 
         std::fs::create_dir(plugins.join(FOLDER)).unwrap();
         std::fs::write(&file, "// someone else's").unwrap();
-        assert!(install(&plugins, &token).is_err());
+        assert!(install(&plugins, &token, false).is_err());
         remove(&plugins).unwrap();
         assert!(file.exists());
     }

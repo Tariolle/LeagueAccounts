@@ -5,7 +5,7 @@ import { readFile } from "node:fs/promises";
 import { demoBrowser, demoPage } from "../scripts/demo-browser.mjs";
 
 const script = (await readFile(new URL("../src/client_plugin.js", import.meta.url), "utf8"))
-  .replace("@@TOKEN@@", "secret").replace("@@PORTS@@", "47653, 47654");
+  .replace("@@TOKEN@@", "secret").replace("@@PORTS@@", "47653, 47654").replace("@@OWN@@", "true");
 const CORS = { "access-control-allow-origin": "*", "access-control-allow-headers": "authorization, content-type" };
 const ACCOUNTS = {
   labels: { switch: "Changer de compte", inMatch: "Une partie est en cours", failed: "Une erreur est survenue" },
@@ -90,18 +90,25 @@ test("League client plugin", { timeout: 60000 }, async t => {
       assert.match(await page.$eval(".login-account", el => el.textContent), /Piltover Queen/);
       assert.ok(await page.$('.login-overlay [data-step="closeLeague"]'));
     });
-    await t.test("installing says what it involves before asking for a folder", async () => {
-      const page = await demoPage(demo.browser, demo.base);
-      const label = () => page.$eval("[data-plugin]", el => el.textContent);
+    await t.test("proposes it once, says what it involves, and removes it from the settings", async () => {
+      const page = await demoPage(demo.browser, demo.base, "main&plugin=offer");
+      await page.waitForSelector('[data-value="enable"]');
+      assert.ok(await page.$(".modal .warning"));
+      await page.evaluate(() => document.querySelector('[data-value="enable"]').click());
+      await page.waitForFunction(() => !document.querySelector('[data-value="enable"]'));
       await page.click('[data-action="settings"]');
       await page.waitForSelector("[data-plugin]");
-      const install = await label();
-      await page.click("[data-plugin]");
-      await page.waitForSelector("[data-pengu-link]");
-      await page.evaluate(() => document.querySelector('[data-value="choose"]').click());
-      await page.waitForFunction(text => document.querySelector("[data-plugin]")?.textContent !== text, {}, install);
+      const label = () => page.$eval("[data-plugin]", el => el.textContent);
+      const remove = await label();
       await page.evaluate(() => document.querySelector("[data-plugin]").click());
-      await page.waitForFunction(text => document.querySelector("[data-plugin]")?.textContent === text, {}, install);
+      await page.waitForFunction(text => document.querySelector("[data-plugin]")?.textContent !== text, {}, remove);
+    });
+    await t.test("offers to remove a button that stopped working, and stays quiet otherwise", async () => {
+      const broken = await demoPage(demo.browser, demo.base, "main&plugin=broken");
+      await broken.waitForSelector('[data-value="remove"]');
+      const quiet = await demoPage(demo.browser, demo.base);
+      await new Promise(resolve => setTimeout(resolve, 300));
+      assert.equal(await quiet.$('[data-value="enable"], [data-value="remove"]'), null);
     });
   } finally {
     await demo.close();

@@ -287,6 +287,19 @@ pub fn game_installed(game: Game) -> bool {
         .exists()
 }
 
+/// Where the League client is installed, from Riot's metadata.
+pub fn league_folder() -> Option<PathBuf> {
+    let settings = program_data()
+        .join(r"Riot Games\Metadata\league_of_legends.live\league_of_legends.live.product_settings.yaml");
+    install_path(&std::fs::read_to_string(settings).ok()?).filter(|folder| folder.is_dir())
+}
+
+fn install_path(settings: &str) -> Option<PathBuf> {
+    let path = settings.lines().find_map(|line| line.strip_prefix("product_install_full_path:"))?;
+    let path = path.trim().trim_matches(['"', '\'']);
+    (!path.is_empty()).then(|| PathBuf::from(path.replace(r"\\", r"\")))
+}
+
 /// Riot's per-product locale resource for the live patchline.
 fn product_locale_path(game: Game) -> String {
     format!(
@@ -1721,6 +1734,8 @@ const LOGIN_ATTEMPTS: u32 = 3;
 const RETRY_DELAY: Duration = Duration::from_secs(3);
 /// A longer attempt was held up by an update, which a new one would repeat.
 const RETRY_WITHIN: Duration = Duration::from_secs(200);
+/// Riot answers again within seconds of a sign-out, or not at all.
+const SIGN_OUT_SILENCE: Duration = Duration::from_secs(20);
 
 fn login_with_retries(
     mut attempt: impl FnMut(bool) -> Result<LoginOutcome, LoginError>,
@@ -1795,6 +1810,7 @@ fn login_once(
     client.ensure_service(cancel)?;
     let started = Instant::now();
     let mut sign_out_sent: Option<Instant> = None;
+    let mut lost: Option<Instant> = None;
     let mut verification_shown = false;
     let mut diagnostics = LoginDiagnostics::default();
     loop {
@@ -1842,6 +1858,15 @@ fn login_once(
                         verification_shown = true;
                     }
                     diagnostics.waiting(reason);
+                    // After signing the other account out, Riot sometimes
+                    // stops answering for good; only a restart helps then.
+                    if reason != Reason::AuthUnavailable {
+                        lost = None;
+                    } else if sign_out_sent.is_some()
+                        && lost.get_or_insert_with(Instant::now).elapsed() > SIGN_OUT_SILENCE
+                    {
+                        return Err(LoginError::SignOutFailed);
+                    }
                 }
             }
         }
@@ -2094,6 +2119,14 @@ mod tests {
         // Cancelling during the pause ends the login.
         let result = login_with_retries(|_| failed, || Err(LoginError::Cancelled));
         assert_eq!(result, Err(LoginError::Cancelled));
+    }
+
+    #[test]
+    fn reads_where_league_is_installed() {
+        let settings = "product_install_full_path: \"C:/Riot Games/League of Legends\"\nproduct_install_root: \"C:/Riot Games\"\n";
+        assert_eq!(install_path(settings), Some("C:/Riot Games/League of Legends".into()));
+        assert_eq!(install_path("product_install_full_path: \"\"\n"), None);
+        assert_eq!(install_path("other: 1"), None);
     }
 
     #[test]

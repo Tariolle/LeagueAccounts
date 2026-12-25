@@ -39,3 +39,7 @@ Neither is a system font: relying on the OS would change the interface per machi
 `npm run assets:verify` does not cover these files: `ui/public/league/manifest.json` records Riot's assets and their upstream URLs, and these fonts have neither.
 
 League Accounts is an independent community project, not endorsed by Riot Games. Riot Games, League of Legends and Teamfight Tactics are trademarks or registered trademarks of Riot Games, Inc.
+
+## Pengu Loader
+
+`vendor/pengu-loader/core.dll` is the unmodified library of [Pengu Loader 1.1.6](https://github.com/PenguLoader/PenguLoader/tree/v1.1.6), built into the app and installed only when the button inside the League client is turned on. It is signed by the SignPath Foundation; its SHA-256 is `d56fcf8f182dd5d392214eb989869c53e6cb7e0bc2a2d111ea0a3b9d3c0a506f`. Copyright (c) 2024 Pengu Loader, under the MIT license in `vendor/pengu-loader/LICENSE`, which is installed beside it.

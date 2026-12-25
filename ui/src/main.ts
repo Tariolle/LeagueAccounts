@@ -1017,8 +1017,8 @@ async function openSettingsModal(): Promise<void> {
         });
       };
       const plugin = $<HTMLButtonElement>("[data-plugin]", root);
-      const showPlugin = () => { plugin.textContent = t(state.settings?.clientPlugin ? "plugin.remove" : "plugin.install"); };
-      plugin.addEventListener("click", () => void toggleClientPlugin().then(showPlugin));
+      const showPlugin = () => { plugin.textContent = t(state.settings?.clientPlugin === "off" ? "plugin.install" : "plugin.remove"); };
+      plugin.addEventListener("click", () => void (state.settings?.clientPlugin === "off" ? enableClientPlugin() : removeClientPlugin()).then(showPlugin));
       showPlugin();
       const toolResult = $<HTMLElement>(".settings-tool-result", root);
       const showToolResult = (kind: "success" | "error", text: string) => {
@@ -1080,36 +1080,55 @@ async function openSettingsModal(): Promise<void> {
   });
 }
 
-/** Install the League client plugin, after saying what it involves, or remove it. */
-async function toggleClientPlugin(): Promise<void> {
-  if (!state.settings) return;
-  if (state.settings.clientPlugin) {
-    const removed = await guard(() => api.removeClientPlugin(), "err.plugin_failed");
-    if (!removed.ok) return;
-    state.settings.clientPlugin = false;
-    toast("success", t("plugin.removed"));
-    return;
-  }
+/** Put "Switch account" inside the League client, after saying what it involves. */
+async function enableClientPlugin(refuse: MessageKey = "common.cancel"): Promise<void> {
   const answer = await modal({
     title: t("plugin.title"),
     body: `
-      <div class="warning">${icon("alert", 18)}<p>${esc(t("plugin.risk"))}</p></div>
+      <p class="hint">${esc(t("plugin.hint"))}</p>
       <p class="hint">${esc(t("plugin.steps"))}</p>
-      <div class="fix-links"><button type="button" class="btn btn-ghost" data-pengu-link>${esc(t("locale.fixPengu"))}</button></div>`,
-    defaultValue: "cancel",
+      <div class="warning">${icon("alert", 18)}<p>${esc(t("plugin.risk"))}</p></div>`,
+    defaultValue: "no",
     actions: [
-      { label: t("common.cancel"), value: "cancel" },
-      { label: t("plugin.choose"), value: "choose", kind: "primary" },
+      { label: t(refuse), value: "no" },
+      { label: t("plugin.install"), value: "enable", kind: "primary" },
     ],
-    onOpen: (root) => {
-      $("[data-pengu-link]", root).addEventListener("click", () => void guard(() => api.openPenguLoader(), "toast.browserFailed"));
-    },
   });
-  if (answer !== "choose") return;
-  const installed = await guard(() => api.installClientPlugin(t("plugin.choose")), "err.plugin_failed");
-  if (!installed.ok || !installed.value) return;
-  state.settings.clientPlugin = true;
+  if (answer !== "enable") return;
+  const enabled = await guard(() => api.enableClientPlugin(), "err.plugin_failed");
+  if (!enabled.ok || !enabled.value || !state.settings) return;
+  state.settings.clientPlugin = "on";
   toast("success", t("plugin.installed"));
+}
+
+async function removeClientPlugin(): Promise<void> {
+  const removed = await guard(() => api.removeClientPlugin(), "err.plugin_failed");
+  if (!removed.ok || !removed.value || !state.settings) return;
+  state.settings.clientPlugin = "off";
+  toast("success", t("plugin.removed"));
+}
+
+/** At launch: propose it once, or say that it stopped working. */
+async function checkClientPlugin(): Promise<void> {
+  const { settings } = state;
+  if (!settings) return;
+  if (settings.clientPlugin === "broken") {
+    const answer = await modal({
+      title: t("plugin.title"),
+      body: `<div class="warning">${icon("alert", 18)}<p>${esc(t("plugin.broken"))}</p></div>`,
+      defaultValue: "later",
+      actions: [
+        { label: t("common.cancel"), value: "later" },
+        { label: t("plugin.remove"), value: "remove", kind: "primary" },
+      ],
+    });
+    if (answer === "remove") await removeClientPlugin();
+  } else if (settings.clientPlugin === "off" && !settings.clientPluginOffered
+    && settings.riotClientFound && settings.loginMethod === "riot" && settings.switchOnQuit) {
+    await enableClientPlugin("plugin.no");
+    settings.clientPluginOffered = true;
+    await api.clientPluginOffered().catch(() => {});
+  }
 }
 
 /** The plugin runs in the League client, without these dictionaries. */
@@ -1861,6 +1880,7 @@ async function start(): Promise<void> {
   await revealApp();
   // First run: ask the user before anything else, in a language they chose.
   if (needsLanguageChoice()) await welcomeLanguage();
+  void checkClientPlugin();
   if (!IN_TAURI && import.meta.env.DEV) runDemoScene();
 }
 

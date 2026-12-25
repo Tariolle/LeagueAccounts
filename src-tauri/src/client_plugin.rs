@@ -4,11 +4,13 @@
 
 use crate::background;
 use crate::companion;
-use crate::refresh::Shared;
-use crate::views::{fail, fail_with, CommandResult, Key};
+use crate::pengu;
+use crate::refresh::{Settings, Shared};
+use crate::views::{fail, fail_with, AppError, CommandResult, Key};
 use leagueaccounts::client_plugin::{self as plugin, Reply, Request};
+use leagueaccounts::pengu::Active;
 use leagueaccounts::riot_client;
-use leagueaccounts::utils::sort_accounts;
+use leagueaccounts::utils::{app_data_dir, sort_accounts};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::HashMap;
@@ -16,7 +18,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 
 /// The plugin says hello every 30 s; a page in the background can be slower.
 const ALIVE: Duration = Duration::from_secs(100);
@@ -30,6 +32,9 @@ const APEX: [&str; 3] = ["Master", "Grandmaster", "Challenger"];
 pub struct Installed {
     plugins: PathBuf,
     token: String,
+    /// Loaded by the core this app brought, not by the user's Pengu Loader.
+    #[serde(default)]
+    own: bool,
 }
 
 #[derive(Default)]
@@ -65,8 +70,8 @@ fn installed(shared: &Shared) -> Option<Installed> {
 pub fn spawn(app: AppHandle, shared: Arc<Shared>) {
     thread::spawn(move || {
         // The script follows the app's version. The folder may be gone.
-        if let Some(Installed { plugins, token }) = installed(&shared) {
-            let _ = plugin::install(&plugins, &token);
+        if let Some(Installed { plugins, token, own }) = installed(&shared) {
+            let _ = plugin::install(&plugins, &token, own);
         }
         let Ok(listener) = plugin::listen() else { return };
         for stream in listener.incoming() {
@@ -143,28 +148,102 @@ fn answer(app: &AppHandle, shared: &Shared, token: &str, request: Request) -> Re
     }
 }
 
-/// Install into the picked folder, or `None` when nothing was picked.
-pub fn install(shared: &Shared, title: String) -> CommandResult<bool> {
-    let Some(picked) = rfd::FileDialog::new().set_title(title).pick_folder() else { return Ok(false) };
-    let plugins = plugin::plugins_folder(&picked).ok_or_else(|| fail("plugin_folder"))?;
-    let token = plugin::new_token().map_err(|error| fail_with("plugin_failed", error))?;
-    plugin::install(&plugins, &token).map_err(|error| fail_with("plugin_failed", error))?;
-    save(shared, Some(Installed { plugins, token }))?;
+/// Put the button in the client. False when Windows' question was refused.
+pub fn enable(app: &AppHandle, shared: &Shared) -> CommandResult<bool> {
+    let before = installed(shared);
+    let token = match &before {
+        Some(installed) => installed.token.clone(),
+        None => plugin::new_token().map_err(failed)?,
+    };
+    let (plugins, own) = match pengu::active().map_err(failed)? {
+        // The user's Pengu Loader stays as it is, and loads one more plugin.
+        Active::Pengu(folder) => (leagueaccounts::pengu::plugins_of(&folder), false),
+        Active::Other => return Err(fail("plugin_conflict")),
+        Active::Nothing | Active::Own if !pengu::compatible() => return Err(fail("plugin_incompatible")),
+        Active::Nothing | Active::Own => (own_plugins().map_err(failed)?, true),
+    };
+    std::fs::create_dir_all(&plugins).map_err(failed)?;
+    plugin::install(&plugins, &token, own).map_err(failed)?;
+    if let Some(before) = before.filter(|before| before.plugins != plugins) {
+        let _ = plugin::remove(&before.plugins);
+    }
+    // Saved first: from the moment it is active, the button can be removed.
+    save(shared, Some(Installed { plugins: plugins.clone(), token, own }))?;
+    if own {
+        let done = pengu::enable(main_window(app), &plugins).map_err(failed);
+        if !matches!(done, Ok(true)) && !matches!(pengu::active(), Ok(Active::Own)) {
+            let _ = plugin::remove(&plugins);
+            save(shared, None)?;
+        }
+        return done;
+    }
     Ok(true)
 }
 
-pub fn remove(shared: &Shared) -> CommandResult<()> {
-    if let Some(Installed { plugins, .. }) = installed(shared) {
-        plugin::remove(&plugins).map_err(|error| fail_with("plugin_failed", error))?;
+/// Take everything out again. False when Windows' question was refused.
+pub fn remove(app: &AppHandle, shared: &Shared) -> CommandResult<bool> {
+    let active = pengu::active().map_err(failed)?;
+    if (active == Active::Own || pengu::present()) && !pengu::disable(main_window(app)).map_err(failed)? {
+        return Ok(false);
+    }
+    if let Some(Installed { plugins, own, .. }) = installed(shared) {
+        plugin::remove(&plugins).map_err(failed)?;
+        if own {
+            // Only when nothing else was put there.
+            let _ = std::fs::remove_dir(&plugins);
+        }
     }
     shared.client_plugin.with(|state| state.seen = None);
-    save(shared, None)
+    save(shared, None)?;
+    Ok(true)
+}
+
+fn failed(error: std::io::Error) -> AppError {
+    fail_with("plugin_failed", error)
+}
+
+fn own_plugins() -> std::io::Result<PathBuf> {
+    Ok(app_data_dir()?.join("client-plugins"))
+}
+
+/// Windows' question opens over this window.
+fn main_window(app: &AppHandle) -> isize {
+    app.get_webview_window("main").and_then(|window| window.hwnd().ok()).map_or(0, |window| window.0 as isize)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Status {
+    Off,
+    On,
+    /// Ours is active but damaged, or older than the client: League may not
+    /// open, or shows an error when it does, until it is removed.
+    Broken,
+}
+
+pub fn status(shared: &Shared) -> Status {
+    let installed = installed(shared);
+    match pengu::active() {
+        Ok(Active::Own) if !pengu::intact() || !pengu::compatible() => Status::Broken,
+        Ok(Active::Own) if installed.as_ref().is_some_and(|installed| installed.own) => Status::On,
+        Ok(Active::Pengu(_)) if installed.is_some_and(|installed| !installed.own) => Status::On,
+        _ => Status::Off,
+    }
+}
+
+/// The offer to turn it on was answered, and is not made again.
+pub fn offered(shared: &Shared) -> CommandResult<()> {
+    change_settings(shared, |settings| settings.client_plugin_offered = true)
 }
 
 fn save(shared: &Shared, installed: Option<Installed>) -> CommandResult<()> {
+    change_settings(shared, |settings| settings.client_plugin = installed)
+}
+
+fn change_settings(shared: &Shared, change: impl FnOnce(&mut Settings)) -> CommandResult<()> {
     let mut settings = shared.settings.lock().map_err(|_| fail("storage_locked"))?;
     let mut candidate = settings.clone();
-    candidate.client_plugin = installed;
+    change(&mut candidate);
     candidate
         .save(shared.settings_path.as_ref())
         .map_err(|error| fail_with("save_failed", error))?;

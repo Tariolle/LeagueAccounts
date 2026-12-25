@@ -43,6 +43,8 @@ pub struct Settings {
     /// The plugin that puts that offer inside the client, once installed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub client_plugin: Option<Installed>,
+    /// The app proposed it once.
+    pub client_plugin_offered: bool,
     /// Check for new releases at launch and every few hours, and offer them;
     /// when off, GitHub is contacted only from Settings › Check now. Settings
     /// from before automatic updates stored this as "check for updates".
@@ -84,6 +86,7 @@ impl Default for Settings {
             hide_after_login: true,
             switch_on_quit: true,
             client_plugin: None,
+            client_plugin_offered: false,
             auto_update: true,
             ui_scale: 100,
             ui_language: String::new(),

@@ -34,8 +34,10 @@ export interface Settings {
   hideAfterLogin: boolean;
   /** Offer the other accounts in the League client's "Quit?" dialog. */
   switchOnQuit: boolean;
-  /** The plugin that puts that offer inside the client is installed. */
-  clientPlugin: boolean;
+  /** "Switch account" inside the client itself. `broken`: it keeps League from starting normally. */
+  clientPlugin: "off" | "on" | "broken";
+  /** The app proposed it once. */
+  clientPluginOffered: boolean;
   /** Install new releases automatically; when off, only notify. */
   autoUpdate: boolean;
   /** Interface size in percent; the window zooms and resizes with it. */
@@ -48,7 +50,7 @@ export interface Settings {
 
 // `uiLanguage` is set through its own command, not the Settings form, so it is
 // not part of what the form submits.
-export type SettingsInput = Omit<Settings, "clientPlugin" | "riotClientFound" | "tftInstalled" | "uiLanguage">;
+export type SettingsInput = Omit<Settings, "clientPlugin" | "clientPluginOffered" | "riotClientFound" | "tftInstalled" | "uiLanguage">;
 
 export interface Schedule {
   enabled: boolean;
@@ -342,8 +344,9 @@ export const api = {
   /** Texts shown by the League client plugin. */
   setPluginLabels: (labels: Record<string, string>) => call<void>("set_plugin_labels", { labels }),
   /** False when no folder was picked. */
-  installClientPlugin: (title: string) => call<boolean>("install_client_plugin", { title }),
-  removeClientPlugin: () => call<void>("remove_client_plugin"),
+  enableClientPlugin: () => call<boolean>("enable_client_plugin"),
+  removeClientPlugin: () => call<boolean>("remove_client_plugin"),
+  clientPluginOffered: () => call<void>("client_plugin_offered"),
   gameStatus: (key: Key) => call<GameStatus>("game_status", { key }),
   updateStatus: () => call<UpdateStatus>("update_status"),
   checkUpdate: () => call<UpdateStatus>("check_update"),
@@ -361,7 +364,7 @@ export const api = {
   openLogsFolder: () => call<void>("open_logs_folder"),
   /** Opens ABC's Bilibili page, where the zh-cn-home-locale plugin lives. */
   openHomeFixAuthor: () => call<void>("open_home_fix_author"),
-  /** Opens Pengu Loader's site; the plugin needs it installed. */
+  /** Opens Pengu Loader's site. */
   openPenguLoader: () => call<void>("open_pengu_loader"),
 };
 

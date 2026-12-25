@@ -3,6 +3,8 @@
 // a password: it shows names, and asks the app to do the switch.
 const TOKEN = "@@TOKEN@@";
 const PORTS = [@@PORTS@@];
+// Loaded by the Pengu Loader core that League Accounts brought along, only for this.
+const OWN = @@OWN@@;
 const DIALOG = ".app-controls-exit-dialog";
 
 let base = null;
@@ -93,7 +95,8 @@ async function extend(content) {
 }
 
 export function load() {
-  const style = element("style", "", CSS);
+  // Then its welcome window and command bar are of no use here.
+  const style = element("style", "", OWN ? `${CSS}#pengu-root { display: none; }` : CSS);
   document.head.append(style);
   const seen = new WeakSet();
   const look = () => {

@@ -37,7 +37,11 @@ Account data lives in `%APPDATA%\LeagueAccounts` and is untouched.
 
 `/companion.html?user=mainacc01` previews the panel shown under the League client's quit dialog, and `?scene=login-failed` makes every login fail.
 
+`&plugin=offer` shows the proposal to put the button inside the client, and `&plugin=broken` the warning when it stopped working.
+
 `src/client_plugin.js` is the optional plugin for the League client. The app writes it to Pengu Loader's plugins folder with a token, and serves it on `127.0.0.1` (`src/client_plugin.rs`): names and ranks out, the picked account in. Passwords must never go through it.
+
+`vendor/pengu-loader/core.dll` loads that plugin. It is the unmodified, signed library of Pengu Loader 1.1.6, pinned by its SHA-256 in `src/pengu.rs`. `src-tauri/src/pengu.rs` copies it to `Program Files\LeagueAccounts Client Button` and registers it the way Pengu Loader does, in an elevated run of the app that does only this. It works only with clients built on Chromium 108 (`libcef.dll`); after a client engine update, both the library and `CHROMIUM` need a new version. Never hide it from Riot or Vanguard.
 
 ## Translations
 

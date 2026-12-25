@@ -10,6 +10,7 @@ mod client_plugin;
 mod companion;
 mod decay;
 mod login_control;
+mod pengu;
 mod refresh;
 mod scale;
 mod updater;
@@ -60,8 +61,8 @@ struct SettingsView {
     launch_game: bool,
     hide_after_login: bool,
     switch_on_quit: bool,
-    /// The League client plugin is installed.
-    client_plugin: bool,
+    client_plugin: client_plugin::Status,
+    client_plugin_offered: bool,
     auto_update: bool,
     ui_scale: u32,
     /// Empty until the welcome dialog has been answered once.
@@ -213,7 +214,8 @@ fn settings_view(app: &AppHandle, state: &Shared) -> SettingsView {
         launch_game: settings.launch_game,
         hide_after_login: settings.hide_after_login,
         switch_on_quit: settings.switch_on_quit,
-        client_plugin: settings.client_plugin.is_some(),
+        client_plugin: client_plugin::status(state),
+        client_plugin_offered: settings.client_plugin_offered,
         auto_update: settings.auto_update,
         ui_scale: settings.ui_scale,
         ui_language: settings.ui_language.clone(),
@@ -873,18 +875,23 @@ fn set_plugin_labels(state: AppState<'_>, labels: std::collections::HashMap<Stri
     state.client_plugin.set_labels(labels);
 }
 
-/// Ask for Pengu Loader's plugins folder and install there. False when the
-/// dialog was closed.
+/// Put "Switch account" inside the League client. False when Windows' question
+/// was refused.
 #[tauri::command]
-async fn install_client_plugin(state: AppState<'_>, title: String) -> CommandResult<bool> {
+async fn enable_client_plugin(app: AppHandle, state: AppState<'_>) -> CommandResult<bool> {
     let state = Arc::clone(&state);
-    blocking(move || client_plugin::install(&state, title)).await
+    blocking(move || client_plugin::enable(&app, &state)).await
 }
 
 #[tauri::command]
-async fn remove_client_plugin(state: AppState<'_>) -> CommandResult<()> {
+async fn remove_client_plugin(app: AppHandle, state: AppState<'_>) -> CommandResult<bool> {
     let state = Arc::clone(&state);
-    blocking(move || client_plugin::remove(&state)).await
+    blocking(move || client_plugin::remove(&app, &state)).await
+}
+
+#[tauri::command]
+fn client_plugin_offered(state: AppState<'_>) -> CommandResult<()> {
+    client_plugin::offered(&state)
 }
 
 #[tauri::command]
@@ -1097,7 +1104,11 @@ async fn app_ready(state: AppState<'_>) -> CommandResult<bool> {
 }
 
 fn main() {
-
+    // Started by this app itself, as administrator, for one step only.
+    // Before the single-instance check, which would hand over to the open app.
+    if let Some(code) = pengu::run_elevated_step() {
+        std::process::exit(code);
+    }
     let result = tauri::Builder::default()
         // Must come first. A second launch (shortcut, Start menu, autostart while the
         // app is already open) exits and brings this window back instead of opening
@@ -1136,7 +1147,8 @@ fn main() {
             companion_menu,
             companion_dismiss,
             set_plugin_labels,
-            install_client_plugin,
+            enable_client_plugin,
+            client_plugin_offered,
             remove_client_plugin,
             game_status,
             export_data,

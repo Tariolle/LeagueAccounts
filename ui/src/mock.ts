@@ -95,7 +95,9 @@ const settings: Settings = {
   launchGame: true,
   hideAfterLogin: true,
   switchOnQuit: true,
-  clientPlugin: false,
+  // `&plugin=offer` proposes the button in the client, `&plugin=broken` reports a broken one.
+  clientPlugin: new URLSearchParams(location.search).get("plugin") === "broken" ? "broken" : "off",
+  clientPluginOffered: new URLSearchParams(location.search).get("plugin") !== "offer",
   autoUpdate: true,
   uiScale: 100,
   uiLanguage: "en",
@@ -311,8 +313,9 @@ export function installMock(): void {
     setUiLanguage: async () => {},
     openPenguLoader: async () => {},
     setPluginLabels: async (labels: Record<string, string>) => { document.documentElement.dataset.pluginLabels = JSON.stringify(labels); },
-    installClientPlugin: async () => (settings.clientPlugin = true),
-    removeClientPlugin: async () => { settings.clientPlugin = false; },
+    enableClientPlugin: async () => { settings.clientPlugin = "on"; return true; },
+    removeClientPlugin: async () => { settings.clientPlugin = "off"; return true; },
+    clientPluginOffered: async () => { settings.clientPluginOffered = true; },
   } satisfies typeof api);
   Object.assign(events, {
     onClientSwitch: async (handler: Handler<Key>) => (window.addEventListener("mock-client-switch", (event) => handler((event as CustomEvent<Key>).detail)), unlisten()),

@@ -14,6 +14,7 @@ pub mod game_locale;
 pub mod locales;
 pub mod logging;
 pub mod models;
+pub mod pengu;
 pub mod rank_fetcher;
 pub mod riot_client;
 pub mod self_update;

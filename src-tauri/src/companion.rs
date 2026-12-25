@@ -2,7 +2,8 @@
 //! "Quit?" dialog and signs in to another saved account.
 //!
 //! It is a separate window placed under that dialog; nothing is injected into
-//! Riot's processes. The optional client plugin replaces it (client_plugin.rs). The client does not report its dialogs, so the dialog is
+//! Riot's processes. The client plugin replaces it (client_plugin.rs).
+//! The client does not report its dialogs, so the dialog is
 //! recognized on screen, by its frame, and only just after the pointer was on
 //! the client's close button. Pixels are compared in memory and discarded.
 
@@ -23,7 +24,7 @@ use windows_sys::Win32::Graphics::Gdi::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetCursorPos, GetForegroundWindow, GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
-    SetWindowPos, ShowWindow, HWND_TOPMOST, SWP_NOACTIVATE, SWP_SHOWWINDOW, SW_HIDE,
+    SetWindowPos, ShowWindow, HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_SHOWWINDOW, SW_HIDE,
 };
 
 pub const LABEL: &str = "companion";
@@ -409,7 +410,9 @@ impl Panel {
                 rect.y,
                 rect.width,
                 rect.height,
-                SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                // Without a new size, Windows would keep the title bar that an
+                // undecorated window starts with.
+                SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_FRAMECHANGED,
             );
         }
         // One CSS pixel is one client pixel, whatever the monitor's scaling.
