@@ -7,6 +7,8 @@ pub shareable service Pc {
     fn running() -> Vec<la.win.Running>;
     fn path_of(process: u32) -> Option<str>;
     fn args_of(process: u32) -> Option<Vec<str>>;
+    /// Whether it ended already. Windows can list it for a moment more, without its path.
+    fn has_exited(process: u32) -> bool;
     /// Whether it can't be closed from here, as when it runs as administrator.
     fn protected(process: u32) -> bool;
     /// Ends processes and what they started. Without `force` they are only asked to close.
@@ -50,6 +52,7 @@ pub layer Pc.Windows(folders: Map<str, str>): Pc needs { la.win.Kernel, la.win.U
     fn running() -> Vec<la.win.Running> { la.win.processes() }
     fn path_of(process: u32) -> Option<str> { la.win.process_path(process) }
     fn args_of(process: u32) -> Option<Vec<str>> { la.win.process_args(process) }
+    fn has_exited(process: u32) -> bool { la.win.has_exited(process) }
     fn protected(process: u32) -> bool { la.win.protected(process) }
     fn end_all(choice: Vec<str>, force: bool) { task_kill(folders.lookup("SystemRoot") ?? "", choice, force) }
     fn start(program: str, args: Vec<str>) fails { la.win.WinError } { la.win.start_free(program, args)? }

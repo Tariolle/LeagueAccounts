@@ -45,7 +45,13 @@ pub enum LoginError {
     SessionEnded
     RegionFailed
     RendererFailed
+    /// Riot checked the credentials and refused them.
     AuthRejected
+    /// Riot refused the request itself, which says nothing about the credentials. The same sign-in
+    /// usually works with a fresh client.
+    InvalidRequest
+    /// Riot couldn't complete the sign-in for another reason.
+    SignInFailed
     CaptchaRejected
     RateLimited
     TypingFailed
@@ -75,6 +81,8 @@ fn LoginError.names(e: LoginError) -> (str, Reason) {
         .RegionFailed => ("riot_region_failed", .RegionFailed)
         .RendererFailed => ("riot_renderer_failed", .RendererFailed)
         .AuthRejected => ("riot_auth_rejected", .AuthRejected)
+        .InvalidRequest => ("riot_sign_in_failed", .AuthInvalidRequest)
+        .SignInFailed => ("riot_sign_in_failed", .SignInFailed)
         .CaptchaRejected => ("riot_captcha_rejected", .CaptchaRejected)
         .RateLimited => ("riot_rate_limited", .HttpRateLimited)
         .TypingFailed => ("autotype_failed", .TypingFailed)
@@ -90,7 +98,7 @@ fn LoginError.names(e: LoginError) -> (str, Reason) {
 
 /// Whether starting over can help. A refused password, a check or a rate limit can't: repeating
 /// those can lock the account.
-fn LoginError.passes(e: LoginError) -> bool { e == .GameLaunchFailed || e == .SessionEnded || e == .SignOutFailed }
+fn LoginError.passes(e: LoginError) -> bool { e == .GameLaunchFailed || e == .SessionEnded || e == .SignOutFailed || e == .InvalidRequest }
 
 /// Why a sign-in stopped.
 pub struct Stopped { pub why: LoginError }
@@ -140,21 +148,25 @@ const TRY_AGAIN_WITHIN_MS: u64 = 200_000
 const SIGN_OUT_SILENCE_MS: u64 = 20_000
 
 /// Signs in and starts the game. Starts over when a try fails in a way that passes by itself:
-/// Riot sometimes closes the game and its own session on the first start.
+/// Riot sometimes closes the game and its own session on the first start, or refuses a valid
+/// sign-in.
 pub fn sign_in_to(o: LoginOptions) -> LoginOutcome needs { Attempt, Pc, Http, Log, Assets, std.sys.Fs, std.sys.Clock } fails { Stopped } {
     let tries: u64 = 1
+    let last = LoginError.Cancelled
     loop {
         let started = Attempt.clock()
         if tries > 1 { Attempt.step(.Retrying); Attempt.update(.None) }
         // What an earlier try started and never saw confirmed is stuck: close it, but no match.
         // Agreeing to close the client was for the first try: a match may have started since.
-        let close_running = if tries > 1 { !in_match() } else { o.close_running }
+        // After a refused request no game was started, so there is nothing more to close.
+        let close_running = if tries > 1 { !in_match() && (o.close_running || last != .InvalidRequest) } else { o.close_running }
         let failed: LoginError = try { return sign_in_once(LoginOptions { close_running, ..o.clone() })? } catch { Stopped { why } => why }
-        if !failed.passes() || tries >= TRIES || Attempt.clock() - started >= TRY_AGAIN_WITHIN_MS { fail stop(failed) }
+        if !failed.passes() || tries >= TRIES || failed != .InvalidRequest && Attempt.clock() - started >= TRY_AGAIN_WITHIN_MS { fail stop(failed) }
         // Each failure is written down, also when a later try works.
         Log.record(.LoginWaiting, failed.reason())
         pause(TRY_AGAIN_MS)?
         tries += 1
+        last = failed
     }
 }
 

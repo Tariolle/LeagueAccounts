@@ -250,6 +250,7 @@
  "login.step.verification": "Schließe die Verifizierung im Riot Client ab.",
  "err.riot_renderer_failed": "Keine Verbindung zum Riot-Anmeldeformular. Bitte erneut versuchen.",
  "err.riot_auth_rejected": "Riot hat die Anmeldung abgelehnt. Prüfe deine Zugangsdaten.",
+ "err.riot_sign_in_failed": "Riot konnte die Anmeldung nicht abschließen. Versuche es erneut oder melde dich im Riot Client an, um den Grund zu sehen.",
  "err.riot_captcha_rejected": "Verifizierung abgelehnt oder abgebrochen. Bitte erneut versuchen.",
  "err.riot_rate_limited": "Zu viele Anmeldeversuche. Warte, bevor du es erneut versuchst.",
  "err.login_busy": "Eine Anmeldung läuft bereits.",

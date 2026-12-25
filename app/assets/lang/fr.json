@@ -250,6 +250,7 @@
  "login.step.verification": "Termine la vérification dans le Riot Client.",
  "err.riot_renderer_failed": "Impossible de se connecter au formulaire Riot. Réessaie.",
  "err.riot_auth_rejected": "Riot a refusé la connexion. Vérifie tes identifiants et réessaie.",
+ "err.riot_sign_in_failed": "Riot n'a pas pu terminer la connexion. Réessaie, ou connecte-toi depuis le Riot Client pour voir la raison.",
  "err.riot_captcha_rejected": "Vérification refusée ou annulée. Réessaie.",
  "err.riot_rate_limited": "Trop de tentatives de connexion. Patiente avant de réessayer.",
  "err.login_busy": "Une connexion est déjà en cours.",

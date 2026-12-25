@@ -251,6 +251,7 @@
  "login.step.verification": "请在Riot客户端完成验证。",
  "err.riot_renderer_failed": "无法连接到拳头的登录表单，请重试。",
  "err.riot_auth_rejected": "Riot 拒绝了本次登录。请检查账号密码后重试。",
+ "err.riot_sign_in_failed": "Riot 无法完成本次登录。请重试，或直接在Riot客户端登录。",
  "err.riot_captcha_rejected": "验证被拒绝或已取消，请重试。",
  "err.riot_rate_limited": "登录尝试过于频繁，请稍后再试。",
  "err.login_busy": "已有登录正在进行中。",

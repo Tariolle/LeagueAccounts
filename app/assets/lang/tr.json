@@ -250,6 +250,7 @@
  "login.step.verification": "Riot Client içindeki doğrulamayı tamamlayın.",
  "err.riot_renderer_failed": "Riot giriş formuna bağlanılamadı. Lütfen tekrar deneyin.",
  "err.riot_auth_rejected": "Riot girişi reddetti. Bilgilerinizi kontrol edip tekrar deneyin.",
+ "err.riot_sign_in_failed": "Riot girişi tamamlayamadı. Tekrar deneyin veya nedenini görmek için Riot Client üzerinden giriş yapın.",
  "err.riot_captcha_rejected": "Doğrulama reddedildi veya iptal edildi. Tekrar deneyin.",
  "err.riot_rate_limited": "Çok fazla giriş denemesi. Tekrar denemeden önce bekleyin.",
  "err.login_busy": "Bir giriş işlemi zaten devam ediyor.",
