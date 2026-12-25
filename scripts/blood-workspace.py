@@ -6,9 +6,9 @@ that app/package.lock names, downloaded and checked by `blood pkg fetch`, are la
 as members of one workspace. Their package descriptions are adapted, and app/patches/ui.patch
 makes the interface package redraw only the part of the window that changed: it draws everything
 again for each frame otherwise, which costs a lot of processor time without a graphics card. It also
-copies pictures to the graphics card in groups, since a wait for each one delays the window, wakes
-on time for each frame of a 144 Hz screen (Windows' ordinary waits end on steps of 15.6 ms), and
-glides to where the mouse wheel scrolls instead of jumping there.
+copies pictures to the graphics card in groups and into memory made once, since a wait for each one
+delays the window. It wakes on time for each frame of a 144 Hz screen (Windows' ordinary waits end on
+steps of 15.6 ms), and glides to where the mouse wheel scrolls instead of jumping there.
 """
 
 import os

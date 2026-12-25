@@ -33,15 +33,19 @@
          }
 --- a/win/d3d12_win.c
 +++ b/win/d3d12_win.c
-@@ -48,6 +48,7 @@
+@@ -48,6 +48,11 @@
  #define MAX_STROKES        4096u
  #define MAX_IMAGE_INSTS    1024u
  #define MAX_IMAGES         256u
-+#define MAX_PENDING_COPIES 64u
++// Pictures wait in one buffer to be copied; larger ones bring a buffer of their own.
++#define COPY_BYTES         (1u << 20)
++#define MAX_LARGE_COPIES   8u
++// A picture whose texture fits in one of these takes its place in a heap made once.
++#define IMAGE_PLACE        65536u
  #define MAX_IMAGE_DIM      16384u
  
  // Shader-visible SRV descriptor heap layout (340 slots total, 0 sampler heap):
-@@ -453,6 +454,7 @@
+@@ -453,6 +458,7 @@
      uint32_t        w;
      uint32_t        h;
      bool            premul;
@@ -49,7 +53,7 @@
  } TexSlot;
  
  struct UiGpu {
-@@ -530,6 +532,21 @@
+@@ -530,6 +536,27 @@
      ImageInst                  *imgs;
      uint32_t                    prev_clip_count;
      uint32_t                    icon_run_prefix;
@@ -66,28 +70,42 @@
 +    // one adds up while a window opens.
 +    ID3D12CommandAllocator     *copy_alloc;
 +    ID3D12GraphicsCommandList  *copy_cmd;
-+    ID3D12Resource             *copy_from[MAX_PENDING_COPIES];
++    ID3D12Resource             *copy_buf;
++    uint8_t                    *copy_ptr;
++    uint32_t                    copy_at;
 +    uint32_t                    copy_n;
++    uint64_t                    copy_fence;
++    ID3D12Resource             *copy_large[MAX_LARGE_COPIES];
++    uint32_t                    copy_large_n;
++    ID3D12Heap                 *image_heap;
  };
  
  static D3D12_CPU_DESCRIPTOR_HANDLE srv_cpu(UiGpu *g, uint32_t slot) {
-@@ -579,9 +596,15 @@
-     // Never signal/wait on a removed device or a mismatched generation.
-     if (g->dev_gen != g->shared->generation) return;
-     if (ID3D12Device_GetDeviceRemovedReason(g->shared->device) != S_OK) return;
-+    if (g->copy_n > 0u && SUCCEEDED(ID3D12GraphicsCommandList_Close(g->copy_cmd))) {
-+        ID3D12CommandList *lists[1] = { (ID3D12CommandList *)g->copy_cmd };
-+        ID3D12CommandQueue_ExecuteCommandLists(g->shared->queue, 1u, lists);
-+    }
-     uint64_t sig = ++g->fence_next;
-     if (SUCCEEDED(ID3D12CommandQueue_Signal(g->shared->queue, g->fence, sig))) {
-         wait_fence_value(g, sig);
-+        for (uint32_t i = 0u; i < g->copy_n; i++) COM_RELEASE(g->copy_from[i]);
-+        g->copy_n = 0u;
+@@ -574,11 +601,23 @@
      }
  }
  
-@@ -684,6 +707,7 @@
++// Sends the pictures that wait to be copied. What is sent later comes after them.
++static void submit_copies(UiGpu *g) {
++    if (g->copy_n == 0u) return;
++    g->copy_n = 0u;
++    if (FAILED(ID3D12GraphicsCommandList_Close(g->copy_cmd))) return;
++    ID3D12CommandList *lists[1] = { (ID3D12CommandList *)g->copy_cmd };
++    ID3D12CommandQueue_ExecuteCommandLists(g->shared->queue, 1u, lists);
++    uint64_t sig = ++g->fence_next;
++    if (SUCCEEDED(ID3D12CommandQueue_Signal(g->shared->queue, g->fence, sig))) g->copy_fence = sig;
++}
++
+ static void wait_gpu_idle(UiGpu *g) {
+     if (!g || !g->shared || !g->shared->device || !g->shared->queue || !g->fence) return;
+     // Never signal/wait on a removed device or a mismatched generation.
+     if (g->dev_gen != g->shared->generation) return;
+     if (ID3D12Device_GetDeviceRemovedReason(g->shared->device) != S_OK) return;
++    submit_copies(g);
+     uint64_t sig = ++g->fence_next;
+     if (SUCCEEDED(ID3D12CommandQueue_Signal(g->shared->queue, g->fence, sig))) {
+         wait_fence_value(g, sig);
+@@ -684,6 +723,7 @@
  }
  
  static void drop_targets(UiGpu *g) {
@@ -95,7 +113,7 @@
      for (uint32_t i = 0u; i < SWAPCHAIN_BUFFERS; i++) COM_RELEASE(g->sc_bufs[i]);
      COM_RELEASE(g->target_tex);
      COM_RELEASE(g->readback_buf);
-@@ -782,7 +806,8 @@
+@@ -782,7 +822,8 @@
          scd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
          scd.BufferCount = SWAPCHAIN_BUFFERS;
          scd.Scaling = DXGI_SCALING_STRETCH;
@@ -105,22 +123,148 @@
          scd.AlphaMode = (g->surf.kind == UI_WIN_SURFACE_DCOMP)
              ? DXGI_ALPHA_MODE_PREMULTIPLIED
              : DXGI_ALPHA_MODE_IGNORE;
-@@ -867,10 +892,10 @@
+@@ -834,47 +875,108 @@
+     return true;
+ }
+ 
++// Starts a group of copies once the group before it is done.
++static bool begin_copies(UiGpu *g) {
++    if (g->copy_n > 0u) return true;
++    wait_fence_value(g, g->copy_fence);
++    while (g->copy_large_n > 0u) COM_RELEASE(g->copy_large[--g->copy_large_n]);
++    g->copy_at = 0u;
++    return SUCCEEDED(ID3D12CommandAllocator_Reset(g->copy_alloc))
++        && SUCCEEDED(ID3D12GraphicsCommandList_Reset(g->copy_cmd, g->copy_alloc, NULL));
++}
++
++// The texture of picture `slot`, in its place in the heap; NULL when it needs memory of its own.
++static ID3D12Resource *place_tex2d(UiGpu *g, uint32_t slot, uint32_t w, uint32_t h, DXGI_FORMAT fmt) {
++    if (!g->image_heap || slot == 0u || slot > MAX_IMAGES) return NULL;
++    ID3D12Device *dev = g->shared->device;
++    D3D12_RESOURCE_DESC rd = {
++        .Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D,
++        .Alignment = 0uLL,
++        .Width = w,
++        .Height = h,
++        .DepthOrArraySize = 1u,
++        .MipLevels = 1u,
++        .Format = fmt,
++        .SampleDesc = { 1u, 0u },
++        .Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN,
++        .Flags = D3D12_RESOURCE_FLAG_NONE,
++    };
++    D3D12_RESOURCE_ALLOCATION_INFO need;
++    memset(&need, 0, sizeof(need));
++    dev->lpVtbl->GetResourceAllocationInfo(dev, &need, 0u, 1u, &rd);
++    if (need.SizeInBytes == 0uLL || need.SizeInBytes > IMAGE_PLACE || need.Alignment > IMAGE_PLACE) return NULL;
++    ID3D12Resource *res = NULL;
++    HRESULT hr = ID3D12Device_CreatePlacedResource(
++        dev, g->image_heap, (uint64_t)(slot - 1u) * IMAGE_PLACE, &rd, D3D12_RESOURCE_STATE_COPY_DEST, NULL,
++        &IID_ID3D12Resource, (void **)&res
++    );
++    return SUCCEEDED(hr) ? res : NULL;
++}
++
++// Copies `pixels` to `reuse`, a texture of the same size and format that frames being drawn may
++// still show, or else to a new one for picture `slot` (0: not a picture). The caller releases a new one.
+ static bool upload_rgba_to_tex(
+     UiGpu *g, const uint8_t *pixels, uint32_t w, uint32_t h, uint32_t src_row_bytes,
+-    DXGI_FORMAT tex_fmt, ID3D12Resource **out_tex
++    DXGI_FORMAT tex_fmt, uint32_t slot, ID3D12Resource *reuse, ID3D12Resource **out_tex
+ ) {
+     *out_tex = NULL;
+     if (!g || !g->shared || !g->shared->device || !pixels || w == 0u || h == 0u || w > MAX_IMAGE_DIM || h > MAX_IMAGE_DIM) {
+         return false;
      }
-     ID3D12Resource_Unmap(stage, 0u, NULL);
+     ID3D12Device *dev = g->shared->device;
+-    ID3D12Resource *tex = create_tex2d(dev, w, h, tex_fmt, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST, NULL);
+-    if (!tex) return false;
+-
+     uint32_t aligned_pitch = (uint32_t)align_up((uint64_t)w * 4uLL, (uint64_t)D3D12_TEXTURE_DATA_PITCH_ALIGNMENT);
+     uint64_t stage_bytes = (uint64_t)aligned_pitch * (uint64_t)h;
+-    ID3D12Resource *stage = create_buffer(dev, D3D12_HEAP_TYPE_UPLOAD, stage_bytes, D3D12_RESOURCE_STATE_GENERIC_READ);
+-    if (!stage) {
+-        COM_RELEASE(tex);
+-        return false;
++    bool large = stage_bytes > COPY_BYTES || !g->copy_ptr;
++    if (large ? g->copy_large_n == MAX_LARGE_COPIES : g->copy_at + stage_bytes > COPY_BYTES) submit_copies(g);
++    if (!begin_copies(g)) return false;
++
++    ID3D12Resource *stage = g->copy_buf;
++    uint8_t *mapped = g->copy_ptr;
++    uint64_t at = g->copy_at;
++    if (large) {
++        at = 0uLL;
++        mapped = NULL;
++        stage = create_buffer(dev, D3D12_HEAP_TYPE_UPLOAD, stage_bytes, D3D12_RESOURCE_STATE_GENERIC_READ);
++        D3D12_RANGE zero_r = { 0u, 0u };
++        if (!stage || FAILED(ID3D12Resource_Map(stage, 0u, &zero_r, (void **)&mapped)) || !mapped) {
++            COM_RELEASE(stage);
++            if (g->copy_n == 0u) (void)ID3D12GraphicsCommandList_Close(g->copy_cmd);
++            return false;
++        }
+     }
+-
+-    uint8_t *mapped = NULL;
+-    D3D12_RANGE zero_r = { 0u, 0u };
+-    if (FAILED(ID3D12Resource_Map(stage, 0u, &zero_r, (void **)&mapped)) || !mapped) {
+-        COM_RELEASE(stage);
+-        COM_RELEASE(tex);
++    ID3D12Resource *tex = reuse;
++    bool placed = false;
++    if (!tex) {
++        tex = place_tex2d(g, slot, w, h, tex_fmt);
++        placed = tex != NULL;
++    }
++    if (!tex) tex = create_tex2d(dev, w, h, tex_fmt, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST, NULL);
++    if (!tex) {
++        if (large) COM_RELEASE(stage);
++        if (g->copy_n == 0u) (void)ID3D12GraphicsCommandList_Close(g->copy_cmd);
+         return false;
+     }
++
+     uint32_t tight = w * 4u;
+     for (uint32_t y = 0u; y < h; y++) {
+-        memcpy(mapped + (size_t)y * aligned_pitch, pixels + (size_t)y * src_row_bytes, tight);
++        memcpy(mapped + at + (size_t)y * aligned_pitch, pixels + (size_t)y * src_row_bytes, tight);
++    }
++    if (large) {
++        ID3D12Resource_Unmap(stage, 0u, NULL);
++        g->copy_large[g->copy_large_n++] = stage;
++    } else {
++        g->copy_at = (uint32_t)align_up(at + stage_bytes, (uint64_t)D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT);
+     }
+-    ID3D12Resource_Unmap(stage, 0u, NULL);
  
 -    // Wait for GPU idle and execute a quick copy+transition using ring slot 0 allocator.
 -    wait_gpu_idle(g);
 -    ID3D12CommandAllocator *alloc = g->allocs[0];
 -    if (FAILED(ID3D12CommandAllocator_Reset(alloc)) || FAILED(ID3D12GraphicsCommandList_Reset(g->cmd, alloc, NULL))) {
-+    if (g->copy_n == MAX_PENDING_COPIES) wait_gpu_idle(g);
-+    // The first copy of a group: the previous group is done.
-+    if (g->copy_n == MAX_PENDING_COPIES || (g->copy_n == 0u
-+        && (FAILED(ID3D12CommandAllocator_Reset(g->copy_alloc)) || FAILED(ID3D12GraphicsCommandList_Reset(g->copy_cmd, g->copy_alloc, NULL))))) {
-         COM_RELEASE(stage);
-         COM_RELEASE(tex);
-         return false;
-@@ -894,17 +919,9 @@
+-        COM_RELEASE(stage);
+-        COM_RELEASE(tex);
+-        return false;
++    if (placed) {
++        // Another picture may have had this place.
++        D3D12_RESOURCE_BARRIER b;
++        memset(&b, 0, sizeof(b));
++        b.Type = D3D12_RESOURCE_BARRIER_TYPE_ALIASING;
++        b.Aliasing.pResourceAfter = tex;
++        ID3D12GraphicsCommandList_ResourceBarrier(g->copy_cmd, 1u, &b);
+     }
++    if (reuse) barrier_transition(g->copy_cmd, tex, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_DEST);
+     D3D12_TEXTURE_COPY_LOCATION dst_loc = {
+         .pResource = tex,
+         .Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
+@@ -884,7 +986,7 @@
+         .pResource = stage,
+         .Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
+         .PlacedFootprint = {
+-            .Offset = 0uLL,
++            .Offset = at,
+             .Footprint = {
+                 .Format = tex_fmt,
+                 .Width = w,
+@@ -894,17 +996,9 @@
              },
          },
      };
@@ -137,22 +281,27 @@
 -    COM_RELEASE(stage);
 +    ID3D12GraphicsCommandList_CopyTextureRegion(g->copy_cmd, &dst_loc, 0u, 0u, 0u, &src_loc, NULL);
 +    barrier_transition(g->copy_cmd, tex, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
-+    g->copy_from[g->copy_n++] = stage;
++    g->copy_n++;
      *out_tex = tex;
      return true;
  }
-@@ -935,6 +952,10 @@
+@@ -935,6 +1029,15 @@
      COM_RELEASE(g->ring_buf);
      COM_RELEASE(g->cmd);
      for (uint32_t i = 0u; i < RING_COUNT; i++) COM_RELEASE(g->allocs[i]);
-+    for (uint32_t i = 0u; i < g->copy_n; i++) COM_RELEASE(g->copy_from[i]);
++    COM_RELEASE(g->image_heap);
++    while (g->copy_large_n > 0u) COM_RELEASE(g->copy_large[--g->copy_large_n]);
++    if (g->copy_buf && g->copy_ptr) ID3D12Resource_Unmap(g->copy_buf, 0u, NULL);
++    g->copy_ptr = NULL;
++    COM_RELEASE(g->copy_buf);
 +    g->copy_n = 0u;
++    g->copy_fence = 0uLL;
 +    COM_RELEASE(g->copy_cmd);
 +    COM_RELEASE(g->copy_alloc);
      COM_RELEASE(g->fence);
      COM_RELEASE(g->rtv_heap);
      COM_RELEASE(g->srv_heap);
-@@ -977,6 +998,11 @@
+@@ -977,6 +1080,21 @@
          return false;
      }
      (void)ID3D12GraphicsCommandList_Close(g->cmd);
@@ -161,10 +310,29 @@
 +        return false;
 +    }
 +    (void)ID3D12GraphicsCommandList_Close(g->copy_cmd);
++    // Without these two, each picture gets memory of its own.
++    D3D12_RANGE unread = { 0u, 0u };
++    g->copy_buf = create_buffer(dev, D3D12_HEAP_TYPE_UPLOAD, COPY_BYTES, D3D12_RESOURCE_STATE_GENERIC_READ);
++    if (g->copy_buf && FAILED(ID3D12Resource_Map(g->copy_buf, 0u, &unread, (void **)&g->copy_ptr))) g->copy_ptr = NULL;
++    D3D12_HEAP_DESC places = {
++        .SizeInBytes = (uint64_t)MAX_IMAGES * IMAGE_PLACE,
++        .Properties = { .Type = D3D12_HEAP_TYPE_DEFAULT, .CreationNodeMask = 1u, .VisibleNodeMask = 1u },
++        .Flags = D3D12_HEAP_FLAG_ALLOW_ONLY_NON_RT_DS_TEXTURES,
++    };
++    if (FAILED(ID3D12Device_CreateHeap(dev, &places, &IID_ID3D12Heap, (void **)&g->image_heap))) g->image_heap = NULL;
  
      // 3. Persistent triple-buffered UPLOAD ring (every section aligned to 1280 bytes).
      uint64_t off = 0uLL;
-@@ -1065,6 +1091,7 @@
+@@ -1015,7 +1133,7 @@
+ 
+     // 5. Dummy 1x1 transparent RGBA8 texture (bound when no image slot is selected).
+     static const uint8_t zero_px[4] = { 0u, 0u, 0u, 0u };
+-    if (!upload_rgba_to_tex(g, zero_px, 1u, 1u, 4u, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, &g->dummy_tex)) return false;
++    if (!upload_rgba_to_tex(g, zero_px, 1u, 1u, 4u, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, 0u, NULL, &g->dummy_tex)) return false;
+     write_tex_srv(dev, g->dummy_tex, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, srv_cpu(g, SRV_SLOT_DUMMY));
+ 
+     return configure_targets(g);
+@@ -1065,6 +1183,7 @@
          ui_text_destroy(g->text);
          g->text = NULL;
      }
@@ -172,7 +340,7 @@
      free(g->strokes);
      free(g->imgs);
      free(g->clips);
-@@ -1379,6 +1406,107 @@
+@@ -1379,6 +1498,107 @@
      if (g) g->icon_run_prefix = count;
  }
  
@@ -280,15 +448,15 @@
  uint64_t ui_gpu_render(
      UiGpu *g,
      const QuadInst *quads, uint32_t quad_count,
-@@ -1400,6 +1528,7 @@
+@@ -1400,6 +1620,7 @@
      if (!use_offscreen) {
          wait_frame_latency(g, FRAME_LATENCY_WAIT_MS);
      }
-+    if (g->copy_n > 0u) wait_gpu_idle(g);
++    submit_copies(g);
      ui_text_begin_frame(g->text);
  
      // 1. Partition quads (base then overlay, band-sorted), prepending opaque sidebar backing if requested.
-@@ -1591,6 +1720,8 @@
+@@ -1591,6 +1812,8 @@
      }
      ID3D12Resource *rt_res = NULL;
      D3D12_CPU_DESCRIPTOR_HANDLE rtv;
@@ -297,7 +465,7 @@
      if (use_offscreen) {
          if (!g->target_tex) {
              (void)ID3D12GraphicsCommandList_Close(g->cmd);
-@@ -1612,6 +1743,21 @@
+@@ -1612,6 +1835,21 @@
          }
          rt_res = g->sc_bufs[bb];
          rtv = rtv_cpu(g, bb);
@@ -319,7 +487,7 @@
          barrier_transition(g->cmd, rt_res, D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_RENDER_TARGET);
      }
  
-@@ -1657,10 +1803,9 @@
+@@ -1657,10 +1895,9 @@
          clear_rgba[3] = 1.0f;
      }
      ID3D12GraphicsCommandList_OMSetRenderTargets(g->cmd, 1u, &rtv, FALSE, NULL);
@@ -331,7 +499,7 @@
      ID3D12GraphicsCommandList_RSSetViewports(g->cmd, 1u, &vp);
      ID3D12GraphicsCommandList_RSSetScissorRects(g->cmd, 1u, &scissor);
      ID3D12GraphicsCommandList_IASetPrimitiveTopology(g->cmd, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-@@ -1693,6 +1838,7 @@
+@@ -1693,6 +1930,7 @@
  
      if (FAILED(ID3D12GraphicsCommandList_Close(g->cmd))) {
          if (atlas_dirty && dy1 > dy0) ui_text_mark_dirty_range(g->text, dy0, dy1);
@@ -339,7 +507,7 @@
          return 0uLL;
      }
      ID3D12CommandList *lists[1] = { (ID3D12CommandList *)g->cmd };
-@@ -1738,6 +1884,7 @@
+@@ -1738,6 +1976,7 @@
  // Faces, Uploaded Images & External Textures
  // -----------------------------------------------------------------------------
  bool ui_gpu_register_face(UiGpu *g, uint32_t face, const uint8_t *spec, uint64_t spec_len, uint32_t weight) {
@@ -347,15 +515,28 @@
      return g ? ui_text_register_face(g->text, face, spec, spec_len, weight) : false;
  }
  
-@@ -1759,14 +1906,16 @@
+@@ -1757,16 +1996,27 @@
+         return 0u;
+     }
  
++    TexSlot *had = &g->images[slot - 1u];
++    bool same = had->tex && had->w == w && had->h == h;
++    if (had->tex && !same) {
++        // Frames that are still being drawn may show the previous picture.
++        wait_gpu_idle(g);
++        COM_RELEASE(had->tex);
++        memset(had, 0, sizeof(*had));
++    }
      ID3D12Resource *tex = NULL;
-     if (!upload_rgba_to_tex(g, rgba, w, h, w * 4u, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, &tex)) return 0u;
+-    if (!upload_rgba_to_tex(g, rgba, w, h, w * 4u, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, &tex)) return 0u;
 -    // upload_rgba_to_tex already synchronized the queue before returning.
-+    // Frames that are still being drawn may show the previous picture.
-+    if (g->images[slot - 1u].tex) wait_gpu_idle(g);
-     COM_RELEASE(g->images[slot - 1u].tex);
+-    COM_RELEASE(g->images[slot - 1u].tex);
 -    g->images[slot - 1u] = (TexSlot){ .tex = tex, .w = w, .h = h, .premul = false };
++    if (!upload_rgba_to_tex(g, rgba, w, h, w * 4u, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, slot, same ? had->tex : NULL, &tex)) return 0u;
++    if (same) {
++        had->changed = true;
++        return slot;
++    }
 +    g->images[slot - 1u] = (TexSlot){ .tex = tex, .w = w, .h = h, .premul = false, .changed = true };
      write_tex_srv(g->shared->device, tex, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, srv_cpu(g, SRV_SLOT_IMAGES + (slot - 1u)));
      return slot;
@@ -366,7 +547,7 @@
      if (!g || image == 0u || image > MAX_IMAGES) return;
      wait_gpu_idle(g);
      COM_RELEASE(g->images[image - 1u].tex);
-@@ -1778,6 +1927,7 @@
+@@ -1778,6 +2028,7 @@
      const uint8_t *pixels, uint64_t pixels_len,
      uint32_t w, uint32_t h, uint32_t row_bytes, uint32_t order
  ) {
@@ -374,16 +555,18 @@
      if (!g || slot == 0u || slot > UI_MAX_EXTERNAL || !pixels || w == 0u || h == 0u || w > MAX_IMAGE_DIM || h > MAX_IMAGE_DIM) {
          return false;
      }
-@@ -1786,7 +1936,7 @@
+@@ -1785,8 +2036,8 @@
+     if ((uint64_t)rb * (uint64_t)h > pixels_len) return false;
      DXGI_FORMAT fmt = (order == PixelOrder_Bgra8) ? DXGI_FORMAT_B8G8R8A8_UNORM_SRGB : DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
      ID3D12Resource *tex = NULL;
-     if (!upload_rgba_to_tex(g, pixels, w, h, rb, fmt, &tex)) return false;
+-    if (!upload_rgba_to_tex(g, pixels, w, h, rb, fmt, &tex)) return false;
 -    // upload_rgba_to_tex already synchronized the queue before returning.
++    if (!upload_rgba_to_tex(g, pixels, w, h, rb, fmt, 0u, NULL, &tex)) return false;
 +    if (g->externals[slot - 1u].tex) wait_gpu_idle(g);
      COM_RELEASE(g->externals[slot - 1u].tex);
      g->externals[slot - 1u] = (TexSlot){ .tex = tex, .w = w, .h = h, .premul = false };
      write_tex_srv(g->shared->device, tex, fmt, srv_cpu(g, SRV_SLOT_EXTERNALS + (slot - 1u)));
-@@ -1794,6 +1944,7 @@
+@@ -1794,6 +2045,7 @@
  }
  
  bool ui_gpu_clear_external_texture(UiGpu *g, uint32_t slot) {

@@ -202,7 +202,8 @@ pub fn Art.load(mut a: Art, mut w: ui.Window, scale: f32) needs { la.Assets, ui.
         if last is .Some((_, source)) {
             let square = fit(source, px(size, scale), px(size, scale))?
             let mask = if file == "mobile" { crop(square, (square.w - px(10, scale)) / 2, (square.h - px(14, scale)) / 2, px(10, scale), px(14, scale)) } else { square }
-            for ink in inks { a.put(mut w, icon_name(file, size, ink), tint(mask, ink.rgb()), mask.w, mask.h) }
+            // Shorter lists are filled up with a colour that is there already.
+            for ink in inks { if a.find(icon_name(file, size, ink)).is_none() { a.put(mut w, icon_name(file, size, ink), tint(mask, ink.rgb()), mask.w, mask.h) } }
         }
     }
     for (file, width, height) in PICTURES { a.put_fit(mut w, picture_name(file, width), open(file)?, (width, height), scale)? }
