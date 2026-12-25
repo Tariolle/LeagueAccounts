@@ -4,26 +4,26 @@ The app of version 3.x (Rust, Tauri and WebView2) and its rewrite in Blood, meas
 
 ## On a gaming laptop
 
-Ryzen 7 7840HS, Radeon 780M and RTX 4070 Laptop, 15.3 GB of memory, Windows 11. Blood is commit `9415673`.
+Ryzen 7 7840HS, Radeon 780M and RTX 4070 Laptop, 15.3 GB of memory, Windows 11. Blood is commit `7161676`.
 
 | | Rust | Blood |
 |---|---|---|
 | Size of the program | 21.7 MB | **8.3 MB** |
-| Until the window appears | **0.50 s** | 2.95 s ¹ |
-| Processor time to start | 3.97 s | **0.42 s** |
-| Memory, window open ² | 172.5 MB | **64.5 MB** |
-| Memory, window hidden ² | 169.7 MB | **64.5 MB** |
-| Memory committed, window open | 352 MB | **146 MB** |
+| Until the window appears ¹ | **0.43 s** | 0.89 s |
+| Processor time to start | 3.88 s | **0.33 s** |
+| Memory, window open ² | 172.0 MB | **65.5 MB** |
+| Memory, window hidden ² | 169.9 MB | **65.4 MB** |
+| Memory committed, window open | 352 MB | **148 MB** |
 | Processes | 7 | **1** |
-| Work at rest, window open ³ | 370 | **4.9** |
-| Work at rest, window hidden ³ | 391 | **6.7** |
-| Work at rest, countdown on screen ³ | 426 | **12.1** |
+| Work at rest, window open ³ | 319 | **3.3** |
+| Work at rest, window hidden ³ | 332 | **4.8** |
+| Work at rest, countdown on screen ³ | 348 | **11.9** |
 
-¹ About two seconds of this was a wait for an event that never came. It is removed since `7161676`, which has not been measured on this computer yet.\
+¹ The time until the interface is drawn is left out: the measurement could not tell it from what was behind the window. Before `7161676`, Blood took 2.95 s, two of them waiting for an event that never came. About half a second still passes between the app being ready and its window showing, only with a graphics card.\
 ² Private working set, all processes together.\
 ³ Million processor cycles per second. Windows' percentages are too coarse for this little work.
 
-There was some mouse or keyboard input during three of the four series: Rust with and without the countdown, and Blood with it. The time until the interface is drawn is left out, because the measurement could not tell it from what was behind the window.
+There were one to three moments of mouse or keyboard input during each series. In one of five Blood runs with the countdown, it stood still between two pictures taken 1.2 s apart, so it may sometimes show a second late. That didn't happen in the Rust runs.
 
 ## On GitHub's Windows machines
 
