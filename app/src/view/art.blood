@@ -186,8 +186,11 @@ fn softened(pixels: [u8]) -> Vec<u8> {
 }
 
 fn Art.put(mut a: Art, mut w: ui.Window, name: str, pixels: [u8], width: u32, height: u32) needs { ui.WindowHost } {
+    a.put_softened(mut w, name, softened(pixels), width, height)
+}
+
+fn Art.put_softened(mut a: Art, mut w: ui.Window, name: str, pixels: [u8], width: u32, height: u32) needs { ui.WindowHost } {
     let before = a.find(name)
-    let pixels = softened(pixels)
     let id = if before.is_none() { w.upload_image(pixels, width.to_u64(), height.to_u64()) } else { w.replace_image(before, pixels, width.to_u64(), height.to_u64()) }
     a.images.insert(name.clone(), id)
 }
@@ -262,14 +265,30 @@ pub fn Art.load_late(mut a: Art, mut w: ui.Window, banned: [u64], login: Option<
 
 /// Shows the frame of the loading animation for this moment.
 pub fn Art.animate(mut a: Art, mut w: ui.Window, now: u64) needs { la.Assets, ui.WindowHost } fails { la.Missing, image.Error } {
-    if a.loader.is_none() { a.loader = .Some(open("controls/loader.png")?); a.frame = LOADER_FRAMES }
+    if a.loader.is_none() {
+        let sheet = open("controls/loader.png")?
+        a.loader = .Some(image.Image { w: sheet.w, h: sheet.h, pixels: softened(sheet.pixels) })
+        a.frame = LOADER_FRAMES
+    }
     let frame = now * 30 / 1000 % LOADER_FRAMES
     if frame == a.frame { return }
     a.frame = frame
-    let .Some(sheet) = a.loader.clone() else { return }
-    let h = sheet.h / LOADER_FRAMES.to_u32()
-    let size = (sheet.w * h * 4).to_u64()
-    a.put(mut w, LOADER, sheet.pixels[frame * size..(frame + 1) * size], sheet.w, h)
+    // One frame is copied, not the sheet: that is 21 MB, thirty times a second.
+    let (width, height): (u32, u32) = (0, 0)
+    let pixels: Vec<u8> = []
+    if a.loader is .Some(sheet) {
+        width = sheet.w
+        height = sheet.h / LOADER_FRAMES.to_u32()
+        let size = (width * height * 4).to_u64()
+        pixels.push_bytes(sheet.pixels[frame * size..(frame + 1) * size])
+    }
+    a.put_softened(mut w, LOADER, pixels, width, height)
+}
+
+/// Gives every picture back, before they are made again for another screen.
+pub fn Art.release(mut a: Art, mut w: ui.Window) needs { ui.WindowHost } {
+    a.images.for_each { _name, id => w.release_image(id) }
+    a = Art.new()
 }
 
 /// Forgets the loading animation's frames, which are large.

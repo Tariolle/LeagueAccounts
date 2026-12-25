@@ -31,6 +31,17 @@ jobs:
       - name: Build and test
         shell: pwsh
         run: ./scripts/build.ps1 -Test
+      - name: Saving files
+        shell: pwsh
+        run: |
+          Set-Location "$env:TEMP/leagueaccounts-build/ws"
+          blood build la.tools.soak2.main -o "$env:RUNNER_TEMP/soak2.exe"
+          foreach ($dir in "$env:APPDATA\la soak", "D:\la-soak") {
+            $null = New-Item $dir -ItemType Directory -Force
+            Set-Content "$dir\given.json" 'old'
+            $log = & "$env:RUNNER_TEMP/soak2.exe" $dir 2>&1 | Out-String
+            Write-Output "::notice title=saving::$($log -replace "`r?`n", '%0A')"
+          }
       # The two scripts that run inside Riot's own clients.
       - name: Test the clients' scripts
         shell: pwsh

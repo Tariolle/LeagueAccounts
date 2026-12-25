@@ -266,8 +266,7 @@ fn window(mut state: la.view.State, prefs: str, opening: Opening) -> (u8, Option
             let scale = (la.win.pixels(desk.window)).to_f32()
             if scale != drawn_at {
                 drawn_at = scale
-                state.art = la.view.Art.new()
-                let _ = r.with_window(WINDOW) { w => let _: Option<()> = try state.art.load(mut w, scale) }
+                let _ = r.with_window(WINDOW) { w => state.art.release(mut w); let _: Option<()> = try state.art.load(mut w, scale) }
                 changed = true
             }
             let (banned, login) = state.late_art()
