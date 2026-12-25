@@ -37,6 +37,9 @@ const FOLDERS: [str; 4] = ["ProgramData", "LOCALAPPDATA", "APPDATA", "SystemRoot
 pub fn read_folders() -> Map<str, str> needs { std.sys.Env } {
     let out: Map<str, str> = Map.new()
     for name in FOLDERS { if std.sys.Env.var_non_empty(name) is .Some(path) { out.insert(name.clone(), path.clone()) } }
+    // As the Rust version did when a program that starts this one leaves variables out.
+    let home = std.sys.Env.var_non_empty("USERPROFILE") ?? std.sys.Env.var_non_empty("HOME") ?? ""
+    if !home.is_empty() { for name in ["APPDATA", "LOCALAPPDATA"] { if out.lookup(name).is_none() { out.insert(name.clone(), home.clone()) } } }
     if out.lookup("ProgramData").is_none() { out.insert("ProgramData", "C:\\ProgramData") }
     if out.lookup("SystemRoot").is_none() { out.insert("SystemRoot", "C:\\Windows") }
     out

@@ -4,6 +4,8 @@
 namespace la.view
 
 const LOOP_NS: u64 = 2_333_333_333
+/// Its 27th frame.
+const STILL_NS: u64 = 900_000_000
 /// How many points a unit is, and the unit in the middle of the picture.
 const UNIT: f64 = 2.0
 const CENTER: f64 = 150.0
@@ -90,6 +92,8 @@ fn paint_loader(mut c: ui.canvas.Ctx, now_ns: u64, w: f32, h: f32) {
     outline(mut c, s, (150.68, 150.464), 30.0, 45.0 + turned, (0.0, 1.0), 3.0, rgb(0x8A6F38))
 }
 
-pub fn loader(mut v: ui.View<Msg>, key: str, w: f32, h: f32) {
+/// `still` shows one picture of it, with every shape in place.
+pub fn loader(mut v: ui.View<Msg>, key: str, w: f32, h: f32, still: bool) {
+    if still { v.canvas_static(key, ui.Size { w, h }, |mut c| paint_loader(mut c, STILL_NS, w, h)); return }
     v.canvas(key, ui.Size { w, h }, |mut c, _t| paint_loader(mut c, c.t_ns, w, h))
 }

@@ -22,7 +22,7 @@ Account data lives in `%APPDATA%\LeagueAccounts` and is untouched.
 | `app/assets/` | Texts, pictures, fonts, and the two scripts that run inside Riot's clients |
 | `app/patches/` | A change to Blood's interface package |
 
-`scripts/blood-workspace.py` lays the app and its packages out in one work folder, because Blood 0.0.22 refuses the C files of a downloaded interface package on Windows. It also applies `app/patches/ui.patch`: without it the whole window is drawn again for each change, which takes about a quarter of a processor core on a computer without a graphics card while the refresh countdown shows. When Blood or that package is updated, check whether both are still needed.
+`scripts/blood-workspace.py` lays the app and its packages out in one work folder, because Blood 0.0.22 refuses the C files of a downloaded interface package on Windows. It also applies `app/patches/ui.patch`: without it the whole window is drawn again for each change, which takes about a quarter of a processor core on a computer without a graphics card while the refresh countdown shows. `app/patches/pictures.patch` lets the app notice that the graphics card was reset, so that it loads its pictures again. When Blood or that package is updated, check whether all of this is still needed.
 
 Version 3 was written in Rust and TypeScript; its last commit is `f9a6178`.
 
@@ -86,7 +86,7 @@ commits, which matches how this repository already works.
 | `./scripts/build.ps1 -Test` | The app, against simulated services, files and Riot clients |
 | `npm ci; npm test` | The scripts that run inside the Riot Client and the League client. Needs Node 22 and Chrome |
 
-GitHub also opens the built app with made-up accounts and measures it (`.github/workflows/blood.yml`). See [tests/README.md](tests/README.md) for the checks to make by hand.
+GitHub also opens the built app with made-up accounts (`.github/workflows/blood.yml`). Started by hand with the number of a run of `bench-rust.yml`, that workflow also measures both versions. See [tests/README.md](tests/README.md) for the checks to make by hand.
 
 ## Measuring
 

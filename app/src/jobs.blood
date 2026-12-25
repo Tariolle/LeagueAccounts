@@ -23,6 +23,7 @@ fn carry_out(core: Mutex<Core>, move job: Job) needs { Hub, Loader, Pc, Assets, 
                 News.Accounts { list: c.accounts.list.clone(), failed: c.accounts.load_failed, first: false }
             }
             Hub.tell(news)
+            confirm_update(core)
         }
         .Refresh { mode } => refresh(core, .None, mode)
         .RefreshSome { keys } => refresh(core, .Some(keys), .Manual)
@@ -60,10 +61,17 @@ fn carry_out(core: Mutex<Core>, move job: Job) needs { Hub, Loader, Pc, Assets, 
         .Opened => {
             start_button(core)
             Hub.tell(.Button { status: button_status(core), change: .None, offer: true })
-            let program = core.with { mut c => c.program.clone() }
-            mark_healthy(InstallPaths.of(program)) catch { std.sys.IoError { kind, .. } => Log.record(.UpdateFailed, Reason.of_io(kind)) }
+            confirm_update(core)
         }
     }
+}
+
+/// This version works: its window is open and it has read the accounts. Until then the previous
+/// version is kept, since it may still read them.
+fn confirm_update(core: Mutex<Core>) needs { Log, std.sys.Fs } {
+    let (program, failed) = core.with { mut c => (c.program.clone(), c.accounts.load_failed) }
+    if failed { return }
+    mark_healthy(InstallPaths.of(program)) catch { std.sys.IoError { kind, .. } => Log.record(.UpdateFailed, Reason.of_io(kind)) }
 }
 
 /// Changes the saved settings, in memory only once they are on disk.
@@ -171,9 +179,9 @@ fn wipe_password(core: Mutex<Core>, now: u64) needs { Hub, la.win.User, la.win.M
     if due is .Some(password) && la.win.clipboard_text() == .Some(password.clone()) { la.win.clear_clipboard() }
 }
 
-fn save_settings(core: Mutex<Core>, settings: Settings, startup: bool, lang: Lang) needs { Hub, la.win.User, la.win.Mem, Log, std.sys.Fs } {
+fn save_settings(core: Mutex<Core>, settings: Settings, startup: bool, lang: Lang) needs { Hub, Loader, Pc, Http, Assets, la.win.User, la.win.Mem, Log, std.sys.Fs } {
     let program = core.with { mut c => c.program.clone() }
-    let before = la.win.starts_with_windows()
+    let (before, button_before) = (la.win.starts_with_windows(), button_wanted(core))
     if before != startup {
         let done = try { la.win.start_with_windows(program, startup)?; true } catch { la.win.WinError { .. } => false }
         if !done { Hub.tell(.FormFailed { title: "toast.settingsFailed", code: "autostart_failed" }); return }
@@ -187,6 +195,7 @@ fn save_settings(core: Mutex<Core>, settings: Settings, startup: bool, lang: Lan
         s.launch_game = settings.launch_game
         s.hide_after_login = settings.hide_after_login
         s.switch_on_quit = settings.switch_on_quit
+        s.client_button = settings.client_button
         s.auto_update = settings.auto_update
         s.ui_scale = settings.ui_scale
         s.ui_language = lang.code()
@@ -198,6 +207,7 @@ fn save_settings(core: Mutex<Core>, settings: Settings, startup: bool, lang: Lan
     }
     let now = core.with { mut c => c.settings.clone() }
     Hub.tell(.SettingsSaved { settings: now, startup, lang })
+    follow_settings(core, button_before)
 }
 
 fn import_from(core: Mutex<Core>, path: str) needs { Hub, Vault, Log, std.sys.Fs } {
@@ -234,7 +244,8 @@ pub fn refresh(core: Mutex<Core>, keys: Option<Vec<AccountKey>>, mode: RefreshMo
         let wanted: Vec<AccountKey> = []
         match keys { .Some(some) => { for k in some { wanted.push(k.clone()) } }, .None => { for a in c.accounts.list { wanted.push(a.key()) } } }
         for key in wanted { if c.accounts.begin_refresh(key) is .Some(job) { jobs.push(job) } }
-        if jobs.is_empty() { c.refreshing = false }
+        // Without `full`, the refresh of every account that may be running goes on.
+        if full && jobs.is_empty() { c.refreshing = false }
         jobs
     }
     if jobs.is_empty() { if full { Hub.tell(.Refreshed { error: "", full }) }; return }
@@ -306,12 +317,12 @@ fn set_phase(core: Mutex<Core>, phase: la.view.UpdatePhase) needs { Hub } { core
 
 /// Looks for a newer version, and offers it. Nothing is downloaded yet.
 fn check_update(core: Mutex<Core>, asked: bool) needs { Hub, Http, Log, std.sys.Clock } {
-    let free = core.with { mut c =>
-        if c.updating || c.update.phase == .Ready || c.update.phase == .Restarting { return false }
+    let before: Option<la.view.UpdatePhase> = core.with { mut c =>
+        if c.updating || c.update.phase == .Ready || c.update.phase == .Restarting { return .None }
         c.updating = true
-        true
+        .Some(c.update.phase)
     }
-    if !free { show_update(core, asked); return }
+    let .Some(phase) = before else { show_update(core, asked); return }
     set_phase(core, .Checking)
     let found: Result<Option<Release>, Reason> = try { Result<Option<Release>, Reason>.Ok(latest_release()?) } catch { Fault { reason } => .Err(reason) }
     let now = std.sys.Clock.now() / 1_000_000
@@ -331,7 +342,8 @@ fn check_update(core: Mutex<Core>, asked: bool) needs { Hub, Http, Log, std.sys.
         }
         .Err(reason) => {
             Log.record(.UpdateCheckFailed, reason)
-            core.with { mut c => c.updating = false; c.check_at = now + CHECK_AGAIN_MS; c.update.phase = .Idle }
+            // A version already on offer stays there.
+            core.with { mut c => c.updating = false; c.check_at = now + CHECK_AGAIN_MS; c.update.phase = phase }
             if asked { Hub.tell(.Failed { title: "toast.updateFailed", code: "" }) }
         }
     }

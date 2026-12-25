@@ -135,19 +135,28 @@ pub fn button(mut v: ui.View<Msg>, s: State, key: str, label: str, spec: ButtonS
                 line(mut v, "label", if quiet { label.clone() } else { s.caps(label) }, spec.size, if quiet { STRONG } else { CAPS }, rgb(ink))
             })
         })
-        if spec.enabled { v.button_box("hit", "", .Fill, .Fill, v.style(ui.Style { bg: .Some(ui.Color.clear()), focus_for: id }), move msg) }
+        if spec.enabled {
+            v.button_box("hit", label, .Fill, .Fill, v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(ui.Color.clear()), font: ui.Font.sized(1.0, BODY), focus_for: id }), msg.clone())
+            pressed_by_enter(mut v, move msg)
+        }
     })
 }
 
-/// An icon alone, brighter under the pointer.
+/// An icon alone, brighter under the pointer, with its name as a tooltip.
 pub fn icon_button(mut v: ui.View<Msg>, s: State, key: str, name: str, size: u64, inks: (Ink, Ink), w: f32, h: f32, tip: str, move msg: Msg) {
+    let id = v.scope_id().child(key)
+    quiet_icon_button(mut v, s, key, name, size, inks, w, h, tip, move msg)
+    tooltip(mut v, s, id, tip)
+}
+
+/// The same without a tooltip: `label` is for screen readers alone.
+pub fn quiet_icon_button(mut v: ui.View<Msg>, s: State, key: str, name: str, size: u64, inks: (Ink, Ink), w: f32, h: f32, label: str, move msg: Msg) {
     let id = v.scope_id().child(key)
     let hovered = v.hover_within(id)
     v.stack(key, ui.Box.fixed(w, h), |mut v| {
         v.col("art", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }, |mut v| icon(mut v, s, "icon", name, size, if hovered { inks.1 } else { inks.0 }))
-        v.button_box("hit", "", .Fill, .Fill, v.style(ui.Style { bg: .Some(ui.Color.clear()) }), move msg)
+        hit(mut v, label, move msg)
     })
-    tooltip(mut v, s, id, tip)
 }
 
 /// Gives the control just drawn a tooltip.
@@ -161,8 +170,9 @@ pub fn tooltip(mut v: ui.View<Msg>, s: State, id: ui.Id, text: str) {
     } })
 }
 
-/// A framed drop-down list: closed, it shows what is chosen.
-pub struct SelectSpec { pub what: Pop, pub w: ui.Sizing = .Hug, pub label: str = "", pub plain: bool = false, pub h: f32 = 34.0 }
+/// A framed drop-down list: closed, it shows what is chosen. `label` is written inside it, `name`
+/// beside or above it.
+pub struct SelectSpec { pub what: Pop, pub w: ui.Sizing = .Hug, pub label: str = "", pub name: str = "", pub plain: bool = false, pub h: f32 = 34.0 }
 
 pub fn select(mut v: ui.View<Msg>, s: State, key: str, spec: SelectSpec) {
     let id = v.scope_id().child(key)
@@ -185,12 +195,11 @@ pub fn select(mut v: ui.View<Msg>, s: State, key: str, spec: SelectSpec) {
                 picture(mut v, s, "arrow", picture_name(if open { "controls/up-down-arrow-locked.png" } else { "controls/up-down-arrow.png" }, 13), 13.0, 18.0)
             })
         })
+        let name = if spec.name.is_empty() { spec.label.clone() } else { spec.name.clone() }
+        v.button_box("hit", if name.is_empty() { text.clone() } else { "$name: $text" }, .Fill, .Fill, bare(mut v), .Nothing)
+        v.describe(if open { ui.EXPANDED } else { 0 }, "")
+        opens(mut v, spec.what, { rect => rect })
     })
-    let what = spec.what.clone()
-    v.on_input({ move e => match e.kind {
-        .Down { button: .Left, .. } => .Send(Msg.Open { what: what.clone(), at: e.rect })
-        _ => .Pass
-    } })
 }
 
 /// A row with a check box: the whole row flips it.
@@ -216,7 +225,11 @@ fn choice(mut v: ui.View<Msg>, s: State, key: str, sheet: str, size: f32, state:
             if !hint.is_empty() { prose(mut v, "hint", hint, 11.5, rgb(0x7D786C)) }
         })
     })
-    if enabled { v.on_click(move msg) }
+    if enabled {
+        v.on_click(msg.clone())
+        v.describe(if state > 0 { ui.CHECKED } else { 0 }, "")
+        pressed_by_enter(mut v, move msg)
+    }
 }
 
 /// A gold hairline across, fading or not.

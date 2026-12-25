@@ -21,6 +21,7 @@ pub shareable extern service LoaderApi {
 const LEAGUE_ENTRY: str = "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Image File Execution Options\\LeagueClientUx.exe"
 const DEBUGGER: str = "Debugger"
 const REFUSED: u32 = 1223
+const MORE_DATA: u32 = 234
 
 fn checked(code: i32) fails { WinError } { if code != 0 { fail WinError { code: code.to_u32() } } }
 
@@ -39,10 +40,12 @@ pub fn program_files() -> str needs { LoaderApi, Mem } fails { WinError } {
 }
 
 /// What Windows starts in place of the League client's interface, empty without an entry. One that
-/// isn't text isn't Pengu Loader's.
-pub fn league_entry() -> str needs { User, Mem } {
-    if registry_value(LOCAL_MACHINE, LEAGUE_ENTRY, DEBUGGER).is_none() { return "" }
-    let text = registry_text(LOCAL_MACHINE, LEAGUE_ENTRY, DEBUGGER) ?? ""
+/// isn't text, or is too long, isn't Pengu Loader's. Fails when Windows doesn't say: an entry that
+/// can't be read must not pass for no entry.
+pub fn league_entry() -> str needs { User, Mem } fails { WinError } {
+    let read = try { read_registry(LOCAL_MACHINE, LEAGUE_ENTRY, DEBUGGER)? } catch { WinError { code } => { if code == MORE_DATA { return "?" }; fail WinError { code } } }
+    let .Some(bytes) = read else { return "" }
+    let text = text_of(bytes)
     if text.is_empty() { "?" } else { text }
 }
 

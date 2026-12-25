@@ -43,8 +43,8 @@ test "bans count down" {
 test "dates follow the language" {
     let w = english()
     // 2026-12-25 13:05 UTC, read one hour east.
-    assert(w.date_time(1_798_203_900_000, 3600) == "Dec 25, 2026, 2:05 PM")
-    assert(Words.read(.Fr, "{}", "{}").date_time(1_798_203_900_000, 3600) == "25 déc. 2026, 14:05")
+    assert(w.date_time(1_798_203_900_000, Zone.fixed(3600)) == "Dec 25, 2026, 2:05 PM")
+    assert(Words.read(.Fr, "{}", "{}").date_time(1_798_203_900_000, Zone.fixed(3600)) == "25 déc. 2026, 14:05")
 }
 
 test "duo ranges are riots" {

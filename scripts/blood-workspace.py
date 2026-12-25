@@ -8,7 +8,8 @@ makes the interface package redraw only the part of the window that changed: it 
 again for each frame otherwise, which costs a lot of processor time without a graphics card. It also
 copies pictures to the graphics card in groups and into memory made once, since a wait for each one
 delays the window. It wakes on time for each frame of a 144 Hz screen (Windows' ordinary waits end on
-steps of 15.6 ms), and glides to where the mouse wheel scrolls instead of jumping there.
+steps of 15.6 ms), and glides to where the mouse wheel scrolls instead of jumping there. app/patches/pictures.patch lets the
+app notice that the graphics card was reset, to load its pictures again.
 """
 
 import os
@@ -49,10 +50,11 @@ for package in sorted((APP / ".blood" / "pkgs").iterdir()):
     add(package, out / "pkg" / name)
     members.append(f"pkg/{name}")
 # The ceiling keeps git from taking a repository around `out` for the one to patch.
-subprocess.run(
-    ["git", "apply", "--whitespace=nowarn", str(APP / "patches" / "ui.patch")],
-    cwd=out / "pkg" / "ui", check=True, env={**os.environ, "GIT_CEILING_DIRECTORIES": str(out.parent)},
-)
+for patch in ("ui.patch", "pictures.patch"):
+    subprocess.run(
+        ["git", "apply", "--whitespace=nowarn", str(APP / "patches" / patch)],
+        cwd=out / "pkg" / "ui", check=True, env={**os.environ, "GIT_CEILING_DIRECTORIES": str(out.parent)},
+    )
 if "find_changes" not in (out / "pkg/ui/win/d3d12_win.c").read_text("utf-8"):
     sys.exit("app/patches/ui.patch was not applied")
 (out / "workspace.blood").write_text(

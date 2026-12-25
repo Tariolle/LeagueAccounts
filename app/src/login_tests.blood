@@ -64,6 +64,8 @@ struct World {
     cancelled: bool = false
     cancel_at: Option<la.view.Step> = .None
     cancel_on: str = ""
+    /// A match starts while the login waits to try again.
+    match_on_retry: bool = false
     started: Vec<str> = []
     ended: Vec<str> = []
     asked: Vec<str> = []
@@ -221,6 +223,7 @@ fn World.page(mut w: World, text: str) {
 fn World.reach(mut w: World, step: la.view.Step) {
     w.steps.push(step)
     if w.cancel_at == .Some(step) { w.cancelled = true }
+    if step == .Retrying && w.match_on_retry { w.game = true; w.in_match = true }
 }
 
 layer Computer(move start: World): Pc, Http, Attempt, Lab {
@@ -264,6 +267,7 @@ layer Computer(move start: World): Pc, Http, Attempt, Lab {
     fn account(info: SignInInfo) -> bool { Shared.with_mutex(state) { mut w => w.told.push(info); w.allow_banned } }
     fn cancelled() -> bool { Shared.with_mutex(state) { mut w => w.cancelled } }
     fn wait(ms: u64) { Shared.with_mutex(state) { mut w => w.now += ms; w.settle() } }
+    fn rest(ms: u64) { Shared.with_mutex(state) { mut w => w.now += ms; w.settle() } }
     fn clock() -> u64 { Shared.with_mutex(state) { mut w => w.now += 1; w.now } }
 }
 
@@ -405,6 +409,12 @@ test "cancelling stops at once and leaves the Riot Client usable" {
     let (result, w) = attempt(World { service: true, window: true, user: "other", cancel_on: "/help" }, as_player())
     assert result == .Err(.Cancelled)
     assert w.user == "other"
+}
+
+test "a match that starts between two tries is left alone" {
+    let (_, w) = attempt(World { service: true, window: true, user: "other", game: true, game_user: "other", launch_status: 500, match_on_retry: true }, LoginOptions { close_running: true, ..as_player() })
+    assert w.steps.contains(.Retrying)
+    assert w.in_match
 }
 
 test "a Riot Client run as administrator is left as it is" {

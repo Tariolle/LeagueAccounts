@@ -69,7 +69,7 @@ fn RiotWindow.check_control(w: RiotWindow) needs { Pc } fails { Stopped } {
 fn RiotWindow.close_own(mut w: RiotWindow) needs { Attempt, Pc } fails { Stopped } {
     if w.line is .Some(line) { let _ = Pc.page_say(line, "{\"id\":0,\"method\":\"Browser.close\"}") }
     let started = Attempt.clock()
-    if w.own is .Some(own) { while !Pc.ended(own) && Attempt.clock() - started < 3000 { rest_shortly() } }
+    if w.own is .Some(own) { while !Pc.ended(own) && Attempt.clock() - started < 3000 { Attempt.rest(100) } }
     if w.line is .Some(line) { Pc.page_close(line) }
     w.line = .None
     if w.own is .Some(own) {
@@ -77,9 +77,6 @@ fn RiotWindow.close_own(mut w: RiotWindow) needs { Attempt, Pc } fails { Stopped
         if !Pc.end(own) { fail stop(.RendererFailed) }
     }
 }
-
-/// A wait that also works after a cancellation, while cleaning up.
-fn rest_shortly() needs { Attempt } { Attempt.wait(100) }
 
 /// Brings Riot's usual window back if this app closed it.
 fn RiotWindow.restore(mut w: RiotWindow) needs { Attempt, Pc, Http, std.sys.Fs } fails { Stopped } {

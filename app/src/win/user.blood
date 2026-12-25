@@ -69,8 +69,9 @@ pub shareable extern service User {
     fn mutex(security: u64, owned: i32, name: u64) -> u64 = "CreateMutexW";
     fn close(handle: u64) -> i32 = "CloseHandle";
     fn sleep(ms: u32) = "Sleep";
-    fn languages(user: u32, name: u64, size: i32) -> i32 = "GetUserDefaultLocaleName";
-    fn local_offset(info: u64) -> u32 = "GetTimeZoneInformation";
+    fn languages(name: u64, size: i32) -> i32 = "GetUserDefaultLocaleName";
+    fn time_zone(info: u64) -> u32 = "GetTimeZoneInformation";
+    fn parameter(action: u32, param: u32, mut value: i32, change: u32) -> i32 = "SystemParametersInfoW";
     fn find_resource(module: u64, name: u64, kind: u64) -> u64 = "FindResourceW";
     fn load_resource(module: u64, resource: u64) -> u64 = "LoadResource";
     fn lock_resource(data: u64) -> u64 = "LockResource";

@@ -1,0 +1,69 @@
+/// The PC's time zone: how far its clock is from UTC on any day, not only today.
+namespace la
+
+/// The moment of the year the clock changes: the nth `weekday` of a month (5: the last one), or a
+/// date. Sunday is 0. Month 0: never.
+@derive(Copy, Eq)
+pub struct ClockChange { pub month: i64 = 0, pub weekday: i64 = 0, pub week: i64 = 0, pub day: i64 = 0, pub seconds: i64 = 0 }
+
+/// Distances from UTC in seconds, in winter and in summer.
+@derive(Copy, Eq)
+pub struct Zone {
+    pub standard_s: i64 = 0
+    pub summer_s: i64 = 0
+    pub to_standard: ClockChange = ClockChange {}
+    pub to_summer: ClockChange = ClockChange {}
+}
+
+/// A zone whose clock never changes.
+pub fn Zone.fixed(offset_s: i64) -> Zone { Zone { standard_s: offset_s, summer_s: offset_s } }
+
+const DAY_S: i64 = 86_400
+
+fn floor_div(a: i64, b: i64) -> i64 { if a >= 0 { a / b } else { 0 - (b - 1 - a) / b } }
+
+/// Days from 1 January 1970 to a date.
+fn days_to(year: i64, month: i64, day: i64) -> i64 {
+    let y = if month <= 2 { year - 1 } else { year }
+    let shifted = if month > 2 { month - 3 } else { month + 9 }
+    365 * y + y / 4 - y / 100 + y / 400 + (153 * shifted + 2) / 5 + day - 1 - 719_468
+}
+
+fn year_of(at_s: i64) -> i64 {
+    let days = floor_div(at_s, DAY_S)
+    let year = 1970 + days / 366
+    while days_to(year + 1, 1, 1) <= days { year += 1 }
+    year
+}
+
+/// Seconds from 1970 to the change in that year, by the clock on the wall before it.
+fn ClockChange.in_year(c: ClockChange, year: i64) -> i64 {
+    if c.day != 0 { return days_to(year, c.month, c.day) * DAY_S + c.seconds }
+    let first = days_to(year, c.month, 1)
+    let next = if c.month == 12 { days_to(year + 1, 1, 1) } else { days_to(year, c.month + 1, 1) }
+    // 1 January 1970 was a Thursday.
+    let day = first + (c.weekday - (first + 4) % 7 + 7) % 7 + (c.week - 1) * 7
+    while day >= next { day -= 7 }
+    day * DAY_S + c.seconds
+}
+
+/// How far the clock is from UTC at a moment, in seconds.
+pub fn Zone.offset_at(z: Zone, at_s: i64) -> i64 {
+    if z.to_standard.month == 0 || z.to_summer.month == 0 { return z.standard_s }
+    let year = year_of(at_s + z.standard_s)
+    let (starts, ends) = (z.to_summer.in_year(year) - z.standard_s, z.to_standard.in_year(year) - z.summer_s)
+    // South of the equator, summer goes on over the new year.
+    let summer = if starts < ends { at_s >= starts && at_s < ends } else { at_s >= starts || at_s < ends }
+    if summer { z.summer_s } else { z.standard_s }
+}
+
+test "each date has the offset of its own season" {
+    let paris = Zone { standard_s: 3600, summer_s: 7200, to_standard: ClockChange { month: 10, week: 5, seconds: 10_800 }, to_summer: ClockChange { month: 3, week: 5, seconds: 7200 } }
+    // The clock changes on 29 March and 25 October 2026, at 01:00 UTC.
+    assert paris.offset_at(1_774_746_000 - 1) == 3600 && paris.offset_at(1_774_746_000) == 7200
+    assert paris.offset_at(1_792_890_000 - 1) == 7200 && paris.offset_at(1_792_890_000) == 3600
+    let sydney = Zone { standard_s: 36_000, summer_s: 39_600, to_standard: ClockChange { month: 4, week: 1, seconds: 10_800 }, to_summer: ClockChange { month: 10, week: 1, seconds: 7200 } }
+    // 25 December and 1 July 2026.
+    assert sydney.offset_at(1_798_203_900) == 39_600 && sydney.offset_at(1_782_864_000) == 36_000
+    assert Zone.fixed(3600).offset_at(1_782_864_000) == 3600
+}

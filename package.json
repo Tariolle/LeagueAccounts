@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test tests/riot_renderer.test.mjs tests/client-plugin.test.mjs"
+    "test": "node --test tests/riot_renderer.test.mjs tests/client-plugin.test.mjs tests/texts.test.mjs"
   },
   "devDependencies": {
     "puppeteer-core": "^25.12.0"

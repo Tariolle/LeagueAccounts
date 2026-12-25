@@ -2,8 +2,9 @@
 ///
 /// Pengu Loader (MIT, https://github.com/PenguLoader/PenguLoader) runs plugins inside the League
 /// client. The core is the one of Rose (MIT, https://github.com/Alban1911/Rose): it reads a switch
-/// in the user's own files each time the client starts, so it works only while this app runs,
-/// without asking for administrator rights again. Windows starts it instead of the client's
+/// in the user's own files each time the client starts, so this app
+/// turns it on when it opens and off when it closes, without asking for administrator rights again. An
+/// app that is ended by force can't turn it off: it stays on until the app next closes. Windows starts it instead of the client's
 /// interface, through an entry for `LeagueClientUx.exe`, and it then starts that interface itself:
 /// Pengu Loader's own activation, unchanged. The entry is for the whole computer, so the library
 /// it names is kept in a folder only administrators can write to.
@@ -217,6 +218,13 @@ fn switch_core_on(loader: str) -> bool needs { Loader, Pc, std.sys.Fs } {
 /// From now on, a client that starts is left alone. Never by emptying the loader's path: the core
 /// then tries to delete itself, and without its file the client would not start.
 fn switch_core_off(loader: str) needs { Loader, Pc } { if loads(loader) { let _ = Loader.set_setting(rose_settings(), "disabled", .Some("1")) } }
+
+/// Leaves the core installed but off. It is first told where its plugins are when it doesn't know:
+/// without a path it would delete itself.
+fn rest_core(loader: str) needs { Loader, Pc, std.sys.Fs } {
+    if Loader.setting(rose_settings(), "loaderpath").is_empty() { let _ = switch_core_on(loader) }
+    switch_core_off(loader)
+}
 
 /// Takes our settings out again, once the core is removed.
 fn forget_core(loader: str) needs { Loader, Pc, std.sys.Fs } {
