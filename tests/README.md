@@ -113,7 +113,9 @@ flows to verify that the lifecycle/endpoint/identity safeguards are retained.
 5. With the Riot login method and a test account, try a cold start, a minimized
    client, switching accounts, and cancelling during setup or verification.
    Credentials must be submitted without keystrokes or foreground focus. CAPTCHA
-   and MFA must appear in Riot Client. A rejected login must stop without retries.
+   and MFA must appear in Riot Client. Rejected credentials must stop the login
+   without retries; only Riot's `invalid_request` answer restarts the client and
+   submits again, at most twice.
    After cancellation, failure, or success without game launch, check that a
    normal Riot window is restored; when the game launches, Riot's window must
    stay closed. In every case the temporary debugger must be gone. Verify the

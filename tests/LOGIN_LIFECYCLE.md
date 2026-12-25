@@ -29,6 +29,10 @@ they do not read saved credentials, contact Riot, or terminate installed games.
   Process ownership compares Windows path components: forward slashes in Riot's
   install metadata still match native process paths, while sibling directories
   and other drives are excluded.
+  Only an `invalid_request` answer, which Riot also gives for valid credentials,
+  is retried: at most twice, each time with a restarted client, and never after
+  a cancellation. Rejected credentials, rate limits and every other failure end
+  the login at once.
 - `src/riot_client.rs` checks the Riot Client region chosen before a game
   launch: the account's League platform (`lol`/`lol_region` userinfo claims)
   must belong to the client's region in `region_data`, a region the account

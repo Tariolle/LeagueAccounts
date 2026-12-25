@@ -46,6 +46,8 @@ pub enum Event {
     LoginCompleted,
     LoginFailed,
     AuthFailed,
+    /// A refused sign-in is being repeated with a fresh Riot Client.
+    LoginRetried,
     LoginCancelled,
     RiotRestoreFailed,
     /// Which step of the Riot renderer login failed, before `LoginFailed`.
@@ -92,6 +94,7 @@ impl Event {
             Self::LoginCompleted => "login_completed",
             Self::LoginFailed => "login_failed",
             Self::AuthFailed => "auth_failed",
+            Self::LoginRetried => "login_retried",
             Self::LoginCancelled => "login_cancelled",
             Self::RiotRestoreFailed => "riot_restore_failed",
             Self::RendererStepFailed => "renderer_step_failed",
@@ -115,6 +118,7 @@ impl Event {
             | Self::LoginStarted
             | Self::LoginProgress
             | Self::LoginWaiting
+            | Self::LoginRetried
             | Self::LoginCompleted
             | Self::LoginCancelled
             | Self::RankRefreshStarted
@@ -155,6 +159,7 @@ pub enum Reason {
     RendererStatus,
     AuthRejected,
     AuthFailure,
+    AuthInvalidRequest,
     AuthServiceUnavailable,
     AuthOtherError,
     AuthRequestTimeout,
@@ -167,6 +172,7 @@ pub enum Reason {
     AuthFormErrorAfterSuccess,
     AuthFormErrorAfterMfa,
     CaptchaRejected,
+    SignInFailed,
     RiotClient,
     PreviousWindow,
     CloseLeague,
@@ -264,6 +270,7 @@ impl Reason {
             Self::RendererStatus => "renderer_status",
             Self::AuthRejected => "auth_rejected",
             Self::AuthFailure => "auth_failure",
+            Self::AuthInvalidRequest => "invalid_request",
             Self::AuthServiceUnavailable => "service_unavailable",
             Self::AuthOtherError => "other_error",
             Self::AuthRequestTimeout => "request_timeout",
@@ -276,6 +283,7 @@ impl Reason {
             Self::AuthFormErrorAfterSuccess => "form_error_after_success",
             Self::AuthFormErrorAfterMfa => "form_error_after_mfa",
             Self::CaptchaRejected => "captcha_rejected",
+            Self::SignInFailed => "sign_in_failed",
             Self::RiotClient => "riot_client",
             Self::PreviousWindow => "previous_window",
             Self::CloseLeague => "close_league",
