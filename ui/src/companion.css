@@ -1,3 +1,7 @@
+@import "./styles.css";
+@import "./league.css";
+@import "./client-controls.css";
+
 /* The client bar's window: the bar, and the account list above or below it. */
 body { display: flex; flex-direction: column; height: 100vh; background: #010a13; }
 body.up { flex-direction: column-reverse; }

@@ -1,8 +1,4 @@
-import "./styles.css";
-import "./features.css";
-import "./login.css";
-import "./league.css";
-import "./client-controls.css";
+import "./main.css";
 
 import { ApiError, accountLabel, api, events, keyId, keyOf, parseAccountLine, type AccountView, type Ban, type Decay, type DecayObservation, type Key, type LocaleOption, type Schedule, type Settings, type UpdateAccount } from "./api";
 import { activeBan, banRemaining, dateTime } from "./ban";

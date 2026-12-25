@@ -1,9 +1,6 @@
 // The client bar: one line docked to the League or Riot Client that signs in
 // to, or switches to, a saved account. The backend places and shows the window.
 
-import "./styles.css";
-import "./league.css";
-import "./client-controls.css";
 import "./companion.css";
 
 import { ApiError, accountLabel, api, events, keyId, keyOf, type AccountView, type CompanionBootstrap, type LoginStep } from "./api";

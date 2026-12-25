@@ -5,7 +5,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { readFile } from "node:fs/promises";
+import { readFile, readdir } from "node:fs/promises";
 import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import puppeteer from "puppeteer-core";
@@ -88,4 +88,15 @@ test("the packaged UI keeps its inline styles under Tauri's CSP", { timeout: 600
     await browser.close();
     server.close();
   }
+});
+
+// The development server keeps the import order; only the build can lose it.
+test("the built main window applies the League theme over the base login styles", async () => {
+  const assets = join(DIST, "assets");
+  const sheets = (await readdir(assets)).filter(name => /^main-.*\.css$/.test(name));
+  assert.equal(sheets.length, 1);
+  const css = await readFile(join(assets, sheets[0]), "utf8");
+  const base = css.indexOf(".login-orbit .ring");
+  const theme = css.indexOf("/league/backgrounds/collection.jpg");
+  assert.ok(base >= 0 && theme > base, "login.css must come before league.css");
 });
