@@ -1,6 +1,8 @@
 name: Blood
 
-# Builds the last Rust version (PR 1) once more on Windows, as the benchmark's "before".
+# Builds the last Rust version (PR 1) once more on Windows, as the benchmark's "before", and
+# measures it on GitHub's machine. That machine has no graphics card, so its figures only show
+# whether a build starts and roughly how it compares; the ones that count come from a real PC.
 on:
   pull_request:
     paths: ["app/**", "bench/**", ".github/workflows/blood.yml"]
@@ -39,3 +41,25 @@ jobs:
           name: LeagueAccounts-rust
           path: target/release/LeagueAccounts.exe
           if-no-files-found: error
+
+  bench-rust:
+    needs: rust-baseline
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: LeagueAccounts-rust
+          path: exe
+      - name: Measure
+        shell: pwsh
+        run: |
+          ./bench/bench.ps1 -Exe exe/LeagueAccounts.exe -Label rust -Out rust.json
+          $json = (Get-Content rust.json -Raw | ConvertFrom-Json | ConvertTo-Json -Compress -Depth 5)
+          Write-Output "::notice title=bench rust::$json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bench-rust
+          path: rust.json
