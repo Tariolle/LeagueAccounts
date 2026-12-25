@@ -1,0 +1,47 @@
+/// Jobs that share the app's state with others.
+namespace la
+
+test "adding an account doesn't end the refresh of all of them" {
+    provide { std.sys.MemFs, Log.Null, Hub.Test, std.sys.Clock.Test, Http.Script([]), Renewals.Live, std.tasks.PoolTasks } {
+        let core = button_core()
+        defer { let _ = Mutex.into_inner(move core) }
+        core.with { mut c => c.refreshing = true }
+        // Nothing to read for it: it has no Riot ID.
+        refresh(core, .Some([euw("nameless")]), .Manual)
+        assert core.with { mut c => c.refreshing }
+        core.with { mut c => c.refreshing = false }
+        refresh(core, .None, .Manual)
+        assert !core.with { mut c => c.refreshing }
+    }
+}
+
+test "a check that fails leaves the update on offer" {
+    provide { std.sys.Clock.Test, Log.Null, Hub.Test, Http.Script([Canned { request: "GET ", fault: .Some(.Connection) }]) } {
+        let core = button_core()
+        defer { let _ = Mutex.into_inner(move core) }
+        core.with { mut c => c.update = la.view.UpdateView { phase: .Available, version: "9.9.9", installable: true } }
+        check_update(core, false)
+        let left = core.with { mut c => c.update.clone() }
+        assert left.phase == .Available && left.version == "9.9.9" && left.installable
+        assert !core.with { mut c => c.updating }
+    }
+}
+
+fn proven(paths: InstallPaths) -> bool needs { std.sys.Fs } { if Receipt.read(paths.receipt) is .Some(r) { r.healthy } else { false } }
+
+test "a version proves itself only once it has read the accounts" {
+    provide { std.sys.MemFs, Log.Null, Vault.Memory, Hub.Test } {
+        let core = button_core()
+        defer { let _ = Mutex.into_inner(move core) }
+        std.sys.Fs.make_dir_all("/data")?
+        let paths = InstallPaths.of("/data/app.exe")
+        Receipt { target_version: VERSION.clone(), installed_at_ms: 1000, healthy: false }.save(paths.receipt)?
+        core.with { mut c => c.program = "/data/app.exe"; c.accounts = Accounts { path: "/data/accounts.json", list: [], load_failed: true } }
+        confirm_update(core)
+        assert !proven(paths)
+        // As after Retry.
+        core.with { mut c => c.accounts.load_failed = false }
+        confirm_update(core)
+        assert proven(paths)
+    }
+}

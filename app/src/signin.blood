@@ -11,6 +11,7 @@ pub layer Attempt.Live(key: AccountKey, launch_banned: bool): Attempt needs { Hu
     fn account(info: SignInInfo) -> bool { Hub.ask(.RememberSignIn { key: key.clone(), info }); launch_banned }
     fn cancelled() -> bool { Hub.login_cancelled() }
     fn wait(ms: u64) { wait_for_login(ms) }
+    fn rest(ms: u64) { std.sys.Clock.sleep(std.time.millis(ms.to_i64())) }
     fn clock() -> u64 { std.sys.Clock.now() / 1_000_000 }
 }
 
@@ -56,12 +57,23 @@ pub struct LoginRequest {
     pub from_panel: bool = false
 }
 
-/// Signs in, one account at a time.
+/// Asks for a login, one at a time. Its place is taken now rather than when a worker is free, so
+/// that it can be cancelled from the start.
+pub fn ask_login(request: LoginRequest) needs { Hub } {
+    if Hub.begin_login() { Hub.ask(.Login { request: request.clone() }) } else { Hub.tell(.LoginEnded { outcome: .None, code: "login_busy", ban: .None }) }
+}
+
+/// Gives up a login before it starts.
+fn turn_down(code: str) needs { Hub } {
+    Hub.end_login()
+    Hub.tell(.LoginEnded { outcome: .None, code: code.clone(), ban: .None })
+}
+
+/// Signs in, once `ask_login` has taken its place.
 fn login(core: Mutex<Core>, r: LoginRequest) needs { Hub, Pc, Http, Renewals, Vault, Log, Assets, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
     let (account, settings) = core.with { mut c => (c.accounts.get(r.key), c.settings.clone()) }
-    let .Some(a) = account else { Hub.tell(.LoginEnded { outcome: .None, code: "not_found", ban: .None }); return }
-    if r.from_panel && committed_to_match() { Hub.tell(.LoginEnded { outcome: .None, code: "league_running", ban: .None }); return }
-    if !Hub.begin_login() { Hub.tell(.LoginEnded { outcome: .None, code: "login_busy", ban: .None }); return }
+    let .Some(a) = account else { turn_down("not_found"); return }
+    if r.from_panel && committed_to_match() { turn_down("league_running"); return }
     let result: Result<LoginOutcome, LoginError> = provide { Attempt.Live(r.key.clone(), r.launch_banned) } {
         try { Result<LoginOutcome, LoginError>.Ok(sign_in_as(a, settings, r)?) } catch { Stopped { why } => .Err(why) }
     }

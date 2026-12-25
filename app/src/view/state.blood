@@ -19,14 +19,16 @@ pub enum Pop {
     Menu { key: la.AccountKey }
 }
 
-pub struct Popup { pub what: Pop, pub at: ui.Rect, pub over: bool = false }
+/// `from` is the control that opened it, `lit` the line the keyboard is on, `first` the first one
+/// in sight.
+pub struct Popup { pub what: Pop, pub at: ui.Rect, pub from: ui.Id = ui.NO_KEY, pub lit: Option<u64> = .None, pub first: u64 = 0 }
 
 pub struct Tip { pub id: ui.Id, pub text: str, pub at: ui.Rect, pub since: u64, pub shown: bool = false }
 
 @derive(Copy, Eq)
 pub enum ToastKind { Success, Error, Info }
 
-pub struct Toast { pub id: u64, pub kind: ToastKind, pub title: str, pub body: str, pub ends: u64, pub count: u64 = 1 }
+pub struct Toast { pub id: u64, pub kind: ToastKind, pub title: str, pub body: str, pub ends: u64, pub count: u64 = 1, pub held: bool = false }
 
 @derive(Eq)
 pub enum Dialog {
@@ -43,6 +45,10 @@ pub enum Dialog {
     PluginOffer { offer: bool }
     PluginBroken
 }
+
+/// Whether Enter must not carry it out: it deletes, ends a match, or lets passwords out. Its button
+/// still takes Enter while the keyboard is on it.
+pub fn Dialog.cautious(d: Dialog) -> bool { d is .Delete { .. } | .Banned { .. } | .Export | .CloseLeague { in_game: true, .. } }
 
 /// The text boxes of the dialogs.
 @derive(Copy, Eq)
@@ -79,7 +85,13 @@ pub struct Draft {
 }
 
 @derive(Copy, Eq)
-pub enum PluginStatus { Off, On, Broken }
+pub enum PluginStatus {
+    Off
+    On
+    Broken
+    /// Installed by an earlier version: it can be turned on again, or removed.
+    Outdated
+}
 
 @derive(Copy, Eq)
 pub enum Step { CloseLeague, OpenClient, SignOut, SignIn, Verification, Focus, Type, LaunchGame, Updating, Retrying, Done }
@@ -171,9 +183,15 @@ pub enum Msg {
     Typing { field: Option<Field> }
     Tier { tier: u64 }
     ClearFilters
-    Open { what: Pop, at: ui.Rect }
+    Open { what: Pop, at: ui.Rect, from: ui.Id }
     ClosePopup
     Pick { index: u64 }
+    /// The keyboard moved to a line of the open list.
+    Light { index: u64, first: u64 }
+    /// The mouse wheel moved the open list.
+    Slide { first: u64 }
+    /// Puts the keyboard in the search box. The program does it: only it can move the focus.
+    FocusSearch
     Select { key: la.AccountKey }
     Unselect
     Move { by: i64, rows: bool }
@@ -199,7 +217,8 @@ pub enum Msg {
     Do { work: Work }
     OpenDialog { dialog: Dialog }
     CloseToast { id: u64 }
-    HoldToast { id: u64 }
+    /// The pointer came onto a message, or left it.
+    HoldToast { id: u64, on: bool }
     CloseUpdate
     Panel { act: PanelAct }
     CancelLogin
@@ -251,7 +270,9 @@ pub struct State {
     pub refresh_done: u64 = 0
     pub refresh_total: u64 = 0
     pub now: u64 = 0
-    pub offset_s: i64 = 0
+    pub zone: la.Zone = la.Zone {}
+    /// Windows is set to show no animations.
+    pub still: bool = false
     pub maximized: bool = false
     pub width: f32 = 1440.0
     pub last_server: str = "EUW"
@@ -693,27 +714,29 @@ fn State.move_selection(mut s: State, by: i64, rows: bool) {
 pub fn State.tick(mut s: State) {
     let now = s.now
     let kept: Vec<Toast> = []
-    for t in s.toasts { if t.ends > now { kept.push(t.clone()) } }
+    for t in s.toasts { if t.ends > now || t.held { kept.push(t.clone()) } }
     if kept.len() != s.toasts.len() { s.toasts = kept }
     if s.tip is .Some(t) && !t.shown && now >= t.since + 450 { s.tip = .Some(Tip { shown: true, ..t.clone() }) }
 }
 
 pub fn State.update(mut s: State, move msg: Msg) {
     match move msg {
-        .Nothing | .Tick | .Resized => {}
+        .Nothing | .Tick | .Resized | .FocusSearch => {}
         .SetMode { mode } => if s.mode != mode { s.mode = mode; s.tier = .None; s.popup = .None; s.work.push(.SavePrefs) }
         .SetList { list } => { s.list = list; s.work.push(.SavePrefs) }
         .Type { field, text } => s.write(field, text)
         .Typing { field } => { s.typing = field }
         .Tier { tier } => { s.tier = if s.tier == .Some(tier) { .None } else { .Some(tier) } }
         .ClearFilters => { s.search = ""; s.server = ""; s.tier = .None; s.friend = .None }
-        .Open { what, at } => {
+        .Open { what, at, from } => {
             let same = if s.popup is .Some(p) { p.what == what } else { false }
-            s.popup = if same { .None } else { .Some(Popup { what, at }) }
+            s.popup = if same { .None } else { .Some(Popup { what, at, from }) }
             s.tip = .None
         }
         .ClosePopup => { s.popup = .None }
         .Pick { index } => s.pick(index)
+        .Light { index, first } => if s.popup is .Some(p) { s.popup = .Some(Popup { lit: .Some(index), first, ..p.clone() }) }
+        .Slide { first } => if s.popup is .Some(p) { s.popup = .Some(Popup { lit: .None, first, ..p.clone() }) }
         .Select { key } => { s.selected = .Some(key) }
         .Unselect => { s.selected = .None }
         .Move { by, rows } => s.move_selection(by, rows)
@@ -753,8 +776,8 @@ pub fn State.update(mut s: State, move msg: Msg) {
         .CloseToast { id } => {
             for i in 0..s.toasts.len() { if s.toasts[i].id == id { let _ = try s.toasts.remove(i); break } }
         }
-        .HoldToast { id } => {
-            for i in 0..s.toasts.len() { if s.toasts[i].id == id { s.toasts[i].ends = std.num.max(s.toasts[i].ends, s.now + 2000) } }
+        .HoldToast { id, on } => {
+            for i in 0..s.toasts.len() { if s.toasts[i].id == id { s.toasts[i].held = on; s.toasts[i].ends = std.num.max(s.toasts[i].ends, s.now + 2000) } }
         }
         .CloseUpdate => { let _ = s.update_closed.insert(s.update.key()) }
         .Panel { act } => s.panel_act(act)
@@ -767,6 +790,15 @@ pub fn State.update(mut s: State, move msg: Msg) {
             s.start(key, false)
         }
     }
+}
+
+/// Answers a message, and moves the keyboard with it: to the search box, and back to the control
+/// whose list closed.
+pub fn State.answer(mut s: State, move msg: Msg, mut c: ui.Cmds<Msg>) {
+    let from: ui.Id = if s.popup is .Some(p) { p.from } else { ui.NO_KEY }
+    if msg is .FocusSearch { c.focus(search_id()) }
+    s.update(move msg)
+    if s.popup.is_none() && from != ui.NO_KEY && s.login.is_none() { c.focus(from) }
 }
 
 /// Which banner an update shows, so that closing one doesn't close the next.

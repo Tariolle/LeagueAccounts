@@ -110,6 +110,8 @@ pub shareable service Attempt {
     fn cancelled() -> bool;
     /// Waits, and ends early when cancelled.
     fn wait(ms: u64);
+    /// Waits whatever happens, for cleaning up after a cancellation.
+    fn rest(ms: u64);
     /// Milliseconds that only go forward.
     fn clock() -> u64;
 }
@@ -145,7 +147,8 @@ pub fn sign_in_to(o: LoginOptions) -> LoginOutcome needs { Attempt, Pc, Http, Lo
         let started = Attempt.clock()
         if tries > 1 { Attempt.step(.Retrying); Attempt.update(.None) }
         // What an earlier try started and never saw confirmed is stuck: close it, but no match.
-        let close_running = o.close_running || tries > 1 && !in_match()
+        // Agreeing to close the client was for the first try: a match may have started since.
+        let close_running = if tries > 1 { !in_match() } else { o.close_running }
         let failed: LoginError = try { return sign_in_once(LoginOptions { close_running, ..o.clone() })? } catch { Stopped { why } => why }
         if !failed.passes() || tries >= TRIES || Attempt.clock() - started >= TRY_AGAIN_WITHIN_MS { fail stop(failed) }
         // Each failure is written down, also when a later try works.

@@ -73,12 +73,11 @@ pub fn start_program(path: str, args: [str]) -> bool needs { User, Mem } {
 pub fn quoted(arg: str) -> str {
     let out = "\""
     let slashes: u64 = 0
-    for i in 0..arg.len() {
-        let one = arg[i..i + 1].clone()
-        if one == "\\" { slashes += 1; continue }
-        for _ in 0..(if one == "\"" { slashes * 2 + 1 } else { slashes }) { out.push("\\") }
+    for one in arg.chars() {
+        if one == '\\' { slashes += 1; continue }
+        for _ in 0..(if one == '"' { slashes * 2 + 1 } else { slashes }) { out.push("\\") }
         slashes = 0
-        out.push(one)
+        out.push_char(one)
     }
     for _ in 0..slashes * 2 { out.push("\\") }
     out.push("\"")
@@ -89,6 +88,7 @@ test "arguments keep their spaces, quotes and last backslashes" {
     assert quoted("") == "\"\""
     assert quoted("a\"b") == "\"a\\\"b\""
     assert quoted("C:\\space path\\") == "\"C:\\space path\\\\\""
+    assert quoted("C:\\Users\\Élodie 李\\é\"") == "\"C:\\Users\\Élodie 李\\é\\\"\""
 }
 
 const CURRENT_USER: u64 = 0xFFFF_FFFF_8000_0001
@@ -96,23 +96,39 @@ pub const LOCAL_MACHINE: u64 = 0xFFFF_FFFF_8000_0002
 const RUN: str = "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run"
 const APPROVED: str = "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run"
 
-/// The bytes of a registry value.
+/// The bytes of a registry value, `.None` also when it can't be read.
 pub fn registry_value(root: u64, path: str, name: str) -> Option<Vec<u8>> needs { User, Mem } {
+    try { read_registry(root, path, name)? } catch { WinError { .. } => .None }
+}
+
+/// Windows' codes for a key or a value that isn't there.
+fn is_missing(code: i32) -> bool { code == 2 || code == 3 }
+
+/// The bytes of a registry value, `.None` only when there is none.
+pub fn read_registry(root: u64, path: str, name: str) -> Option<Vec<u8>> needs { User, Mem } fails { WinError } {
     let pad = Pad.new(8192 + (path.len() + name.len()) * 2)
     defer Pad.close(move pad)
     let (path_at, name_at) = (pad.wide(path), pad.wide(name))
     let key: u64 = 0
-    if User.reg_open(root, path_at, 0, 0x20119, mut key) != 0 { return .None }
+    let opened = User.reg_open(root, path_at, 0, 0x20119, mut key)
+    if is_missing(opened) { return .None }
+    check(opened)?
     defer { let _ = User.reg_close(key) }
     let data = pad.reserve(4096)
     let (kind, size): (u32, u32) = (0, 4096)
-    if User.reg_get(key, name_at, 0, mut kind, data, mut size) != 0 { return .None }
+    let got = User.reg_get(key, name_at, 0, mut kind, data, mut size)
+    if is_missing(got) { return .None }
+    check(got)?
     .Some(read_bytes(data, size.to_u64()))
 }
 
 /// A registry value that holds text.
 pub fn registry_text(root: u64, path: str, name: str) -> Option<str> needs { User, Mem } {
-    let bytes = registry_value(root, path, name)?
+    .Some(text_of(registry_value(root, path, name)?))
+}
+
+/// The text that a registry value holds, up to its first zero.
+fn text_of(bytes: [u8]) -> str {
     let units: Vec<u16> = []
     let i: u64 = 0
     while i + 1 < bytes.len() {
@@ -121,7 +137,7 @@ pub fn registry_text(root: u64, path: str, name: str) -> Option<str> needs { Use
         units.push(unit)
         i += 2
     }
-    .Some(std.utf16.utf16_to_utf8_lossy(units))
+    std.utf16.utf16_to_utf8_lossy(units)
 }
 
 /// Whether Windows starts the app. Task Manager can switch the entry off without removing it.
@@ -167,7 +183,7 @@ pub fn system_language() -> str needs { User, Mem } {
     let pad = Pad.new(256)
     defer Pad.close(move pad)
     let name = pad.reserve(170)
-    if User.languages(0, name, 0) == 0 { "" } else { read_wide(name, 85) }
+    if User.languages(name, 85) == 0 { "" } else { read_wide(name, 85) }
 }
 
 /// Where a file kept inside the program is in memory, by its number. 0 when there is none.
@@ -176,14 +192,31 @@ pub fn resource_at(number: u64) -> u64 needs { User } {
     if found == 0 { 0 } else { User.lock_resource(User.load_resource(0, found)) }
 }
 
-/// How far the PC's clock is from UTC now, in seconds.
-pub fn utc_offset_s() -> i64 needs { User, Mem } {
+/// The PC's time zone.
+pub fn time_zone() -> la.Zone needs { User, Mem } {
     let pad = Pad.new(256)
     defer Pad.close(move pad)
     let info = pad.reserve(172)
-    let season = User.local_offset(info)
-    let bias = minutes(info) + if season == 2 { minutes(info + 168) } else { minutes(info + 84) }
-    -bias * 60
+    let season = User.time_zone(info)
+    let (bias, standard, summer) = (minutes(info), minutes(info + 84), minutes(info + 168))
+    // 0: this zone's clock doesn't change, or Windows was told not to change it.
+    if season != 1 && season != 2 { return la.Zone.fixed(-(bias + standard) * 60) }
+    la.Zone { standard_s: -(bias + standard) * 60, summer_s: -(bias + summer) * 60, to_standard: clock_change(info + 68), to_summer: clock_change(info + 152) }
+}
+
+/// A SYSTEMTIME that says when the clock changes. Without a year it names a weekday of the month.
+fn clock_change(at: u64) -> la.ClockChange needs { Mem } {
+    let parts: Vec<i64> = []
+    let raw = read_bytes(at, 16)
+    for i in 0..8 { parts.push(raw[i * 2].to_i64() | raw[i * 2 + 1].to_i64() << 8) }
+    let seconds = parts[4] * 3600 + parts[5] * 60 + parts[6]
+    if parts[0] != 0 { la.ClockChange { month: parts[1], day: parts[3], seconds } } else { la.ClockChange { month: parts[1], weekday: parts[2], week: parts[3], seconds } }
+}
+
+/// Whether Windows shows animations (Settings › Accessibility › Visual effects).
+pub fn animated() -> bool needs { User } {
+    let on: i32 = 1
+    if User.parameter(0x1042, 0, mut on, 0) == 0 { true } else { on != 0 }
 }
 
 fn minutes(at: u64) -> i64 needs { Mem } { let n = read_u32(at).to_i64(); if n > 0x7FFF_FFFF { n - 0x1_0000_0000 } else { n } }

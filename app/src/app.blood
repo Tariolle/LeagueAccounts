@@ -131,9 +131,9 @@ pub fn Desk.do_work(mut d: Desk, mut s: la.view.State, move work: la.view.Work) 
         .CheckLeague { key, launch_banned } => la.Hub.ask(.CheckLeague { key, launch_banned })
         .Login { key, close_league, launch_banned } => {
             d.hide_at = 0
-            la.Hub.ask(.Login { request: la.LoginRequest { key, tft: s.mode == .Tft, close_league, launch_banned } })
+            la.ask_login(la.LoginRequest { key, tft: s.mode == .Tft, close_league, launch_banned })
         }
-        .PanelLogin { key } => la.Hub.ask(.Login { request: la.LoginRequest { key, tft: s.mode == .Tft, close_league: true, launch_banned: false, from_panel: true } })
+        .PanelLogin { key } => la.ask_login(la.LoginRequest { key, tft: s.mode == .Tft, close_league: true, launch_banned: false, from_panel: true })
         .ShowApp => { d.shown = true; d.raise = true }
         .CancelLogin => la.Hub.cancel_login()
         .EnablePlugin => la.Hub.ask(.EnableButton { window: d.window })
@@ -283,7 +283,7 @@ pub fn Desk.propose(mut d: Desk, mut s: la.view.State) {
     d.offer = false
     if s.plugin == .Broken { s.dialogs.push(.PluginBroken); return }
     // A refused question or a failure is worth another try next time.
-    if s.plugin == .Off && !s.settings.client_button_declined && s.riot_found && s.settings.login_method == .Riot && s.settings.switch_on_quit { s.dialogs.push(.PluginOffer { offer: true }) }
+    if (s.plugin == .Off || s.plugin == .Outdated) && !s.settings.client_button_declined && s.riot_found && s.settings.login_method == .Riot && s.settings.switch_on_quit { s.dialogs.push(.PluginOffer { offer: true }) }
 }
 
 /// How long a login's success stays up before the window gets out of the way.

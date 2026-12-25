@@ -6,6 +6,10 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      rust_run:
+        description: Workflow run that built the Rust version (bench-rust.yml), to measure both. GitHub keeps its file for 90 days.
+        required: false
 
 permissions:
   contents: read
@@ -13,10 +17,6 @@ permissions:
 concurrency:
   group: blood-${{ github.ref }}
   cancel-in-progress: true
-
-env:
-  # The workflow run that built the Rust version (bench-rust.yml).
-  RUST_RUN: 51791565813
 
 jobs:
   # `check` is a required status, so it always reports.
@@ -95,8 +95,10 @@ jobs:
           }
 
   # Both versions one after the other on the same machine. It has no graphics card, so Windows
-  # draws with the processor: the figures that count for drawing come from a real PC.
+  # draws with the processor: the figures that count for drawing come from a real PC. Only when
+  # started by hand with a run to compare with: that build doesn't last.
   compare:
+    if: inputs.rust_run
     needs: check
     runs-on: windows-latest
     timeout-minutes: 40
@@ -117,7 +119,7 @@ jobs:
         with:
           name: LeagueAccounts-rust
           path: rust
-          run-id: ${{ env.RUST_RUN }}
+          run-id: ${{ inputs.rust_run }}
           github-token: ${{ github.token }}
       - name: Measure
         shell: pwsh

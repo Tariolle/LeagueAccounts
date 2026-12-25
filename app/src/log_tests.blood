@@ -26,7 +26,12 @@ test "logs split at their size limit and only the newest are kept" {
             for _i in 0..30 { Log.record(.SessionStarted, .None) }
         }
         assert std.sys.Fs.exists("/logs/notes.log")?
-        assert !std.sys.Fs.exists("/logs/leagueaccounts-00000000000000000001-2-000003.log")?
+        assert !std.sys.Fs.exists("/logs/leagueaccounts-00000000000000000001-2-000009.log")?
+        assert std.sys.Fs.exists("/logs/leagueaccounts-00000000000000000001-2-000010.log")?
+        // The next start's file counts among the 20.
+        provide { Log.File("/logs", log_session(2, 2), 1) } { Log.record(.SessionStarted, .None) }
+        assert !std.sys.Fs.exists("/logs/leagueaccounts-00000000000000000001-2-000010.log")?
+        assert std.sys.Fs.exists("/logs/leagueaccounts-00000000000000000001-2-000011.log")?
         assert std.sys.Fs.exists("/logs/leagueaccounts-00000000000000000001-2-000029.log")?
     }
 }

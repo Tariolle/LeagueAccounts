@@ -10,6 +10,8 @@ struct Registry {
     settings: Vec<(str, str)> = []
     engine: Option<u64> = .Some(108)
     allow: bool = true
+    /// Windows doesn't let the entry be read.
+    hidden: bool = false
     /// What runs as administrator doesn't manage it.
     breaks: bool = false
     asked: Vec<str> = []
@@ -25,7 +27,11 @@ layer Loader.Test(start: Registry): Loader, Cabinet needs { Assets, std.sys.Fs }
     fn registry(how: fn(mut Registry)) { Shared.with_mutex(state) { mut r => how(mut r) } }
     fn see() -> Registry { Shared.with_mutex(state) { mut r => r.clone() } }
     fn own_folder() -> str fails { la.win.WinError } { SHELF.clone() }
-    fn entry() -> str fails { la.win.WinError } { Shared.with_mutex(state) { mut r => r.entry.clone() } }
+    fn entry() -> str fails { la.win.WinError } {
+        let now = Shared.with_mutex(state) { mut r => r.clone() }
+        if now.hidden { fail la.win.WinError { code: 5 } }
+        now.entry
+    }
     fn set_entry(text: str) fails { la.win.WinError } { Shared.with_mutex(state) { mut r => r.entry = text.clone() } }
     fn clear_entry() fails { la.win.WinError } { Shared.with_mutex(state) { mut r => r.entry = "" } }
     fn setting(_file: str, name: str) -> str { Shared.with_mutex(state) { mut r => r.setting(name) } }
@@ -59,19 +65,21 @@ fn Registry.keep(mut r: Registry, name: str, value: Option<str>) {
 /// News waits here for a test to read it, without a window.
 layer Hub.Test: Hub {
     let news_: Shared<Mutex<Vec<News>>> = Shared.new_mutex<Vec<News>>([])
-    fn ask(_job: Job) { () }
-    fn next_job() -> Option<Job> { .None }
+    let jobs_: Shared<Mutex<Vec<Job>>> = Shared.new_mutex<Vec<Job>>([])
+    let login_: Atomic<u64> = Atomic.new<u64>(LOGIN_NONE)
+    fn ask(job: Job) { Shared.with_mutex(jobs_) { mut j => j.push(job.clone()) } }
+    fn next_job() -> Option<Job> { Shared.with_mutex(jobs_) { mut j => let next: Option<Job> = try j.remove(0); next } }
     fn tell(news: News) { Shared.with_mutex(news_) { mut n => n.push(news.clone()) } }
     fn hear() -> Option<News> { Shared.with_mutex(news_) { mut n => let next: Option<News> = try n.remove(0); next } }
     fn window_is(_window: u64) { () }
     fn stop() { () }
     fn stopping() -> bool { false }
     fn rest(_ms: u64) -> bool { true }
-    fn begin_login() -> bool { true }
-    fn end_login() { () }
-    fn login_running() -> bool { false }
-    fn cancel_login() { () }
-    fn login_cancelled() -> bool { false }
+    fn begin_login() -> bool { swap_login(login_, LOGIN_NONE, LOGIN_RUNS) }
+    fn end_login() { login_.store(LOGIN_NONE, .Release) }
+    fn login_running() -> bool { login_.load(.Acquire) != LOGIN_NONE }
+    fn cancel_login() { let _ = swap_login(login_, LOGIN_RUNS, LOGIN_STOPS) }
+    fn login_cancelled() -> bool { login_.load(.Acquire) == LOGIN_STOPS }
 }
 
 fn button_core() -> Mutex<Core> { Mutex.new(Core { accounts: Accounts { path: "C:\\APPDATA\\accounts.json", list: [] }, settings: Settings {}, settings_path: "/data/settings.json", program: "C:\\app.exe" }) }
@@ -263,6 +271,24 @@ test "the button is turned on, paused, resumed and removed" {
     } } } }
 }
 
+test "our core can be removed when the settings no longer know it" {
+    let start = Registry {}
+    let world = World {}
+    provide { std.sys.SystemFs } { provide { Assets.Folder("la/assets") } { provide { std.sys.MemFs, Log.Null, Hub.Test, std.sys.Random.Live, std.sys.Clock.Test } { provide { Loader.Test(start), Computer(world) } {
+        std.sys.Fs.make_dir_all("C:\\APPDATA")?
+        std.sys.Fs.make_dir_all("C:\\Program Files")?
+        let core = button_core()
+        defer { let _ = Mutex.into_inner(move core) }
+        enable_button(core, 0)
+        assert change_settings(core) { mut s => s.client_plugin = .None }
+        assert button_status(core) == .Broken
+        remove_button(core, 0)
+        assert heard_change() == .Some((false, .Done { reloaded: false }))
+        assert button_status(core) == .Off
+        assert !there(SHELF) && !there(loader_folder()) && !there(rose_folder())
+    } } } }
+}
+
 test "a refused question or another tool changes nothing" {
     let start = Registry { allow: false }
     let world = World {}
@@ -302,6 +328,13 @@ test "the administrator's step never replaces another tool" {
         std.sys.Fs.make_dir_all("C:\\Program Files")?
         assert elevated_step(["--minimized"]).is_none()
         assert elevated_step([BUTTON_ON]) == .Some(0)
+        assert Cabinet.see().entry == activation(SHELF)
+        // An entry that can't be read may be ours: neither step goes on.
+        Cabinet.registry { mut r => r.hidden = true }
+        assert elevated_step([BUTTON_OFF]) == .Some(STEP_FAILED)
+        assert elevated_step([BUTTON_ON]) == .Some(STEP_FAILED)
+        assert there("$SHELF\\core.dll")
+        Cabinet.registry { mut r => r.hidden = false }
         assert Cabinet.see().entry == activation(SHELF)
         assert elevated_step([BUTTON_OFF]) == .Some(0)
         assert Cabinet.see().entry == "" && !there(SHELF)

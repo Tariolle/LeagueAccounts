@@ -46,9 +46,9 @@ fn title_bar(mut v: ui.View<Msg>, s: State, width: f32) {
                 gap_w(mut v, "before", 6.0)
                 v.rect("divider", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fixed { pt: 18.0 }, style: v.style(ui.Style { bg: .Some(rgba(GOLD, 0.2)) }) })
                 gap_w(mut v, "after", 4.0)
-                icon_button(mut v, s, "minimize", "control-hide", 18, (.Muted, .Cream), 36.0, 36.0, "", .Do { work: .Window { act: .Minimize } })
-                icon_button(mut v, s, "maximize", if s.maximized { "restore" } else { "maximize" }, 18, (.Muted, .Cream), 36.0, 36.0, "", .Do { work: .Window { act: .Maximize } })
-                icon_button(mut v, s, "close", "control-close", 18, (.Muted, .Danger), 36.0, 36.0, "", .Do { work: .Window { act: .Close } })
+                quiet_icon_button(mut v, s, "minimize", "control-hide", 18, (.Muted, .Cream), 36.0, 36.0, s.say("window.minimize"), .Do { work: .Window { act: .Minimize } })
+                quiet_icon_button(mut v, s, "maximize", if s.maximized { "restore" } else { "maximize" }, 18, (.Muted, .Cream), 36.0, 36.0, s.say(if s.maximized { "window.restore" } else { "window.maximize" }), .Do { work: .Window { act: .Maximize } })
+                quiet_icon_button(mut v, s, "close", "control-close", 18, (.Muted, .Danger), 36.0, 36.0, s.say("common.close"), .Do { work: .Window { act: .Close } })
             })
         })
         v.row("modes", ui.Box { w: .Fill, h: .Fill, justify: .Center, pad: ui.Insets { left: 12.0, top: 0.0, right: 0.0, bottom: 0.0 } }, |mut v| {
@@ -83,7 +83,7 @@ fn mode_tab(mut v: ui.View<Msg>, s: State, key: str, file: str, label: str, mode
             v.image_styled("game", ui.Size { w: 23.0, h: 23.0 }, s.art.find(picture_name(file, 23)), v.style(ui.Style { opacity: if on { 1.0 } else { 0.55 } }))
             line(mut v, "name", s.caps(label), 13.0, CAPS, rgb(if on || hovered { CREAM } else { MUTED }))
         })
-        v.button_box("hit", "", .Fill, .Fill, v.style(ui.Style { bg: .Some(ui.Color.clear()) }), .SetMode { mode })
+        hit(mut v, label, .SetMode { mode })
     })
 }
 
@@ -105,12 +105,12 @@ fn toolbar(mut v: ui.View<Msg>, s: State) {
     v.col("toolbar", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: 0.0, top: 14.0, right: 0.0, bottom: 0.0 } }, |mut v| {
         v.row("filters", ui.Box { w: .Fill, h: .Fixed { pt: 34.0 }, gap: 8.0, align: .Center }, |mut v| {
             search_box(mut v, s)
-            select(mut v, s, "servers", SelectSpec { what: .Servers })
+            select(mut v, s, "servers", SelectSpec { what: .Servers, name: s.say("add.region") })
             if s.mode == .Lol {
                 select(mut v, s, "friend", SelectSpec { what: .Friend, label: s.say("toolbar.friend") })
                 if s.friend is .Some(tier) && tier > 2 { select(mut v, s, "division", SelectSpec { what: .Division }) }
             }
-            select(mut v, s, "sort", SelectSpec { what: .SortBy })
+            select(mut v, s, "sort", SelectSpec { what: .SortBy, name: s.say("toolbar.sort") })
             v.space()
             v.row("layouts", ui.Box { w: .Hug, h: .Hug, gap: 2.0 }, |mut v| {
                 layout_button(mut v, s, "grid", "layout-grid", !s.list, false)
@@ -137,11 +137,32 @@ fn search_box(mut v: ui.View<Msg>, s: State) {
     })
 }
 
+/// The search box, by its place among what `draw` lays out.
+pub fn search_id() -> ui.Id {
+    let id = ui.key("root")
+    for part in ["page", "body", "inner", "toolbar", "filters", "search", "text-box", "text"] { id = id.child(part) }
+    id
+}
+
+/// Whether the dots of the MASK font stand for every character of `text`: it has U+0020 to U+2FFF
+/// (app/scripts/spaced-fonts.py). Windows takes any other from another font, where it can be read.
+fn mask_covers(text: str) -> bool {
+    for c in text.chars() { if c < 0x20 || c >= 0x3000 { return false } }
+    true
+}
+
 /// A bare one-line text box, with its hint while it is empty. `masked` shows dots.
 pub fn input(mut v: ui.View<Msg>, key: str, value: str, hint: str, size: f32, field: Field, masked: bool) {
-    v.stack("$key-box", ui.Box { w: .Fill, h: .Fixed { pt: 30.0 } }, |mut v| {
+    let covered = !masked || mask_covers(value)
+    v.stack("$key-box", ui.Box { w: .Fill, h: .Fixed { pt: 30.0 }, style: v.style(ui.Style { clip_children: true }) }, |mut v| {
+        if !covered {
+            // The text itself is left out, and its dots are drawn under the caret.
+            let dots = ""
+            for _c in value.chars() { dots = "$dots•" }
+            v.col("dots", ui.Box { w: .Fill, h: .Fill, justify: .Center }, |mut v| line(mut v, "text", dots, size, MASK, rgb(CREAM)))
+        }
         // The box shows its label while it is empty, in its own colour.
-        let style = v.style(ui.Style { font: ui.Font.sized(size, if masked { MASK } else { BODY }), color: .Some(rgb(if value.is_empty() { 0x7C8D98 } else { CREAM })), caret_ink: .Some(rgb(CREAM)), bg: .Some(ui.Color.clear()), pad: ui.Insets.xy(0.0, 6.0) })
+        let style = v.style(ui.Style { font: ui.Font.sized(size, if masked { MASK } else { BODY }), color: .Some(if !covered { ui.Color.clear() } else { rgb(if value.is_empty() { 0x7C8D98 } else { CREAM }) }), caret_ink: .Some(rgb(CREAM)), bg: .Some(ui.Color.clear()), pad: ui.Insets.xy(0.0, 6.0) })
         v.field(key, hint, value, ui.FieldSpec { w: .Fill, h: .Fill, style }, { move text => Msg.Type { field, text } })
         v.on_input({ move e => match e.kind {
             .Focus => .Send(Msg.Typing { field: .Some(field) })
@@ -173,7 +194,7 @@ fn tiers(mut v: ui.View<Msg>, s: State) {
                     let opacity: f32 = if bright { 1.0 } else if s.tier.is_some() { 0.34 } else { 0.82 }
                     v.image_styled("art", ui.Size { w: 30.0, h: 28.0 }, s.art.find(mini_name(tier, s.mode)), v.style(ui.Style { opacity }))
                 })
-                v.button_box("hit", "", .Fill, .Fill, v.style(ui.Style { bg: .Some(ui.Color.clear()) }), .Tier { tier })
+                hit(mut v, s.words.tier(la.TIERS[tier]), .Tier { tier })
             })
             tooltip(mut v, s, id, "${s.words.tier(la.TIERS[tier])} (${counts[tier]})")
         }
@@ -232,7 +253,7 @@ fn accounts(mut v: ui.View<Msg>, s: State, shown: [la.Account], width: f32) {
 fn card_input(mut v: ui.View<Msg>, a: la.Account) {
     let key = a.key()
     v.on_input({ move e => match e.kind {
-        .Down { button: .Right, .. } => .Send(Msg.Open { what: .Menu { key: key.clone() }, at: ui.Rect { x: e.rect.x + e.x, y: e.rect.y + e.y, w: 0.0, h: 0.0 } })
+        .Down { button: .Right, .. } => .Send(Msg.Open { what: .Menu { key: key.clone() }, at: ui.Rect { x: e.rect.x + e.x, y: e.rect.y + e.y, w: 0.0, h: 0.0 }, from: ui.NO_KEY })
         .Down { button: .Left, clicks } => .Send(if clicks == 2 { Msg.Edit { key: key.clone() } } else { Msg.Select { key: key.clone() } })
         _ => .Pass
     } })
@@ -304,11 +325,11 @@ fn more_button(mut v: ui.View<Msg>, s: State, a: la.Account) {
     let id = v.scope_id().child("more")
     let ink: Ink = if v.hover_within(id) { .Cream } else { .Dark }
     let key = a.key()
-    v.col("more", ui.Box { w: .Fixed { pt: 26.0 }, h: .Fixed { pt: 28.0 }, align: .Center, justify: .Center }, |mut v| icon(mut v, s, "dots", "ellipses", 16, ink))
-    v.on_input({ move e => match e.kind {
-        .Down { button: .Left, .. } => .Send(Msg.Open { what: .Menu { key: key.clone() }, at: ui.Rect { x: e.rect.x, y: e.rect.y + e.rect.h + 6.0, w: 0.0, h: 0.0 } })
-        _ => .Pass
-    } })
+    v.stack("more", ui.Box { w: .Fixed { pt: 26.0 }, h: .Fixed { pt: 28.0 } }, |mut v| {
+        v.col("art", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }, |mut v| icon(mut v, s, "dots", "ellipses", 16, ink))
+        v.button_box("hit", "${s.say("card.more")}: ${label(a)}", .Fill, .Fill, bare(mut v), .Nothing)
+        opens(mut v, .Menu { key }, { rect => ui.Rect { x: rect.x, y: rect.y + rect.h + 6.0, w: 0.0, h: 0.0 } })
+    })
 }
 
 fn name_line(mut v: ui.View<Msg>, s: State, a: la.Account, lit: bool, size: f32, room: f32) {
@@ -370,14 +391,14 @@ fn chips(mut v: ui.View<Msg>, s: State, a: la.Account, room: f32, row: bool) {
                 })
             }
             if ban is .Some(b) {
-                let detail = if b.until is .Some(until) { s.words.say_with("ban.until", [la.slot("date", s.words.date_time(until, s.offset_s))]) } else { s.say("ban.permanent") }
+                let detail = if b.until is .Some(until) { s.words.say_with("ban.until", [la.slot("date", s.words.date_time(until, s.zone))]) } else { s.say("ban.permanent") }
                 chip(mut v, s, "ban", .Some(("warning", .Rust)), ban_text, ChipInk { text: 0xE8A49B, border: 0x8F3A33, fill: 0.14 }, detail)
             }
             if left is .Some(d) && a.decay is .Some(decay) {
                 let (ink, art): (ChipInk, Ink) = if d.soonest == 0 { (ChipInk { text: 0xE8A49B, border: 0x8F3A33, fill: 0.14 }, .Rust) }
                     else if d.soonest <= 3 { (ChipInk { text: CREAM, border: GOLD, fill: 0.1 }, .Gold) }
                     else { (ChipInk { text: MUTED, border: UMBER, fill: 0.0 }, .Bronze) }
-                chip(mut v, s, "decay", .Some(("clock", art)), decay_text, ink, s.words.decay_detail(decay, d, s.offset_s))
+                chip(mut v, s, "decay", .Some(("clock", art)), decay_text, ink, s.words.decay_detail(decay, d, s.zone))
             }
             if a.phone_verified == .Some(true) {
                 let id = v.scope_id().child("phone")
@@ -439,7 +460,7 @@ fn rank_block(mut v: ui.View<Msg>, s: State, a: la.Account, size: f32, room: f32
                 })
             }
         })
-        tooltip(mut v, s, id, s.words.rank_detail(a, s.mode, s.now, s.offset_s))
+        tooltip(mut v, s, id, s.words.rank_detail(a, s.mode, s.now, s.zone))
         if pending { v.col("wait", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }, |mut v| spinner(mut v, s, "ring", 24.0)) }
     })
 }
@@ -468,8 +489,8 @@ fn empty(mut v: ui.View<Msg>, s: State) {
 fn load_error(mut v: ui.View<Msg>, s: State) {
     v.col("load-error", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 12.0, pad: ui.Insets { left: 0.0, top: 90.0, right: 0.0, bottom: 0.0 } }, |mut v| {
         icon(mut v, s, "sign", "warning", 18, .Danger)
-        line(mut v, "title", s.say("load.title"), 24.0, TITLE, rgb(CREAM))
-        line(mut v, "text", s.say(if s.load_retried { "load.failedAgain" } else { "load.text" }), 14.0, BODY, rgb(0xA1AFB4))
+        line(mut v, "title", s.say("toast.loadFailed"), 24.0, TITLE, rgb(CREAM))
+        line(mut v, "text", s.say(if s.load_retried { "load.failedAgain" } else { "load.help" }), 14.0, BODY, rgb(0xA1AFB4))
         button(mut v, s, "retry", s.say("load.retry"), ButtonSpec { look: .Primary, h: 38.0 }, .Retry)
     })
 }
@@ -492,8 +513,9 @@ fn shortcuts(mut v: ui.View<Msg>, s: State) {
     let both = ui.Mods { cmd: true, shift: true }
     let none = ui.Mods {}
     v.key(.Escape, none, .Cancel)
-    if s.login.is_some() { return }
-    if s.busy_over() { v.key(.Enter, none, .Submit); return }
+    // Whatever covers the page has keys of its own.
+    if s.busy_over() { return }
+    v.key(letter('f'), ctrl, .FocusSearch)
     v.key(letter('r'), ctrl, .Refresh { force: false })
     v.key(letter('r'), both, .Refresh { force: true })
     v.key(.F { n: 5 }, none, .Refresh { force: false })

@@ -102,6 +102,8 @@ pub fn Panel.busy(p: Panel) -> bool { p.face is .Busy { .. } }
 fn Panel.away(mut p: Panel) { p.face = .Idle; p.pinned = false; p.leaves_at = 0 }
 
 pub fn State.panel_act(mut s: State, act: PanelAct) {
+    // Without animations the wheel is at once where it would turn to.
+    defer { if s.still { s.panel.turn = s.panel.target } }
     match act {
         .Toggle => {
             s.panel.face = if s.panel.face is .List { .Idle } else { .List }
@@ -112,7 +114,7 @@ pub fn State.panel_act(mut s: State, act: PanelAct) {
         .OpenApp => { s.panel.away(); s.work.push(.ShowApp) }
         .Dismiss => s.panel.away()
         .Cancel => s.work.push(.CancelLogin)
-        .Turn { by } => s.panel.turn_to(s.panel.target + by, s.now, 140)
+        .Turn { by } => s.panel.turn_to(if s.still { std.f64.round(s.panel.target + by) } else { s.panel.target + by }, s.now, if s.still { 0 } else { 140 })
         .Grab { y, time } => { s.panel.drag = .Some(Drag { y, from: s.panel.target, last: y, time }) }
         .Pull { y, time } => if s.panel.drag is .Some(held) {
             let d = held
@@ -170,7 +172,7 @@ fn State.panel_login(mut s: State, key: la.AccountKey) {
 }
 
 pub fn State.ban_text(s: State, ban: la.Ban) -> str {
-    if ban.until is .Some(until) { s.words.say_with("ban.stopped", [la.slot("date", s.words.date_time(until, s.offset_s)), la.slot("time", s.words.ban_left(until, s.now))]) } else { s.say("ban.stoppedPermanent") }
+    if ban.until is .Some(until) { s.words.say_with("ban.stopped", [la.slot("date", s.words.date_time(until, s.zone)), la.slot("time", s.words.ban_left(until, s.now))]) } else { s.say("ban.stoppedPermanent") }
 }
 
 pub fn State.panel_step(mut s: State, step: Step) {
@@ -247,7 +249,8 @@ fn panel_frame(mut v: ui.View<Msg>) {
 /// The line that runs along the bottom during a login.
 fn panel_progress(mut v: ui.View<Msg>, s: State) {
     let whole = PANEL_WIDTH - 4.0
-    let t = (s.now % 1400).to_f64() / 1400.0
+    // Without animations the line stands in the middle.
+    let t = if s.still { 0.5 } else { (s.now % 1400).to_f64() / 1400.0 }
     let eased = if t < 0.5 { 2.0 * t * t } else { 1.0 - 2.0 * (1.0 - t) * (1.0 - t) }
     let x = (0.35 * (eased * 3.9 - 1.0)).to_f32() * whole
     let (from, to): (f32, f32) = (std.num.max(x, 0.0), std.num.min(x + 0.35 * whole, whole))
@@ -263,7 +266,7 @@ fn panel_link(mut v: ui.View<Msg>, key: str, text: str, move msg: Msg) {
     let over = v.hover_within(id)
     v.stack(key, ui.Box { w: .Hug, h: .Fixed { pt: 24.0 } }, |mut v| {
         v.col("middle", ui.Box { w: .Hug, h: .Fill, justify: .Center }, |mut v| line(mut v, "text", text, 12.0, STRONG, rgb(if over { CREAM } else { TAN })))
-        v.button_box("hit", "", .Fill, .Fill, v.style(ui.Style { bg: .Some(ui.Color.clear()) }), move msg)
+        hit(mut v, text, move msg)
     })
 }
 
@@ -272,7 +275,7 @@ fn panel_status(mut v: ui.View<Msg>, s: State, key: la.AccountKey, text: str, li
     let room: f32 = PANEL_WIDTH - 4.0 - 28.0 - 26.0 - 20.0
     let end: f32 = if link is .Some((name, _)) { v.measure_text(name, ui.Font.sized(12.0, STRONG)) } else { 16.0 }
     v.row("status", ui.Box { w: .Fill, h: .Fixed { pt: 48.0 }, align: .Center, gap: 10.0, pad: ui.Insets.xy(14.0, 0.0) }, |mut v| {
-        panel_picture(mut v, s, "crest", "row/26/${a.rank(s.mode).index()}", 26.0)
+        panel_picture(mut v, s, "crest", "row/26/${std.num.min(a.rank(s.mode).index(), la.UNRANKED)}", 26.0)
         v.col("who", ui.Box { w: .Fill, h: .Hug, gap: 3.0 }, |mut v| {
             line(mut v, "name", fitted(mut v, label(a), 13.0, STRONG, room - end), 13.0, STRONG, rgb(CREAM))
             line(mut v, "text", fitted(mut v, text, 11.0, BODY, room - end), 11.0, BODY, rgb(MUTED))
@@ -287,7 +290,7 @@ fn panel_failure(mut v: ui.View<Msg>, s: State, text: str, retry: bool) {
         panel_link(mut v, "link", if retry { s.say("load.retry") } else { "League Accounts" }, act(if retry { .Retry } else { .OpenApp }))
         v.stack("close", ui.Box.fixed(12.0, 24.0), |mut v| {
             v.col("art", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }, |mut v| panel_picture(mut v, s, "cross", "panel/control-close", 12.0))
-            v.button_box("hit", "", .Fill, .Fill, v.style(ui.Style { bg: .Some(ui.Color.clear()) }), act(.Dismiss))
+            hit(mut v, s.say("common.close"), act(.Dismiss))
         })
     })
 }
@@ -300,7 +303,7 @@ fn panel_row(mut v: ui.View<Msg>, s: State, a: la.Account, lit: bool, size: f32,
     let banned = if a.ban is .Some(b) { b.active(s.now) } else { false }
     let used = v.measure_text(standing, ui.Font.sized(12.0 * size, BODY)) + (22.0 + 10.0 + 10.0 + (if banned { 22.0 } else { 0.0 })) * size + 32.0
     v.row("row", ui.Box { w: .Fill, h: .Fixed { pt: PANEL_ROW }, align: .Center, gap: 10.0 * size, pad: ui.Insets.xy(16.0, 0.0), style: v.style(ui.Style { opacity: alpha }) }, |mut v| {
-        panel_picture(mut v, s, "crest", "row/22/${rank.index()}", 22.0 * size)
+        panel_picture(mut v, s, "crest", "row/22/${std.num.min(rank.index(), la.UNRANKED)}", 22.0 * size)
         line(mut v, "name", fitted(mut v, label(a), 13.0 * size, BODY, PANEL_WIDTH - 4.0 - used), 13.0 * size, BODY, rgb(if lit { CREAM } else { TAN }))
         v.space()
         if banned { panel_picture(mut v, s, "ban", "panel/warning", 12.0 * size) }
@@ -318,7 +321,7 @@ fn panel_list(mut v: ui.View<Msg>, s: State) {
             if lit { v.rect("light", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(0x191F25)) }) }) }
             v.rect("line", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(rgb(SLATE)) }) })
             panel_row(mut v, s, a, lit, 1.0, 1.0)
-            v.button_box("hit", "", .Fill, .Fill, v.style(ui.Style { bg: .Some(ui.Color.clear()) }), act(.Pick { key: a.key() }))
+            hit(mut v, label(a), act(.Pick { key: a.key() }))
         })
     }
 }

@@ -13,6 +13,7 @@ const TASKBAR: u64 = 0x2A03
 const SCALE: u64 = 0x2A04
 const LEAST: u64 = 0x2A05
 const ALIVE: u64 = 0x2A06
+const CLOSING: u64 = 0x2A07
 
 /// What the window heard since it was last asked.
 pub const HEARD_OPEN: u64 = 1
@@ -84,7 +85,8 @@ pub fn window_proc(window: u64, message: u32, w: u64, l: u64) -> u64 needs { Use
         if event == 0x205 { heard(window, HEARD_MENU) }
         return 0
     }
-    if message == SECOND { heard(window, HEARD_SECOND); return ALIVE }
+    // A window that is closing can't be brought up: the second copy waits, then starts by itself.
+    if message == SECOND { if User.prop(window, CLOSING) != 0 { return 0 }; heard(window, HEARD_SECOND); return ALIVE }
     if message >= 0xC000 && message.to_u64() == User.prop(window, TASKBAR) { heard(window, HEARD_TASKBAR) }
     User.call_proc(previous, window, message, w, l)
 }
@@ -186,6 +188,9 @@ pub fn take_heard(window: u64) -> u64 needs { User } {
     what
 }
 
+/// From now on the window is not handed over to.
+pub fn closing(window: u64) needs { User } { let _ = User.set_prop(window, CLOSING, 1) }
+
 /// Makes the window's loop look at its queue, from any thread.
 pub fn wake(window: u64) needs { User } { if window != 0 { let _ = User.post(window, WAKE, 0, 0) } }
 
@@ -230,36 +235,63 @@ pub fn tray_menu(window: u64, lines: [str]) -> u64 needs { User, Mem } {
     User.menu_pick(menu, 0x182, at.x, at.y, 0, window, 0).to_u64()
 }
 
+/// How long a copy that is closing gets, in milliseconds. Its last work can take a while.
+const CLOSES_WITHIN: u32 = 30_000
+
 /// False when another copy of the app is open; that copy's window is then brought up unless
-/// `quietly`. The Rust versions share these names, so the two never run together.
+/// `quietly`. A copy that is just closing, or has no window yet, is waited for. The Rust versions
+/// share these names, so the two never run together.
 pub fn only_copy(quietly: bool) -> bool needs { User, Mem } {
     let pad = Pad.new(1024)
     defer Pad.close(move pad)
     let name = pad.wide("dev.leagueaccounts.app-sim")
-    let _ = User.mutex(0, 1, name)
-    if Mem.last_error() != 183 { return true }
-    let process: u32 = 0
     let (own_class, own_title) = (pad.wide(WINDOW_CLASS), pad.wide(WINDOW_TITLE))
-    let window = User.find(own_class, own_title)
-    if window != 0 {
-        if quietly { return false }
-        let _ = User.window_thread(window, mut process)
-        let _ = User.allow_foreground(process)
-        let _ = User.send_within(window, SECOND, 0, 0, 2, 10_000, 0)
-        return false
-    }
     let (class, title) = (pad.wide("dev.leagueaccounts.app-sic"), pad.wide("dev.leagueaccounts.app-siw"))
-    let older = User.find(class, title)
-    if older != 0 && !quietly {
-        let _ = User.window_thread(older, mut process)
-        let _ = User.allow_foreground(process)
-        let text = "|LeagueAccounts.exe\0"
-        let block = pad.reserve(24)
-        pad.put_u64(block, 1542)
-        pad.put_u32(block + 8, text.len().to_u32())
-        let body = pad.bytes(text)
-        pad.put_u64(block + 16, body)
-        let _ = User.send_within(older, WM_COPYDATA, 0, block, 0, 10_000, 0)
+    let answer = pad.reserve(8)
+    let waited: u32 = 0
+    loop {
+        let handle = User.mutex(0, 1, name)
+        if Mem.last_error() != 183 { return true }
+        // Kept open, it would hold the name after the other copy is gone.
+        let _ = User.close(handle)
+        let window = User.find(own_class, own_title)
+        if window != 0 && User.prop(window, CLOSING) == 0 {
+            if quietly { return false }
+            allow_to_front(window)
+            pad.put_u64(answer, 0)
+            let sent = User.send_within(window, SECOND, 0, 0, 2, 10_000, answer) != 0
+            if sent && read_u64(answer) == ALIVE { return false }
+            // It hangs: three tries, not three hundred.
+            if !sent { waited += CLOSES_WITHIN / 3 }
+        }
+        let older = User.find(class, title)
+        if older != 0 {
+            if !quietly { show_older(older) }
+            return false
+        }
+        if waited >= CLOSES_WITHIN { return false }
+        User.sleep(100)
+        waited += 100
     }
-    false
+}
+
+/// Lets another copy take the focus.
+fn allow_to_front(window: u64) needs { User } {
+    let process: u32 = 0
+    let _ = User.window_thread(window, mut process)
+    let _ = User.allow_foreground(process)
+}
+
+/// Brings up a Rust version's window, by the message its own second copy would send.
+fn show_older(window: u64) needs { User, Mem } {
+    allow_to_front(window)
+    let pad = Pad.new(256)
+    defer Pad.close(move pad)
+    let text = "|LeagueAccounts.exe\0"
+    let block = pad.reserve(24)
+    pad.put_u64(block, 1542)
+    pad.put_u32(block + 8, text.len().to_u32())
+    let body = pad.bytes(text)
+    pad.put_u64(block + 16, body)
+    let _ = User.send_within(window, WM_COPYDATA, 0, block, 0, 10_000, 0)
 }

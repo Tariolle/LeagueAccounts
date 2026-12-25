@@ -10,7 +10,7 @@ const VISIT_MS: u64 = 2_000
 
 pub layer Loader.Windows(program: str): Loader needs { la.win.LoaderApi, la.win.Kernel, la.win.User, la.win.Mem } {
     fn own_folder() -> str fails { la.win.WinError } { "${la.win.program_files()?}\\LeagueAccounts Client Button" }
-    fn entry() -> str fails { la.win.WinError } { la.win.league_entry() }
+    fn entry() -> str fails { la.win.WinError } { la.win.league_entry()? }
     fn set_entry(text: str) fails { la.win.WinError } { la.win.set_league_entry(text)? }
     fn clear_entry() fails { la.win.WinError } { la.win.clear_league_entry()? }
     fn setting(file: str, name: str) -> str { la.win.ini_setting(file, name) }
@@ -42,8 +42,10 @@ pub fn button_status(core: Mutex<Core>) -> la.view.PluginStatus needs { Loader, 
     let own = if installed is .Some(p) { p.own } else { false }
     let active = active_loader() catch { la.win.WinError { .. } => return .Off }
     match active {
-        // Turning it on again brings the core that follows this app.
-        .Own => if core_outdated() { .Off } else if !core_intact() || !core_compatible() { .Broken } else if own { .On } else { .Off }
+        // Turning an outdated one on again brings the core that follows this app.
+        // Without its entry in the settings, as with a damaged file or a return to an older
+        // version, our core loads a button that can't answer: it must still offer to be removed.
+        .Own => if !own { .Broken } else if core_outdated() { .Outdated } else if !core_intact() || !core_compatible() { .Broken } else { .On }
         .Pengu { .. } => if installed.is_some() && !own { .On } else { .Off }
         // Rose turns itself on only while it runs.
         .Nothing => if installed.is_some() && !own && rose_plugins().is_some() { .On } else { .Off }
@@ -68,7 +70,7 @@ pub fn start_button(core: Mutex<Core>) needs { Hub, Loader, Pc, Assets, Log, std
             if !clients.is_empty() { core.with { mut c => c.catch_up = .Some((clients.clone(), at)) } }
         }
     }
-    Log.record(match status { .Off => Event.ClientButtonOff, .On => .ClientButtonOn, .Broken => .ClientButtonBroken }, .None)
+    Log.record(match status { .Off | .Outdated => Event.ClientButtonOff, .On => .ClientButtonOn, .Broken => .ClientButtonBroken }, .None)
 }
 
 /// Reloads a client that was open before the app, once that can be done, unless its button is
@@ -143,16 +145,20 @@ pub fn remove_button(core: Mutex<Core>, window: u64) needs { Hub, Loader, Pc, Ht
 }
 
 fn turn_off(core: Mutex<Core>, window: u64) -> ButtonChange needs { Loader, Pc, Http, Log, std.sys.Fs } fails { la.win.WinError } {
-    if active_loader()? == .Own || core_present() { if !Loader.elevate(window, BUTTON_OFF)? { return .Refused } }
-    if installed_button(core) is .Some(p) {
+    let own = active_loader()? == .Own || core_present()
+    if own { if !Loader.elevate(window, BUTTON_OFF)? { return .Refused } }
+    let installed = installed_button(core)
+    if installed is .Some(p) {
         if !remove_plugin(p.plugins) { return NOT_DONE }
-        if p.own {
-            // Where an earlier test version kept it.
-            remove_if_empty(p.plugins)
-            let folder = loader_folder()
-            forget_core(folder)
-            remove_loader_folder(folder)
-        }
+        // Where an earlier test version kept it.
+        if p.own { remove_if_empty(p.plugins) }
+    }
+    if own || (if installed is .Some(p) { p.own } else { false }) {
+        let folder = loader_folder()
+        // The settings may no longer say where the plugin is.
+        if !remove_plugin(plugins_of(folder)) { return NOT_DONE }
+        forget_core(folder)
+        remove_loader_folder(folder)
     }
     core.with { mut c => c.button_seen = 0; c.catch_up = .None }
     if !(change_settings(core) { mut s => s.client_plugin = .None }) { return NOT_DONE }

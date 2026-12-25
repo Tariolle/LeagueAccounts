@@ -1,0 +1,34 @@
+/// Who may start a login, and what becomes of one that waits for its turn.
+namespace la
+
+fn how_it_ended() -> str needs { Hub } {
+    let code = ""
+    while Hub.hear() is .Some(news) { if move news is .LoginEnded { code: why, .. } { code = why } }
+    code
+}
+
+test "a login that waits for its turn can be cancelled, and holds off another" {
+    let world = World {}
+    provide { std.sys.MemFs, Log.Null, Hub.Test, Vault.Memory, Assets.None, std.sys.Clock.Test, Renewals.Live, std.tasks.PoolTasks, Computer(world) } {
+        let core = button_core()
+        defer { let _ = Mutex.into_inner(move core) }
+        let player = Account { account_id: "Player", name: "Player#EUW", server: "euw", region_display: "EUW", password: "dummy-password" }
+        core.with { mut c => c.accounts.list = [player.clone()] }
+        let wanted = LoginRequest { key: player.key(), tft: false, close_league: false, launch_banned: false }
+        ask_login(wanted)
+        assert Hub.login_running()
+        ask_login(wanted)
+        assert how_it_ended() == "login_busy"
+        // No worker has taken it yet.
+        Hub.cancel_login()
+        login(core, wanted)
+        assert how_it_ended() == "login_cancelled"
+        assert !Hub.login_running()
+        assert Lab.look().started.is_empty()
+        // One that can't start makes room for the next.
+        ask_login(LoginRequest { key: AccountKey { account_id: "gone", server: "euw" }, ..wanted.clone() })
+        login(core, LoginRequest { key: AccountKey { account_id: "gone", server: "euw" }, ..wanted.clone() })
+        assert how_it_ended() == "not_found"
+        assert !Hub.login_running()
+    }
+}

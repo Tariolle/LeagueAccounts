@@ -121,7 +121,7 @@ fn left_after(days: u64, elapsed: u64) -> u64 { if days > elapsed { days - elaps
 pub fn DecayObservation.last(o: DecayObservation) -> u64 { std.num.max(o.read_at, o.seen_at) }
 
 /// The decay chip's tooltip.
-pub fn Words.decay_detail(w: Words, d: Decay, left: DecayLeft, offset_s: i64) -> str {
+pub fn Words.decay_detail(w: Words, d: Decay, left: DecayLeft, zone: Zone) -> str {
     let queues: Vec<str> = []
     if left.solo is .Some(days) { queues.push(w.say_with("decay.solo", [slot("d", "$days")])) }
     if left.flex is .Some(days) { queues.push(w.say_with("decay.flex", [slot("d", "$days")])) }
@@ -130,7 +130,7 @@ pub fn Words.decay_detail(w: Words, d: Decay, left: DecayLeft, offset_s: i64) ->
     std.text.join([
         w.say_with("decay.banked", [slot("queues", std.text.join(queues, " · "))])
         w.say_with("decay.rules", [slot("diamond", w.tier("Diamond")), slot("master", w.tier("Master"))])
-        w.say_with("decay.read", [slot("date", w.date_time(seen.last(), offset_s))])
+        w.say_with("decay.read", [slot("date", w.date_time(seen.last(), zone))])
     ], "\n")
 }
 
@@ -140,7 +140,7 @@ fn past(at: Option<u64>, now: u64) -> Option<u64> {
 }
 
 /// The rank's tooltip: a warning if it may be old, then where it comes from and since when.
-pub fn Words.rank_detail(w: Words, a: Account, mode: Mode, now: u64, offset_s: i64) -> str {
+pub fn Words.rank_detail(w: Words, a: Account, mode: Mode, now: u64, zone: Zone) -> str {
     let failed = a.rank(mode).index() == TIER_ERROR
     let p = match mode { .Lol => a.rank_provenance.clone(), .Tft => a.tft_provenance.clone() } ?? RankProvenance {}
     let source_at = past(p.source_updated_at, now)
@@ -151,7 +151,7 @@ pub fn Words.rank_detail(w: Words, a: Account, mode: Mode, now: u64, offset_s: i
     else if p.error.is_some() || failed { if !failed { lines.push(w.say("rank.error")) } }
     else if stale { lines.push(w.say("rank.stale")) }
     if !p.source.is_empty() { lines.push(p.source.clone()) }
-    if source_at is .Some(at) { lines.push(w.say_with("rank.asOf", [slot("date", w.date_time(at, offset_s))])) }
-    if past(p.fetched_at, now) is .Some(at) { lines.push(w.say_with("rank.checked", [slot("date", w.date_time(at, offset_s))])) }
+    if source_at is .Some(at) { lines.push(w.say_with("rank.asOf", [slot("date", w.date_time(at, zone))])) }
+    if past(p.fetched_at, now) is .Some(at) { lines.push(w.say_with("rank.checked", [slot("date", w.date_time(at, zone))])) }
     std.text.join(lines, "\n")
 }

@@ -410,6 +410,8 @@ priv struct LogState {
     bytes: u64
     max_bytes: u64
     healthy: bool
+    /// The next line starts a file.
+    fresh: bool
 }
 
 /// One file per start of the app, split at `max_bytes`; the newest 20 are kept.
@@ -430,8 +432,7 @@ pub fn log_session(now_ms: u64, process: u64) -> str {
 
 priv fn open_log(folder: str, session: str, max_bytes: u64) -> Shared<Mutex<LogState>> needs { std.sys.Fs } {
     let healthy = try { std.sys.Fs.make_dir_all(folder)?; true } catch { std.sys.IoError { .. } => false }
-    prune_logs(folder)
-    Shared.new_mutex(LogState { folder: folder.clone(), session: session.clone(), segment: 0, bytes: 0, max_bytes, healthy })
+    Shared.new_mutex(LogState { folder: folder.clone(), session: session.clone(), segment: 0, bytes: 0, max_bytes, healthy, fresh: true })
 }
 
 priv fn log_line(event: Event, reason: Reason) -> str needs { std.sys.Clock } {
@@ -442,11 +443,13 @@ priv fn LogState.append(mut s: LogState, line: str) needs { std.sys.Fs } {
     if s.bytes > 0 && s.bytes + line.len() > s.max_bytes {
         s.segment += 1
         s.bytes = 0
-        prune_logs(s.folder)
+        s.fresh = true
     }
     let path = std.path.join(s.folder, "${s.session}-${zero_pad(s.segment, 6)}.log")
     s.healthy = try { append_text(path, line)?; true } catch { std.sys.IoError { .. } => false }
     s.bytes += line.len()
+    // With the new file among them, or one too many would stay.
+    if s.fresh { s.fresh = false; prune_logs(s.folder) }
 }
 
 priv fn append_text(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {

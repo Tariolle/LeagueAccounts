@@ -103,9 +103,9 @@ pub fn Words.standing(w: Words, saved: str) -> str {
     "${w.tier(tier)}${value[end..]}"
 }
 
-/// A date and time as the language writes them. `offset_s` is Windows' distance from UTC.
-pub fn Words.date_time(w: Words, at_ms: u64, offset_s: i64) -> str {
-    let when = std.time.at_offset(std.time.Timestamp { ns: at_ms.to_i64() * 1_000_000 }, offset_s)
+/// A date and time as the language writes them, by the clock of `zone` on that day.
+pub fn Words.date_time(w: Words, at_ms: u64, zone: Zone) -> str {
+    let when = std.time.at_offset(std.time.Timestamp { ns: at_ms.to_i64() * 1_000_000 }, zone.offset_at(at_ms.to_i64() / 1000))
     let fields = std.time.format_civil(when, "%Y %m %d %H %M").split(" ")
     let (year, month, day, hour, minute) = (fields[0].clone(), number(fields[1]), number(fields[2]), number(fields[3]), fields[4].clone())
     let name = month_name(w.lang, month)

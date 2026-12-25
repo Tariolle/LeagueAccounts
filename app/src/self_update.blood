@@ -199,6 +199,30 @@ test "an update that can't be installed leaves everything as it was" {
     }
 }
 
+test "an update that fails after the program was moved puts it back" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        std.sys.Clock.sleep(std.time.millis((ROLLBACK_MS * 3).to_i64()))
+        let works = Receipt { target_version: "4.0.0", installed_at_ms: now_ms() - ROLLBACK_MS * 2, healthy: true }
+        // A folder stands for the program, and the download is inside: it leaves with the program,
+        // so that only the last step fails.
+        let p = InstallPaths { exe: "/data/app", staged: "/data/app/new", old: "/data/app.old", receipt: "/data/receipt.json" }
+        for (has_old, receipt) in [(false, Option<Receipt>.None), (false, .Some(works.clone())), (true, .Some(works.clone()))] {
+            std.sys.Fs.remove_tree("/data")?
+            std.sys.Fs.make_dir_all(p.exe)?
+            std.sys.Fs.write(p.staged, bytes_of("new"))?
+            if has_old { std.sys.Fs.write(p.old, bytes_of("rollback"))? }
+            if receipt is .Some(r) { r.save(p.receipt)? }
+            let done = try { swap(p, "9.9.9")?; true } catch { std.sys.IoError { .. } => false }
+            assert !done
+            assert std.sys.Fs.read_text(p.staged)? == "new"
+            assert there(p.old) == has_old
+            if has_old { assert std.sys.Fs.read_text(p.old)? == "rollback" }
+            assert !there("${p.old}.spare")
+            assert Receipt.read(p.receipt) == receipt
+        }
+    }
+}
+
 test "only what an update no longer needs is removed" {
     provide { std.sys.MemFs, std.sys.Clock.Test } {
         std.sys.Clock.sleep(std.time.millis((ROLLBACK_MS * 3).to_i64()))

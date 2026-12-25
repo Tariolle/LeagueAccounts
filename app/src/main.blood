@@ -21,11 +21,14 @@ pub fn main() -> u8 {
         let previous = previous_process(args)
         if previous is .Some(process) { let _ = la.win.wait_for_exit(process, 30_000) }
         if !la.win.only_copy(at_startup) { return 0 }
-        let roaming = std.sys.Env.var_non_empty("APPDATA") ?? "."
+        let folders = read_folders()
+        // Without a folder of the user's own, accounts would be read and written wherever the app
+        // happened to be started.
+        let .Some(roaming) = folders.lookup("APPDATA") else { return 1 }
         let folder = "$roaming\\LeagueAccounts"
         let program = (try std.sys.Process.self_path()).ok() ?? ""
         let session = log_session(now_ms(), std.sys.Process.pid().to_u64())
-        provide { Log.File("$folder\\logs", session, MAX_LOG_BYTES), Vault.Windows, Http.Windows, Renewals.Live, Hub.Windows, Pc.Windows(read_folders()), Loader.Windows(program.clone()), Eyes.Windows } {
+        provide { Log.File("$folder\\logs", session, MAX_LOG_BYTES), Vault.Windows, Http.Windows, Renewals.Live, Hub.Windows, Pc.Windows(folders), Loader.Windows(program.clone()), Eyes.Windows } {
             provide { Assets.Program, ui.WindowHost, ui.desktop.Host.Live, std.tasks.PoolTasks } {
                 Log.record(.SessionStarted, .None)
                 let paths = InstallPaths.of(program)
@@ -64,7 +67,8 @@ fn start(folder: str, program: str, at_startup: bool, minimized: bool) -> (u8, O
     let chosen = Lang.of_code(settings.ui_language)
     let lang = chosen ?? Lang.of_system(la.win.system_language())
     la.app.speak(mut state, lang)
-    state.offset_s = la.win.utc_offset_s()
+    state.zone = la.win.time_zone()
+    state.still = !la.win.animated()
     if chosen.is_none() { state.draft.language = lang; state.dialogs.push(.Welcome) }
     if !Log.healthy() { state.toast(.Info, state.say("toast.noLogging"), state.say("toast.noLoggingText")) }
     let hidden = at_startup && settings.start_minimized
@@ -105,8 +109,8 @@ fn start(folder: str, program: str, at_startup: bool, minimized: bool) -> (u8, O
 
 /// Puts the fonts where Windows can open them, and names them for the window.
 fn fonts(chinese: bool) -> ui.app.FontSet needs { Assets, std.sys.Fs, std.sys.Env } {
-    let local = std.sys.Env.var_non_empty("LOCALAPPDATA") ?? "."
-    let folder = "$local\\LeagueAccounts\\fonts\\$VERSION"
+    let folders = read_folders()
+    let folder = "${folders.lookup("LOCALAPPDATA") ?? folders.lookup("APPDATA") ?? ""}\\LeagueAccounts\\fonts\\$VERSION"
     let set = ui.app.FontSet.new()
     try { std.sys.Fs.make_dir_all(folder)? } catch { std.sys.IoError { .. } => () }
     for (face, file) in la.view.font_files(chinese) {
@@ -120,6 +124,10 @@ fn fonts(chinese: bool) -> ui.app.FontSet needs { Assets, std.sys.Fs, std.sys.En
     }
     set
 }
+
+/// How often a window lost its pictures because the graphics card was reset. app/patches/pictures.patch
+/// makes the interface library answer this for picture 0, which doesn't exist.
+fn lost_pictures(window: u64) -> u64 needs { ui.WindowHost } { if window == 0 { 0 } else { ui.WindowHost.release_image(window, 0) } }
 
 /// This program's own window, among those of the same kind.
 fn own_window(name: str) -> u64 needs { la.win.User, la.win.Mem, std.sys.Process } {
@@ -145,6 +153,8 @@ struct PanelWindow {
     mode: la.Mode = .Lol
     scale: f64 = 0.0
     at: Option<la.win.Rect> = .None
+    /// How often its pictures were lost.
+    resets: u64 = 0
 }
 
 /// Puts the panel against the dialog, or takes it away. It gets its place and size while it is
@@ -152,6 +162,8 @@ struct PanelWindow {
 fn PanelWindow.follow(mut p: PanelWindow, mut r: ui.app.Runner<u64, la.view.Msg>, mut s: la.view.State) needs { Assets, la.win.User, la.win.Mem, ui.WindowHost, std.sys.Process } {
     if r.window(PANEL) is .None { p = PanelWindow {}; s.panel.ready = false; s.panel.art = la.view.Art.new(); return }
     if p.window == 0 { p.window = own_window(la.win.PANEL_TITLE); if p.window == 0 { return } }
+    let resets = lost_pictures(r.window_handle(PANEL))
+    if resets != p.resets { p.resets = resets; s.panel.ready = false; s.panel.art = la.view.Art.new() }
     let .Some(dialog) = s.panel.dialog else { p.hide(); return }
     if p.scale != dialog.scale || p.mode != s.mode || !s.panel.ready {
         p.scale = dialog.scale
@@ -190,12 +202,14 @@ fn window(mut state: la.view.State, prefs: str, opening: Opening) -> (u8, Option
     let (ready, tray): (bool, bool) = (false, false)
     let drawn_at: f32 = 0.0
     let panel = PanelWindow {}
+    // Read again every minute: both can be changed while the app runs.
+    let (read_at, resets): (u64, u64) = (state.now, 0)
     // The window opens hidden, where nothing happens: without this the first turn waits two
     // seconds for an event.
     r.wake_now()
     while !desk.quit {
         let shown = desk.shown
-        let moving = shown && (state.refreshing || !state.pending.is_empty() || state.login.is_some())
+        let moving = shown && !state.still && (state.refreshing || !state.pending.is_empty() || state.login.is_some())
         let counting = shown && !state.refreshing && state.settings.next_refresh_at().is_some() && la.win.User.is_iconic(desk.window) == 0
         let waiting = shown && (desk.hide_at > 0 || !state.toasts.is_empty() || state.tip.is_some())
         let (near, tall, leaving) = (state.panel.near || state.panel.pinned, state.panel_height(), state.panel.leaves_at != 0)
@@ -226,9 +240,10 @@ fn window(mut state: la.view.State, prefs: str, opening: Opening) -> (u8, Option
                 if moving { sh.every("spin", FRAME, .Tick) } else if waiting { sh.every("wait", std.time.millis(100), .Tick) }
             },
             { id, s, v => if id == PANEL { la.view.draw_panel(s, mut v) } else { la.view.draw(s, mut v) } },
-            { s, move m, _c => s.update(move m) })
+            { s, move m, c => s.answer(move m, mut c) })
         if !going { break }
         state.now = now_ms()
+        if state.now >= read_at + 60_000 { read_at = state.now; state.zone = la.win.time_zone(); state.still = !la.win.animated() }
         if desk.window == 0 {
             desk.window = own_window(la.win.WINDOW_TITLE)
             if desk.window == 0 { return (1, .None) }
@@ -272,6 +287,9 @@ fn window(mut state: la.view.State, prefs: str, opening: Opening) -> (u8, Option
         if r.window(WINDOW) is .Some(info) {
             state.width = info.w
             let scale = (la.win.pixels(desk.window)).to_f32()
+            // Windows restarted the graphics card's driver: every picture on it is gone.
+            let now_resets = lost_pictures(r.window_handle(WINDOW))
+            if now_resets != resets { resets = now_resets; drawn_at = 0.0; state.art = la.view.Art.new() }
             if scale != drawn_at {
                 drawn_at = scale
                 let _ = r.with_window(WINDOW) { w => state.art.release(mut w); let _: Option<()> = try state.art.load(mut w, scale) }
@@ -301,6 +319,7 @@ fn window(mut state: la.view.State, prefs: str, opening: Opening) -> (u8, Option
         if desk.raise && shown { desk.raise = false; la.win.bring_up(desk.window) }
     }
     if desk.window != 0 {
+        la.win.closing(desk.window)
         let _ = la.win.tray(desk.window, false)
         let _ = la.win.User.show(desk.window, 0)
         Hub.window_is(0)
