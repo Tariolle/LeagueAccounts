@@ -50,7 +50,12 @@ jobs:
         shell: pwsh
         run: |
           npm ci
-          npm test
+          npm test | Tee-Object -Variable lines
+          if ($LASTEXITCODE) {
+            $why = ($lines | Select-String '^\s*(not ok|error:|expected:|actual:|\+ |- )' | Select-Object -First 25) -join '%0A'
+            "::error title=scripts::$why"
+            exit 1
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: LeagueAccounts-blood

@@ -117,8 +117,10 @@ test("League client plugin", { timeout: 60000 }, async t => {
       assert.deepEqual(errors, []);
     });
     await t.test("shows the app's own starting screen in place of the library's", async () => {
-      const look = async (text, late) => {
+      const look = async (text, late, motion = "no-preference") => {
         const page = await browser.newPage();
+        // GitHub's Windows machines ask for less movement.
+        await page.emulateMediaFeatures([{ name: "prefers-reduced-motion", value: motion }]);
         const errors = [];
         page.on("pageerror", error => errors.push(error.message));
         await page.setContent("<style>body { margin: 0; } #index_loading_div_1 { position: fixed; inset: 0; }</style>");
@@ -143,6 +145,7 @@ test("League client plugin", { timeout: 60000 }, async t => {
       const ours = { before: "", after: "", intros: 1, moves: ["opacity", "transform"] };
       assert.deepEqual(await look(script, false), ours);
       assert.deepEqual(await look(script, true), ours);
+      assert.deepEqual(await look(script, false, "reduce"), { ...ours, moves: [] });
       // Someone's own Rose or Pengu Loader keeps its screen.
       const theirs = await look(script.replace("const OWN = true", "const OWN = false"), false);
       assert.deepEqual([theirs.after, theirs.intros], ['"Rose"', 0]);
