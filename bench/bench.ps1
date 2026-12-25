@@ -8,6 +8,9 @@
   read or changed. No rank refresh is due and update checks are off, so nothing is
   downloaded. Processes the app starts (WebView2) are counted with it.
 
+  Windows counts a process's CPU time in steps of about 16 ms and can miss work
+  shorter than that, so idle work is also given in processor cycles, which are exact.
+
   Run it once per build, on the same PC, with the same power plan and no other
   copy of League Accounts open. It never closes a copy it did not start.
 
@@ -45,6 +48,16 @@ public static class Win {
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr window, out Rect rect);
     [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr window, uint message, IntPtr w, IntPtr l);
     [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr context);
+    [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
+    [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
+    [DllImport("kernel32.dll")] static extern bool QueryProcessCycleTime(IntPtr process, out ulong cycles);
+    public static ulong Cycles(uint pid) {
+        IntPtr process = OpenProcess(0x1000, false, pid);
+        if (process == IntPtr.Zero) return 0;
+        ulong cycles; QueryProcessCycleTime(process, out cycles);
+        CloseHandle(process);
+        return cycles;
+    }
     // The app's large visible window; zero until it is on screen.
     public static IntPtr FindMain(uint owner) {
         IntPtr found = IntPtr.Zero;
@@ -80,9 +93,10 @@ function Get-Tree([int] $Root) {
 
 function Get-Usage([int] $Root) {
     $ids = @(Get-Tree $Root)
-    $cpu = 0.0
+    $cpu = 0.0; $cycles = 0.0
     foreach ($id in $ids) {
         $process = Get-Process -Id $id -ErrorAction SilentlyContinue
+        $cycles += [Win]::Cycles([uint32] $id)
         if ($process) { $cpu += $process.TotalProcessorTime.TotalMilliseconds }
     }
     # The private working set is what Task Manager's Memory column shows.
@@ -91,6 +105,7 @@ function Get-Usage([int] $Root) {
     [pscustomobject]@{
         processes = $ids.Count
         cpuMs = $cpu
+        cycles = $cycles
         privateWorkingSetMb = ($rows | Measure-Object WorkingSetPrivate -Sum).Sum / 1MB
         committedMb = ($rows | Measure-Object PrivateBytes -Sum).Sum / 1MB
     }
@@ -111,6 +126,20 @@ function Get-Colors([IntPtr] $Window) {
             for ($x = 8; $x -lt $width; $x += 24) { [void] $seen.Add($bitmap.GetPixel($x, $y).ToArgb()) }
         }
         $seen.Count
+    } finally { $graphics.Dispose(); $bitmap.Dispose() }
+}
+
+# The top of the window, which holds the countdown, as text to compare.
+function Get-Header([IntPtr] $Window) {
+    $r = New-Object Win+Rect
+    if (-not [Win]::GetWindowRect($Window, [ref] $r)) { return '' }
+    $bitmap = [Drawing.Bitmap]::new($r.Right - $r.Left, 200)
+    $graphics = [Drawing.Graphics]::FromImage($bitmap)
+    $bytes = [IO.MemoryStream]::new()
+    try {
+        $graphics.CopyFromScreen($r.Left, $r.Top, 0, 0, $bitmap.Size)
+        $bitmap.Save($bytes, [Drawing.Imaging.ImageFormat]::Bmp)
+        (Get-FileHash -InputStream ([IO.MemoryStream]::new($bytes.ToArray()))).Hash
     } finally { $graphics.Dispose(); $bitmap.Dispose() }
 }
 
@@ -172,6 +201,9 @@ try {
             $settled = Get-Usage $app.Id
             Start-Sleep -Seconds $IdleSeconds
             $idle = Get-Usage $app.Id
+            # With the countdown, each picture must differ from the one before; without it, none.
+            $headers = foreach ($n in 1..5) { Get-Header $window; Start-Sleep -Milliseconds 1200 }
+            $changes = @(1..4 | Where-Object { $headers[$_] -ne $headers[$_ - 1] }).Count
             # Closing the window keeps the app in the notification area.
             [void][Win]::PostMessage($window, 0x10, [IntPtr]::Zero, [IntPtr]::Zero)
             Start-Sleep -Seconds $SettleSeconds
@@ -182,8 +214,10 @@ try {
                 run = $run; windowMs = $shown; interfaceMs = $drawn; colors = $colors
                 startCpuMs = $settled.cpuMs
                 openIdleCpuPercent = 100 * ($idle.cpuMs - $settled.cpuMs) / ($IdleSeconds * 1000)
+                openIdleMegacyclesPerSecond = ($idle.cycles - $settled.cycles) / $IdleSeconds / 1e6; headerChangesOf4 = $changes
                 openPrivateWorkingSetMb = $idle.privateWorkingSetMb; openCommittedMb = $idle.committedMb; openProcesses = $idle.processes
                 hiddenIdleCpuPercent = 100 * ($hidden.cpuMs - $hiddenStart.cpuMs) / ($IdleSeconds * 1000)
+                hiddenIdleMegacyclesPerSecond = ($hidden.cycles - $hiddenStart.cycles) / $IdleSeconds / 1e6
                 hiddenPrivateWorkingSetMb = $hidden.privateWorkingSetMb; hiddenCommittedMb = $hidden.committedMb
                 stillRunningWhenHidden = -not $app.HasExited
             }
@@ -200,8 +234,8 @@ try {
     Remove-Item -Recurse -Force $root -ErrorAction SilentlyContinue
 }
 
-$names = 'windowMs', 'interfaceMs', 'startCpuMs', 'openIdleCpuPercent', 'openPrivateWorkingSetMb', 'openCommittedMb', 'openProcesses',
-    'hiddenIdleCpuPercent', 'hiddenPrivateWorkingSetMb', 'hiddenCommittedMb'
+$names = 'windowMs', 'interfaceMs', 'startCpuMs', 'openIdleCpuPercent', 'openIdleMegacyclesPerSecond', 'headerChangesOf4', 'openPrivateWorkingSetMb', 'openCommittedMb', 'openProcesses',
+    'hiddenIdleCpuPercent', 'hiddenIdleMegacyclesPerSecond', 'hiddenPrivateWorkingSetMb', 'hiddenCommittedMb'
 $median = [ordered]@{}
 foreach ($name in $names) { $median[$name] = Get-Median $results.$name }
 $os = Get-CimInstance Win32_OperatingSystem
@@ -211,6 +245,7 @@ $report = [ordered]@{
     sha256 = (Get-FileHash $Exe -Algorithm SHA256).Hash
     pc = [ordered]@{
         cpu = (Get-CimInstance Win32_Processor | Select-Object -First 1).Name.Trim()
+        cpuMhz = (Get-CimInstance Win32_Processor | Select-Object -First 1).MaxClockSpeed
         gpu = @((Get-CimInstance Win32_VideoController).Name)
         memoryGb = [math]::Round($os.TotalVisibleMemorySize / 1MB, 1)
         windows = "$($os.Caption) $($os.BuildNumber)"
