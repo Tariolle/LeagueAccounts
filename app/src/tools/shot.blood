@@ -10,6 +10,32 @@ fn scene(name: str, mut s: la.view.State) {
     if name == "hover" { s.selected = .Some(s.accounts[0].key()) }
     if name == "pending" { s.refreshing = true; s.refresh_total = 11; s.refresh_done = 3; for a in s.accounts { let _ = s.pending.insert(a.key()) } }
     if name == "empty" { s.accounts = [] }
+    if name == "menu" { s.selected = .Some(s.accounts[6].key()); s.popup = .Some(la.view.Popup { what: .Menu { key: s.accounts[6].key() }, at: ui.Rect { x: 485.0, y: 227.0, w: 0.0, h: 0.0 } }) }
+    if name == "servers" { s.popup = .Some(la.view.Popup { what: .Servers, at: ui.Rect { x: 376.0, y: 78.0, w: 97.0, h: 34.0 } }) }
+    if name == "tip" { s.tip = .Some(la.view.Tip { id: ui.NO_KEY, text: "Decay in 2 days\nPlay a ranked game before 27 December.", at: ui.Rect { x: 408.0, y: 210.0, w: 77.0, h: 15.0 }, since: 0, shown: true }) }
+    if name == "restart" { s.update = la.view.UpdateView { phase: .Ready, version: "3.1.0" } }
+    if name == "update" { s.update = la.view.UpdateView { phase: .Downloading, version: "3.1.0", received: 8_000_000, total: 21_000_000 } }
+    if name == "toasts" { s.toast(.Success, "Password copied", "It leaves the clipboard in 30 seconds."); s.toast(.Error, "Login failed", "") }
+    if name == "settings" { s.dialogs.push(.Settings) }
+    if name == "delete" { s.dialogs.push(.Delete { key: s.accounts[0].key() }) }
+    if name == "edit" { s.update(.Edit { key: s.accounts[0].key() }) }
+    if name == "plugin" { s.dialogs.push(.PluginOffer { offer: true }) }
+    if name == "keys" { s.dialogs.push(.Shortcuts) }
+    if name == "export" { s.dialogs.push(.Export) }
+    if name == "home" { s.dialogs.push(.HomeFix { previous: "" }) }
+    if name == "welcome" { s.dialogs.push(.Welcome) }
+    if name == "add" { s.update(.OpenAdd) }
+    if name == "many" { s.update(.OpenAdd); s.update(.AddTab { many: true }) }
+    if name == "login" || name == "done" || name == "failed" {
+        s.show_login(s.accounts[0].key(), false, false)
+        if s.login is .Some(l) {
+            let l = l.clone()
+            l.reach(.SignIn, s.words)
+            if name == "done" { l.end(.Success, s.say("login.success"), "", false) }
+            if name == "failed" { l.end(.Error, s.say("login.failed"), "The Riot Client did not answer.", true) }
+            s.login = .Some(l)
+        }
+    }
 }
 
 fn turn(mut r: ui.app.Runner<u64, la.view.Msg>, mut state: la.view.State) needs { ui.WindowHost } {
@@ -43,6 +69,7 @@ fn shoot(assets: str, out: str, name: str, lang: la.Lang, scale: u64) needs { ui
     }
     let late = state.late_art()
     let _ = r.with_window(1) { w => let _: Option<bool> = try state.art.load_late(mut w, late.0, late.1, scale.to_f64().to_f32()) }
+    let _ = r.with_window(1) { w => let _: Option<()> = try state.art.animate(mut w, 100) }
     r.invalidate_all()
     turn(mut r, mut state)
     let _ = r.with_window(1) { w => let _ = w.screenshot("$out/$name.png") }

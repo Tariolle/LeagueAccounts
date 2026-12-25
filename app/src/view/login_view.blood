@@ -1,0 +1,120 @@
+/// The sign-in screen.
+namespace la.view
+
+fn step_name(step: Step) -> str {
+    match step {
+        .CloseLeague => "login.step.closeLeague"
+        .OpenClient => "login.step.openClient"
+        .SignOut => "login.step.signOut"
+        .SignIn => "login.step.signIn"
+        .Verification => "login.step.verification"
+        .Focus => "login.step.focusPrevious"
+        .Type => "login.step.type"
+        .LaunchGame => "login.step.launchGame"
+        .Updating => "login.step.updating"
+        .Retrying => "login.step.retrying"
+        .Done => "login.step.done"
+    }
+}
+
+/// "4:05" or "1:02:03".
+fn remaining(ms: u64) -> str {
+    let total = std.num.max((ms + 500) / 1000, 1)
+    let (h, m, sec) = (total / 3600, total % 3600 / 60, la.zero_pad(total % 60, 2))
+    if h > 0 { "$h:${la.zero_pad(m, 2)}:$sec" } else { "$m:$sec" }
+}
+
+fn login_screen(mut v: ui.View<Msg>, s: State, l: Login, size: ui.Size) {
+    cover(mut v, "login", TITLE_BAR, rgb(NIGHT), .Nothing, |mut v| login_body(mut v, s, l, size))
+}
+
+fn login_body(mut v: ui.View<Msg>, s: State, l: Login, size: ui.Size) {
+    let low = size.h <= 730.0
+    let account = s.account(l.key)
+    let title_color = match l.ending { .Some(.Success) => 0xBDE6D6, .Some(.Error) => 0xFF8A8A, _ => CREAM }
+    let room = ui.Size { w: size.w, h: size.h - TITLE_BAR }
+    backdrop(mut v, s, "backgrounds/collection.jpg", room)
+    v.rect("veil", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(veil(0x061019, 0.92)) }) })
+    v.col("stage-place", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, pad: ui.Insets.all(30.0) }, |mut v| {
+        v.col("stage", ui.Box { w: .Fixed { pt: std.num.min(820.0, size.w - 60.0) }, h: .Hug, align: .Center, gap: if low { 22.0 } else { 34.0 }, style: v.style(ui.Style { fade_enter: true }) }, |mut v| {
+            v.col("who", ui.Box { w: .Fill, h: .Hug, align: .Center }, |mut v| {
+                v.col("orbit", ui.Box { w: .Fixed { pt: 340.0 }, h: .Fixed { pt: if low { 160.0 } else { 230.0 } }, align: .Center, justify: .Center }, |mut v| {
+                    if l.ending.is_none() {
+                        let part: f32 = if low { 0.733 } else { 1.0 }
+                        picture(mut v, s, "loader", LOADER, 260.0 * part, 132.0 * part)
+                    } else if account is .Some(a) {
+                        let part: f32 = if low { 0.724 } else { 1.0 }
+                        let tier = std.num.min(a.rank(s.mode).index(), la.UNRANKED)
+                        picture(mut v, s, "crest", crest_name(tier, LOGIN_CREST), LOGIN_CREST.0.to_f32() * part, LOGIN_CREST.1.to_f32() * part)
+                    }
+                })
+                gap_h(mut v, "orbit-gap", 10.0)
+                line(mut v, "title", s.caps(l.title), 30.0, TITLE, rgb(title_color))
+                gap_h(mut v, "title-gap", 6.0)
+                line(mut v, "account", if account is .Some(a) { label(a) } else { l.key.account_id.clone() }, 16.0, BODY, rgb(0xBFAC83))
+            })
+            v.col("details", ui.Box { w: .Fill, h: .Hug, align: .Center }, |mut v| {
+                steps(mut v, s, l, std.num.min(820.0, size.w - 60.0))
+                if l.percent is .Some(percent) {
+                    gap_h(mut v, "percent-gap", 18.0)
+                    line(mut v, "percent", s.words.say_with("login.update.percent", [la.slot("percent", "$percent")]), 14.0, BODY, rgb(GOLD))
+                    if l.remaining_ms > 0 { gap_h(mut v, "left-gap", 2.0); line(mut v, "left", s.words.say_with("login.update.remaining", [la.slot("time", remaining(l.remaining_ms))]), 13.0, BODY, rgb(0xA1AFB4)) }
+                }
+                if !l.message.is_empty() {
+                    gap_h(mut v, "message-gap", 16.0)
+                    let style = v.style(ui.Style { font: ui.Font.aligned(13.0, PROSE, .Center), color: .Some(rgb(0xA1AFB4)) })
+                    v.text_box("message", l.message, .Fixed { pt: 520.0 }, .Hug, style)
+                }
+                gap_h(mut v, "actions-gap", 26.0)
+                v.row("actions", ui.Box { w: .Hug, h: .Hug, gap: 10.0 }, |mut v| {
+                    if l.ending.is_none() {
+                        button(mut v, s, "cancel", s.say("common.cancel"), ButtonSpec { h: 38.0, pad: 17.0, enabled: !l.cancelling }, .CancelLogin)
+                    } else {
+                        if l.retry { button(mut v, s, "retry", s.say("load.retry"), ButtonSpec { look: .Primary, h: 38.0, pad: 18.0 }, .RetryLogin) }
+                        button(mut v, s, "close", s.say("common.close"), ButtonSpec { look: .Primary, h: 38.0, pad: 18.0 }, .CloseLogin)
+                    }
+                })
+            })
+        })
+    })
+}
+
+/// The steps as a track of nodes, lit as far as the sign-in got.
+fn steps(mut v: ui.View<Msg>, s: State, l: Login, width: f32) {
+    let count = l.steps.len()
+    if count == 0 { return }
+    let w = width / count.to_f32()
+    v.stack("steps", ui.Box { w: .Fixed { pt: width }, h: .Hug }, |mut v| {
+        v.row("track", ui.Box { w: .Fill, h: .Fixed { pt: 24.0 }, align: .Center, pad: ui.Insets.xy(w / 2.0 + 20.0, 0.0), gap: 40.0 }, |mut v| {
+            for i in 1..count {
+                let state = l.steps[i].1
+                let style = match state {
+                    .Waiting => ui.Style { bg: .Some(rgba(GOLD, 0.15)) }
+                    .Failed => ui.Style { gradient: .Some(ui.Gradient { from: rgb(BRONZE), to: rgb(0xA83A3C) }) }
+                    _ => ui.Style { gradient: .Some(ui.Gradient { from: rgb(BRONZE), to: rgb(GOLD) }) }
+                }
+                v.rect("part-$i", ui.Box { w: .Fixed { pt: w - 40.0 }, h: .Fixed { pt: 2.0 }, style: v.style(style) })
+            }
+        })
+        v.row("nodes", ui.Box { w: .Fill, h: .Hug }, |mut v| {
+            for i in 0..count {
+                let (step, state) = l.steps[i]
+                let name = if step == .LaunchGame && l.updating { "login.step.updating" } else { step_name(step) }
+                let ink = match state { .Waiting => 0x7C8D98, .Active => CREAM, .Done => MUTED, .Failed => 0xF48B8B }
+                v.col("step-$i", ui.Box { w: .Fixed { pt: w }, h: .Hug, align: .Center, gap: 12.0, pad: ui.Insets.xy(8.0, 0.0) }, |mut v| {
+                    let ring = match state { .Done => rgb(GOLD), .Failed => rgb(0xE05252), .Active => ui.Color.clear(), .Waiting => rgb(0x493A1F) }
+                    let node = v.style(ui.Style { radius: 12.0, border_w: 1.0, border: .Some(ring), bg: .Some(if state == .Active { ui.Color.clear() } else if state == .Failed { rgb(0x1B0A0E) } else { rgb(VOID) }) })
+                    v.col("node", ui.Box { w: .Fixed { pt: 24.0 }, h: .Fixed { pt: 24.0 }, align: .Center, justify: .Center, style: node }, |mut v| {
+                        match state {
+                            .Active => spinner(mut v, s, "ring", 24.0)
+                            .Done => icon(mut v, s, "check", "check", 13, .Gold)
+                            .Failed => icon(mut v, s, "cross", "control-close", 13, .Danger)
+                            .Waiting => {}
+                        }
+                    })
+                    v.text_box("name", s.say(name), .Fill, .Hug, v.style(ui.Style { font: ui.Font.aligned(13.0, PROSE, .Center), color: .Some(rgb(ink)) }))
+                })
+            }
+        })
+    })
+}

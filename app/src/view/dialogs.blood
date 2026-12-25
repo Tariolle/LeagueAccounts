@@ -1,0 +1,462 @@
+/// The dialogs, and the panel that adds accounts.
+namespace la.view
+
+/// Text with its markup taken out: some translations carry a little HTML.
+pub fn plain(text: str) -> str {
+    let out = ""
+    let inside = false
+    for c in text.chars() {
+        if c == '<' { inside = true } else if c == '>' { inside = false } else if !inside { out.push_char(c) }
+    }
+    out.replace("&nbsp;", " ")
+}
+
+fn home_fix_body(mut v: ui.View<Msg>, s: State) {
+    for (key, text) in [("body", "locale.fixBody"), ("partial", "locale.fixPartial"), ("plugin", "locale.fixPlugin")] { hint(mut v, key, plain(s.say(text))) }
+    v.row("links", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }, |mut v| {
+        button(mut v, s, "pengu", s.say("locale.fixPengu"), ButtonSpec { w: .Fill, h: 30.0, size: 11.0 }, .Do { work: .OpenUrl { url: "https://pengu.lol" } })
+        button(mut v, s, "author", s.say("locale.fixAuthor"), ButtonSpec { w: .Fill, h: 30.0, size: 11.0 }, .Do { work: .OpenUrl { url: "https://space.bilibili.com/230327779" } })
+    })
+    v.col("choices", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 10.0, pad: ui.Insets.xy(0.0, 4.0) }, |mut v| {
+        button(mut v, s, "malaysia", s.say("locale.fixZhMy"), ButtonSpec { look: .Primary, w: .Fixed { pt: 240.0 }, h: 34.0 }, .Submit)
+        button(mut v, s, "taiwan", s.say("locale.fixZhTw"), ButtonSpec { docked: true, w: .Fixed { pt: 240.0 }, h: 34.0 }, .Alternative)
+        button(mut v, s, "keep", s.say("locale.keepZhCn"), ButtonSpec { docked: true, w: .Fixed { pt: 240.0 }, h: 34.0 }, .KeepLocale)
+    })
+}
+
+fn delete_body(mut v: ui.View<Msg>, s: State, key: la.AccountKey) {
+    if s.account(key) is .Some(a) {
+        let style = v.style(ui.Style { bg: .Some(rgb(0x01070E)), border_w: 1.0, border: .Some(rgb(0x233039)) })
+        v.row("who", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 14.0, style, pad: ui.Insets.xy(14.0, 12.0) }, |mut v| {
+            crest(mut v, s, a, LIST_CREST, 48.0)
+            v.col("text", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }, |mut v| {
+                line(mut v, "name", label(a), 14.0, STRONG, rgb(CREAM))
+                line(mut v, "id", "${a.account_id} · ${a.region_display}", 12.0, BODY, rgb(0xA1AFB4))
+            })
+        })
+    }
+    hint(mut v, "note", s.say("delete.hint"))
+}
+
+fn dialog(mut v: ui.View<Msg>, s: State, index: u64, d: Dialog, size: ui.Size) {
+    let cancel = s.say("common.cancel")
+    match d {
+        .Welcome => window(mut v, s, index, size, s.say("welcome.title"), 460.0, [("ok", s.say("common.ok"), .Primary, .Submit)], |mut v| {
+            hint(mut v, "text", s.say("welcome.text"))
+            if s.words.lang != .En {
+                v.row("english", ui.Box { w: .Fill, h: .Hug, gap: 9.0 }, |mut v| {
+                    v.rect("bar", ui.Box { w: .Fixed { pt: 2.0 }, h: .Fixed { pt: 18.0 }, style: v.style(ui.Style { bg: .Some(rgb(0x3B4547)) }) })
+                    prose(mut v, "text", "Choose the interface language. You can change it later in Settings.", 12.0, rgb(0x64727B))
+                })
+            }
+            labelled(mut v, "language", s.say("settings.language"), "", |mut v| select(mut v, s, "list", SelectSpec { what: .Language, w: .Fill, h: 42.0 }))
+        })
+        .Edit { key } => {
+            let vietnam = key.server == "vn"
+            window(mut v, s, index, size, s.say("edit.title"), 460.0, [("no", cancel, .Plain, .Cancel), ("yes", s.say("common.save"), .Primary, .Submit)], |mut v| {
+                form_error(mut v, s)
+                labelled(mut v, "name", s.say("edit.riotId"), s.say("add.optional"), |mut v| boxed(mut v, s, .Name, s.form.name, s.say("add.riotIdPh"), false))
+                labelled(mut v, "description", s.say("edit.description"), "", |mut v| boxed(mut v, s, .Description, s.form.description, s.say("edit.descriptionPh"), false))
+                labelled(mut v, "locale", s.say("edit.locale"), "", |mut v| select(mut v, s, "list", SelectSpec { what: .FormLocale, w: .Fill, h: 42.0 }))
+                labelled(mut v, "password", s.say("edit.password"), "", |mut v| boxed(mut v, s, .Password, s.form.password, s.say("edit.passwordPh"), false))
+                if vietnam { toggle(mut v, s, "skip", s.form.skip_profile, true, s.say("vn.skip"), s.say("vn.skipHint"), .SkipProfile) }
+                hint(mut v, "note", s.say("edit.hint"))
+                hint(mut v, "locale-note", s.say("edit.localeHint"))
+            })
+        }
+        .Delete { key } => window(mut v, s, index, size, s.say("delete.title"), 460.0, [("no", cancel, .Plain, .Cancel), ("yes", s.say("delete.confirm"), .Danger, .Submit)], |mut v| delete_body(mut v, s, key))
+        .Banned { key } => window(mut v, s, index, size, s.say("ban.title"), 460.0, [("no", cancel, .Plain, .Cancel), ("yes", s.say("ban.confirm"), .Danger, .Submit)], |mut v| {
+            let name = if s.account(key) is .Some(a) { label(a) } else { "" }
+            let until: Option<u64> = if s.account(key) is .Some(a) && a.ban is .Some(b) { b.until } else { .None }
+            let text = if until is .Some(at) {
+                s.words.say_with("ban.text", [la.slot("name", name), la.slot("date", s.words.date_time(at, s.offset_s)), la.slot("time", s.words.ban_left(at, s.now))])
+            } else { s.words.say_with("ban.permanentText", [la.slot("name", name)]) }
+            warning(mut v, s, text, true)
+        })
+        .CloseLeague { key, in_game, .. } => window(mut v, s, index, size, s.say(if in_game { "login.inGameTitle" } else { "login.closeTitle" }), 460.0
+            [("no", cancel, .Plain, .Cancel), ("yes", s.say("login.closeConfirm"), if in_game { .Danger } else { .Primary }, .Submit)], |mut v| {
+            let name = if s.account(key) is .Some(a) { label(a) } else { "" }
+            warning(mut v, s, s.words.say_with(if in_game { "login.inGameText" } else { "login.closeText" }, [la.slot("name", name)]), in_game)
+        })
+        .Export => window(mut v, s, index, size, s.say("export.title"), 460.0, [("no", cancel, .Primary, .Cancel), ("yes", s.say("export.confirm"), .Plain, .Submit)], |mut v| {
+            warning(mut v, s, plain(s.say("export.warning")), false)
+        })
+        .PluginBroken => window(mut v, s, index, size, s.say("plugin.title"), 460.0, [("no", cancel, .Plain, .Cancel), ("yes", s.say("plugin.remove"), .Primary, .Submit)], |mut v| {
+            warning(mut v, s, s.say("plugin.broken"), false)
+        })
+        .PluginOffer { offer } => window(mut v, s, index, size, s.say("plugin.title"), 460.0, [("no", if offer { s.say("plugin.no") } else { cancel }, .Plain, .Cancel), ("yes", s.say("plugin.install"), .Primary, .Submit)], |mut v| {
+            hint(mut v, "what", s.say("plugin.hint"))
+            hint(mut v, "steps", s.say("plugin.steps"))
+            warning(mut v, s, s.say("plugin.risk"), false)
+        })
+        .HomeFix { .. } => window(mut v, s, index, size, s.say("locale.fixTitle"), 460.0, [], |mut v| home_fix_body(mut v, s))
+        .Shortcuts => window(mut v, s, index, size, s.say("shortcuts.title"), 460.0, [("ok", s.say("common.ok"), .Primary, .Submit)], |mut v| shortcut_rows(mut v, s))
+        .Settings => window(mut v, s, index, size, s.say("settings.title"), 860.0, [("no", cancel, .Plain, .Cancel), ("yes", s.say("common.save"), .Primary, .Submit)], |mut v| settings_body(mut v, s, size))
+    }
+}
+
+/// A dialog: its frame, title, contents and docked buttons.
+fn window(mut v: ui.View<Msg>, s: State, index: u64, size: ui.Size, title: str, w: f32, actions: [(str, str, Look, Msg)], body: |mut ui.View<Msg>| -> ()) {
+    let w = std.num.min(w, size.w - 64.0)
+    let room = size.h - TITLE_BAR - 64.0 - if actions.is_empty() { 96.0 } else { 128.0 }
+    let layer = v.style(ui.Style { overlay: true, blocks_input: true, pad: ui.Insets { left: 0.0, top: TITLE_BAR, right: 0.0, bottom: 0.0 } })
+    let over = v.open_stack("dialog-$index", ui.Box { w: .Fill, h: .Fill, style: layer })
+    let shade = veil(0x020911, 0.8)
+    v.button_box("shade", "", .Fill, .Fill, v.style(ui.Style { bg: .Some(shade), hover_bg: .Some(shade), pressed_bg: .Some(shade) }), .Cancel)
+    let middle = v.open_col("middle", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center })
+    // The close button stands out of the corner.
+    let whole = v.open_stack("box", ui.Box { w: .Fixed { pt: w + 40.0 }, h: .Hug, style: v.style(ui.Style { fade_enter: true }) })
+    let place = v.open_col("frame-place", ui.Box { w: .Fill, h: .Hug, align: .Center, pad: ui.Insets.xy(0.0, 16.0) })
+    framed(mut v, s, "frame", w, |mut v| {
+        let inside = v.open_col("inside", ui.Box { w: .Fixed { pt: w - 4.0 }, h: .Hug, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: if actions.is_empty() { 14.0 } else { 46.0 } } })
+        dialog_head(mut v, s, title, w)
+        let scroll = v.open_scroll("body", ui.Box { w: .Fill, h: .Hug, max_h: room })
+        let content = v.open_col("content", ui.Box { w: .Fixed { pt: w - 4.0 }, h: .Hug, gap: 14.0, pad: ui.Insets { left: 30.0, top: 20.0, right: 30.0, bottom: 12.0 } })
+        body(mut v)
+        v.end(move content)
+        v.end(move scroll)
+        v.end(move inside)
+    })
+    // Clicks between the controls stay in the dialog.
+    v.on_input({ move e => match e.kind { .Down { .. } => .Take, _ => .Pass } })
+    v.end(move place)
+    if !actions.is_empty() {
+        let foot = v.open_col("foot", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .End, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 20.0 } })
+        let docked = v.open_row("docked", ui.Box { w: .Hug, h: .Hug, align: .End, gap: 2.0 })
+        let tick = v.style(ui.Style { bg: .Some(rgb(0x614A1F)) })
+        v.rect("left", ui.Box { w: .Fixed { pt: 2.0 }, h: .Fixed { pt: 10.0 }, style: tick })
+        for (key, text, look, msg) in actions {
+            button(mut v, s, key, text, ButtonSpec { look, size: 14.0, docked: true, enabled: !busy(s) || key == "no" }, msg.clone())
+        }
+        v.rect("right", ui.Box { w: .Fixed { pt: 2.0 }, h: .Fixed { pt: 10.0 }, style: tick })
+        v.end(move docked)
+        v.end(move foot)
+    }
+    v.row("corner", ui.Box { w: .Fill, h: .Hug, justify: .End }, |mut v| round_close(mut v, s))
+    v.end(move whole)
+    v.end(move middle)
+    v.end(move over)
+}
+
+fn dialog_head(mut v: ui.View<Msg>, s: State, title: str, w: f32) {
+    let text = s.caps(title)
+    let wide = v.measure_text(text, ui.Font.sized(23.0, HEADING))
+    v.col("head", ui.Box { w: .Fill, h: .Fixed { pt: 78.0 }, align: .Center }, |mut v| {
+        v.col("title-place", ui.Box { w: .Fill, h: .Fixed { pt: 74.0 }, align: .Center, justify: .Center, pad: ui.Insets { left: 35.0, top: 9.0, right: 35.0, bottom: 0.0 } }, |mut v| {
+            line(mut v, "title", text, if wide > w - 74.0 { 23.0 * (w - 74.0) / wide } else { 23.0 }, HEADING, rgb(0xECDFC2))
+        })
+        picture(mut v, s, "divider", picture_name("frame/title_divider.png", 332), std.num.min(332.0, w * 0.75), 4.0)
+    })
+}
+
+fn busy(s: State) -> bool { s.form.busy || s.draft.busy }
+
+/// The client's round button on the corner of a dialog.
+fn round_close(mut v: ui.View<Msg>, s: State) {
+    let lit = v.hover_within(v.scope_id().child("close"))
+    v.stack("close", ui.Box { w: .Fixed { pt: 38.0 }, h: .Fixed { pt: 68.0 } }, |mut v| {
+        picture(mut v, s, "mount", picture_name("frame/frame-button-close-top-down.png", 38), 38.0, 68.0)
+        v.col("place", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.all(5.0) }, |mut v| {
+            v.stack("knob", ui.Box { w: .Fixed { pt: 28.0 }, h: .Fixed { pt: 28.0 }, style: v.style(ui.Style { radius: 14.0, gradient: if lit { vertical(0xF0E6D2, 0xC89B3C) } else { vertical(0xC89B3C, 0x5C4720) } }) }, |mut v| {
+                v.col("face-place", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(2.0) }, |mut v| {
+                    v.col("face", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: v.style(ui.Style { radius: 12.0, bg: .Some(rgb(if lit { 0x2A2F34 } else { 0x1E282D })) }) }, |mut v| icon(mut v, s, "cross", "control-close", 17, if lit { .Cream } else { .Quiet }))
+                })
+                v.button_box("hit", "", .Fill, .Fill, bare(mut v), .Cancel)
+            })
+        })
+    })
+}
+
+pub fn hint(mut v: ui.View<Msg>, key: str, text: str) { prose(mut v, key, text, 12.0, rgb(0x7C8D98)) }
+
+fn form_error(mut v: ui.View<Msg>, s: State) {
+    let text = if s.form.error.is_empty() { s.draft.error.clone() } else { s.form.error.clone() }
+    if text.is_empty() { return }
+    let style = v.style(ui.Style { bg: .Some(rgb(0x251B24)), radius: 6.0 })
+    v.row("form-error", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center, style, pad: ui.Insets.xy(14.0, 10.0) }, |mut v| {
+        icon(mut v, s, "sign", "warning", 16, .Danger)
+        prose(mut v, "text", text, 14.0, rgb(0xFFD3CF))
+    })
+}
+
+fn warning(mut v: ui.View<Msg>, s: State, text: str, danger: bool) {
+    let color = if danger { 0xF05252 } else { 0xFFBE46 }
+    let style = v.style(ui.Style { bg: .Some(rgba(color, 0.08)), border_w: 1.0, border: .Some(rgba(color, if danger { 0.3 } else { 0.25 })) })
+    v.row("warning", ui.Box { w: .Fill, h: .Hug, gap: 12.0, style, pad: ui.Insets.all(15.0) }, |mut v| {
+        icon(mut v, s, "sign", "warning", 18, if danger { .Danger } else { .Gold })
+        prose(mut v, "text", text, 14.0, rgb(CREAM))
+    })
+}
+
+/// A control under its name.
+fn labelled(mut v: ui.View<Msg>, key: str, name: str, extra: str, body: |mut ui.View<Msg>| -> ()) {
+    let whole = v.open_col(key, ui.Box { w: .Fill, h: .Hug, gap: 7.0 })
+    v.row("label", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }, |mut v| {
+        line(mut v, "name", name, 12.0, STRONG, rgb(0xC7C4B8))
+        if !extra.is_empty() { line(mut v, "extra", extra, 12.0, BODY, rgb(0x7C8D98)) }
+    })
+    body(mut v)
+    v.end(move whole)
+}
+
+/// A framed text box.
+fn boxed(mut v: ui.View<Msg>, s: State, field: Field, value: str, hint: str, invalid: bool) {
+    let on = s.typing == .Some(field)
+    let secret = field == .Password
+    let edge = if invalid { vertical(0xFF2345, 0xFF2345) } else if on { vertical(BRONZE, GOLD) } else { vertical(BRONZE, BRONZE) }
+    v.col("edge", ui.Box { w: .Fill, h: .Fixed { pt: 42.0 }, style: v.style(ui.Style { gradient: edge, pad: ui.Insets.all(1.0) }) }, |mut v| {
+        v.row("box", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: 8.0, pad: ui.Insets { left: 12.0, top: 0.0, right: if secret { 6.0 } else { 12.0 }, bottom: 0.0 }, style: v.style(ui.Style { gradient: if on { vertical(0x05101A, 0x171F26) } else { vertical(0x01060C, 0x01060C) } }) }, |mut v| {
+            input(mut v, "text", value, hint, 14.0, field, secret && !s.form.reveal && !value.is_empty())
+            if secret { icon_button(mut v, s, "reveal", if s.form.reveal { "eye-off" } else { "preview" }, 15, (.Muted, .Cream), 30.0, 30.0, s.say(if s.form.reveal { "add.hide" } else { "add.show" }), .Flip { flag: .Reveal }) }
+        })
+    })
+}
+
+fn shortcut_rows(mut v: ui.View<Msg>, s: State) {
+    let rows: [(str, str); 13] = [
+        ("Ctrl + Shift + V", s.say("sc.login")), ("Ctrl + C", s.say("card.copyId")), ("Ctrl + Shift + C", s.say("card.copyPassword"))
+        ("Delete", s.say("sc.delete")), ("↑ ↓ / ← →", s.say("sc.nav")), ("Ctrl + F", s.say("sc.search")), ("Ctrl + N", s.say("sc.add"))
+        ("Ctrl + R / F5", s.say("sc.refresh")), ("Ctrl + Shift + R / Shift + F5", s.say("sc.forceRefresh")), ("Ctrl + 1 / 2", s.say("sc.mode"))
+        ("Ctrl + ,", s.say("sc.settings")), (s.say("sc.dblclick"), s.say("sc.dblclickText")), (s.say("sc.rightclick"), s.say("card.more"))
+    ]
+    let widest: f32 = 0.0
+    for (keys, _) in rows { widest = std.num.max(widest, v.measure_text(keys, ui.Font.sized(11.5, BODY)) + 18.0) }
+    v.col("rows", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }, |mut v| {
+        for i in 0..rows.len() {
+            v.row_ix(i, ui.Box { w: .Fill, h: .Hug, gap: 16.0, align: .Center }, |mut v| {
+                v.row("keys", ui.Box { w: .Fixed { pt: widest }, h: .Hug }, |mut v| {
+                    v.row("cap", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets.xy(8.0, 3.0), style: v.style(ui.Style { bg: .Some(rgb(0x0A141D)), border_w: 1.0, border: .Some(rgb(0x3B4547)) }) }, |mut v| line(mut v, "text", rows[i].0, 11.5, BODY, rgb(CREAM)))
+                })
+                prose(mut v, "what", rows[i].1, 14.0, rgb(0xA1AFB4))
+            })
+        }
+    })
+}
+
+fn section(mut v: ui.View<Msg>, s: State, key: str, title: str, last: bool, body: |mut ui.View<Msg>| -> ()) {
+    let whole = v.open_col(key, ui.Box { w: .Fill, h: .Hug, gap: 6.0 })
+    line(mut v, "title", s.caps(title), 13.0, CAPS, rgb(CREAM))
+    gap_h(mut v, "title-gap", 1.0)
+    body(mut v)
+    if !last { gap_h(mut v, "end", 9.0); rule(mut v, "rule", rgba(GOLD, 0.11)) }
+    v.end(move whole)
+}
+
+fn choice_row(mut v: ui.View<Msg>, s: State, key: str, name: str, what: Pop) {
+    v.row(key, ui.Box { w: .Fill, h: .Fixed { pt: 36.0 }, align: .Center }, |mut v| {
+        line(mut v, "name", name, 12.5, BODY, rgb(TAN))
+        v.space()
+        select(mut v, s, "list", SelectSpec { what: what.clone(), w: .Fixed { pt: 176.0 }, h: 30.0 })
+    })
+}
+
+fn settings_general(mut v: ui.View<Msg>, s: State) {
+    let d = s.draft.settings.clone()
+    let riot = d.login_method == .Riot
+    choice_row(mut v, s, "language", s.say("settings.language"), .Language)
+    choice_row(mut v, s, "scale", s.say("settings.scale"), .Scale)
+    toggle(mut v, s, "startup", s.draft.startup, true, s.say("settings.startup"), "", .Startup)
+    toggle(mut v, s, "minimized", d.start_minimized, true, s.say("settings.minimized"), s.say("settings.minimizedHint"), .Minimized)
+    toggle(mut v, s, "hide", d.hide_after_login, true, s.say("settings.hideAfterLogin"), s.say("settings.hideAfterLoginHint"), .HideAfterLogin)
+    toggle(mut v, s, "switch", d.switch_on_quit, riot, s.say("settings.switchOnQuit"), s.say("settings.switchOnQuitHint"), .SwitchOnQuit)
+    v.row("plugin", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 12.0, pad: ui.Insets.xy(0.0, 8.0) }, |mut v| {
+        v.col("text", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }, |mut v| {
+            prose(mut v, "title", s.say("plugin.title"), 12.5, rgb(TAN))
+            prose(mut v, "hint", s.say("plugin.hint"), 11.5, rgb(0x7D786C))
+        })
+        let off = s.plugin == .Off
+        button(mut v, s, "act", s.say(if off { "plugin.install" } else { "plugin.remove" }), ButtonSpec { h: 28.0, size: 11.5, pad: 12.0 }, if off { .OpenDialog { dialog: .PluginOffer { offer: false } } } else { .Do { work: .RemovePlugin } })
+    })
+}
+
+fn settings_ranks(mut v: ui.View<Msg>, s: State) {
+    let d = s.draft.settings.clone()
+    toggle(mut v, s, "auto", d.auto_refresh, true, s.say("settings.autoRefresh"), "", .AutoRefresh)
+    v.col("interval", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: v.style(ui.Style { opacity: if d.auto_refresh { 1.0 } else { 0.45 } }), pad: ui.Insets { left: 0.0, top: 4.0, right: 0.0, bottom: 0.0 } }, |mut v| {
+        line(mut v, "name", s.say("settings.interval"), 12.5, BODY, rgb(MUTED))
+        v.row("choices", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, align: .Center }, |mut v| {
+            for value in [5u64, 15, 30, 60, 120] {
+                let on = s.draft.minutes == "$value"
+                let style = v.style(ui.Style { font: ui.Font.sized(12.0, STRONG), text_align: .Some(.Center), color: .Some(rgb(if on { CREAM } else { MUTED })), hover_color: .Some(rgb(CREAM)), bg: .Some(if on { rgb(0x1E2126) } else { rgb(0x07121C) }), hover_bg: .Some(rgb(if on { 0x1E2126 } else { 0x13222E })), border_w: 1.0, border: .Some(rgb(if on { GOLD } else { UMBER })) })
+                v.button_box("every-$value", "$value", .Fixed { pt: if value == 120 { 39.0 } else { 36.0 } }, .Fill, style, .Minutes { minutes: value })
+            }
+            gap_w(mut v, "before", 8.0)
+            let on = s.typing == .Some(.Minutes)
+            v.row("own", ui.Box { w: .Fixed { pt: 54.0 }, h: .Fill, align: .Center, pad: ui.Insets.xy(17.0, 0.0), style: v.style(ui.Style { bg: .Some(rgb(0x050E16)), border_w: 1.0, border: .Some(rgb(if on { GOLD } else { UMBER })) }) }, |mut v| input(mut v, "text", s.draft.minutes, "30", 12.0, .Minutes, false))
+            gap_w(mut v, "after", 6.0)
+            line(mut v, "unit", s.say("settings.minutes"), 12.0, BODY, rgb(0x8C8778))
+        })
+    })
+}
+
+fn settings_login(mut v: ui.View<Msg>, s: State) {
+    let d = s.draft.settings.clone()
+    let riot = d.login_method == .Riot
+    radio(mut v, s, "riot", riot, s.say("settings.methodRiot"), s.say(if s.riot_found { "settings.methodRiotHint" } else { "settings.clientMissing" }), .Riot)
+    radio(mut v, s, "previous", !riot, s.say("settings.methodPrevious"), s.say("settings.methodPreviousHint"), .Previous)
+    toggle(mut v, s, "launch", d.launch_game, riot, s.say("settings.launchGame"), s.say("settings.launchGameHint"), .LaunchGame)
+}
+
+fn settings_updates(mut v: ui.View<Msg>, s: State) {
+    let d = s.draft.settings.clone()
+    toggle(mut v, s, "auto", d.auto_update, true, s.say("settings.autoUpdate"), s.say("settings.autoUpdateHint"), .AutoUpdate)
+    v.row("now", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 8.0, pad: ui.Insets { left: 0.0, top: 6.0, right: 0.0, bottom: 0.0 } }, |mut v| {
+        line(mut v, "version", s.words.say_with("settings.version", [la.slot("version", la.VERSION)]), 12.0, BODY, rgb(0x8C8778))
+        v.space()
+        button(mut v, s, "check", s.say("settings.checkNow"), ButtonSpec { h: 28.0, size: 11.5, pad: 12.0, icon: .Some(("refresh", 13, .Gold, .Cream)), enabled: s.update.phase != .Checking }, .Do { work: .CheckUpdate })
+    })
+    let found = if s.update_shown { s.update_result() } else { "" }
+    if !found.is_empty() { prose(mut v, "found", found, 13.0, rgb(GOLD)) }
+}
+
+fn settings_data(mut v: ui.View<Msg>, s: State) {
+    v.row("tools", ui.Box { w: .Fill, h: .Hug, gap: 10.0 }, |mut v| {
+        let spec = ButtonSpec { w: .Fill, h: 30.0, size: 12.0, pad: 10.0 }
+        if !s.load_failed {
+            button(mut v, s, "import", s.say("side.import"), ButtonSpec { icon: .Some(("download", 15, .Gold, .Cream)), ..spec }, .Do { work: .Import })
+            button(mut v, s, "export", s.say("side.export"), ButtonSpec { icon: .Some(("upload", 15, .Gold, .Cream)), ..spec }, .OpenDialog { dialog: .Export })
+        }
+        button(mut v, s, "logs", s.say("side.logs"), ButtonSpec { icon: .Some(("folder-open", 15, .Gold, .Cream)), ..spec }, .Do { work: .OpenLogs })
+        button(mut v, s, "keys", s.say("side.shortcuts"), ButtonSpec { icon: .Some(("keyboard", 15, .Gold, .Cream)), ..spec }, .OpenDialog { dialog: .Shortcuts })
+    })
+    if s.draft.note is .Some((kind, text)) { prose(mut v, "note", text, 12.0, rgb(if kind == .Error { 0xFF908A } else { GOLD })) }
+}
+
+fn settings_body(mut v: ui.View<Msg>, s: State, size: ui.Size) {
+    form_error(mut v, s)
+    if size.w >= 760.0 {
+        let half = (std.num.min(860.0, size.w - 64.0) - 65.0) / 2.0
+        v.row("columns", ui.Box { w: .Fill, h: .Hug }, |mut v| {
+            v.col("left", ui.Box { w: .Fixed { pt: half }, h: .Hug, gap: 14.0, pad: ui.Insets { left: 0.0, top: 0.0, right: 26.0, bottom: 0.0 } }, |mut v| {
+                section(mut v, s, "general", s.say("settings.general"), false, |mut v| settings_general(mut v, s))
+                section(mut v, s, "ranks", s.say("settings.refresh"), true, |mut v| settings_ranks(mut v, s))
+            })
+            v.rect("divider", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: v.style(ui.Style { bg: .Some(rgba(GOLD, 0.11)) }) })
+            v.col("right", ui.Box { w: .Fixed { pt: half }, h: .Hug, gap: 14.0, pad: ui.Insets { left: 26.0, top: 0.0, right: 0.0, bottom: 0.0 } }, |mut v| {
+                section(mut v, s, "login", s.say("settings.login"), false, |mut v| settings_login(mut v, s))
+                section(mut v, s, "updates", s.say("settings.updates"), true, |mut v| settings_updates(mut v, s))
+            })
+        })
+    } else {
+        section(mut v, s, "general", s.say("settings.general"), false, |mut v| settings_general(mut v, s))
+        section(mut v, s, "ranks", s.say("settings.refresh"), false, |mut v| settings_ranks(mut v, s))
+        section(mut v, s, "login", s.say("settings.login"), false, |mut v| settings_login(mut v, s))
+        section(mut v, s, "updates", s.say("settings.updates"), true, |mut v| settings_updates(mut v, s))
+    }
+    rule(mut v, "data-rule", rgba(GOLD, 0.11))
+    section(mut v, s, "data", s.say("settings.data"), true, |mut v| settings_data(mut v, s))
+}
+
+/// What a check for updates found, for Settings.
+fn State.update_result(s: State) -> str {
+    let version = la.slot("version", s.update.version)
+    match s.update.phase {
+        .Idle => ""
+        .Checking => "…"
+        .UpToDate => s.say(if s.update.version.is_empty() { "update.none" } else { "update.latest" })
+        .Available => s.words.say_with(if s.update.installable { "update.offer" } else { "update.text" }, [version])
+        .Failed => s.words.say_with("update.failedText", [version])
+        .Downloading => s.words.say_with("update.downloading", [version])
+        .Ready => s.words.say_with("update.readyText", [version])
+        .Restarting => s.say("update.applying")
+    }
+}
+
+// ---------------------------------------------------------------- adding accounts
+
+fn drawer_body(mut v: ui.View<Msg>, s: State, many: bool, w: f32) {
+    v.row("side", ui.Box { w: .Fill, h: .Fill, justify: .End }, |mut v| {
+        v.col("rail", ui.Box { w: .Fixed { pt: 4.0 }, h: .Fill, pad: ui.Insets.xy(0.0, 12.0) }, |mut v| {
+            v.image("top", ui.Size { w: 4.0, h: 4.0 }, s.art.find("rail/side-top"))
+            v.row("bar", ui.Box { w: .Fill, h: .Fill }, |mut v| {
+                gap_w(mut v, "before", 1.0)
+                v.rect("line", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(0x6A5022)) }) })
+                v.rect("inside", ui.Box { w: .Fixed { pt: 2.0 }, h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(VOID)) }) })
+            })
+            v.image("bottom", ui.Size { w: 4.0, h: 4.0 }, s.art.find("rail/side-bottom"))
+        })
+        v.rect("edge", ui.Box { w: .Fixed { pt: 2.0 }, h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(BRONZE)) }) })
+        v.col("panel", ui.Box { w: .Fixed { pt: w - 2.0 }, h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(VOID)) }) }, |mut v| {
+            v.row("head", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: 26.0, top: 30.0, right: 18.0, bottom: 14.0 } }, |mut v| {
+                v.col("text", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }, |mut v| {
+                    line(mut v, "title", s.caps(s.say("add.title")), 22.0, CAPS, rgb(CREAM))
+                    prose(mut v, "what", s.say("add.subtitle"), 12.5, rgb(0xA1AFB4))
+                })
+                icon_button(mut v, s, "close", "control-close", 17, (.Muted, .Cream), 32.0, 32.0, "", .Cancel)
+            })
+            v.row("tabs", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(26.0, 0.0) }, |mut v| {
+                tab(mut v, s, "one", s.say("add.tabSingle"), false, !many)
+                tab(mut v, s, "many", s.say("add.tabMulti"), true, many)
+            })
+            v.scroll("body", ui.Box { w: .Fill, h: .Fill }, |mut v| {
+                v.col("fields", ui.Box { w: .Fill, h: .Hug, gap: 14.0, pad: ui.Insets { left: 26.0, top: 20.0, right: 26.0, bottom: 26.0 } }, |mut v| {
+                    form_error(mut v, s)
+                    if many { add_many(mut v, s) } else { add_one(mut v, s) }
+                })
+            })
+        })
+    })
+}
+
+fn drawer(mut v: ui.View<Msg>, s: State, many: bool, size: ui.Size) {
+    let w = std.num.min(440.0, size.w)
+    cover(mut v, "drawer", TITLE_BAR, veil(0x020911, 0.8), .Cancel, |mut v| drawer_body(mut v, s, many, w))
+}
+
+fn tab(mut v: ui.View<Msg>, s: State, key: str, name: str, many: bool, on: bool) {
+    let lit = v.hover_within(v.scope_id().child(key))
+    v.stack(key, ui.Box { w: .Fill, h: .Fixed { pt: 33.0 }, style: v.style(ui.Style { gradient: if on { .Some(ui.Gradient { from: rgba(TAN, 0.0), to: rgba(TAN, 0.15), vertical: true }) } else { .None } }) }, |mut v| {
+        v.col("under", ui.Box { w: .Fill, h: .Fill, justify: .End }, |mut v| rule(mut v, "line", rgb(if on { TAN } else { UMBER })))
+        v.col("text", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }, |mut v| line(mut v, "name", s.caps(name), 13.0, CAPS, rgb(if on || lit { CREAM } else { 0xA1AFB4 })))
+        v.button_box("hit", "", .Fill, .Fill, bare(mut v), .AddTab { many })
+    })
+}
+
+fn add_one(mut v: ui.View<Msg>, s: State) {
+    let f = s.form.clone()
+    labelled(mut v, "id", s.say("add.accountId"), "", |mut v| boxed(mut v, s, .AccountId, f.account_id, s.say("add.accountIdPh"), f.missing && f.account_id.trim().is_empty()))
+    labelled(mut v, "name", s.say("edit.riotId"), s.say("add.optional"), |mut v| boxed(mut v, s, .Name, f.name, s.say("add.riotIdPh"), false))
+    labelled(mut v, "server", s.say("add.region"), "", |mut v| select(mut v, s, "list", SelectSpec { what: .FormServer, w: .Fill, h: 42.0 }))
+    labelled(mut v, "password", s.say("add.password"), "", |mut v| boxed(mut v, s, .Password, f.password, "", f.missing && f.password.trim().is_empty()))
+    labelled(mut v, "description", s.say("edit.description"), s.say("add.optional"), |mut v| boxed(mut v, s, .Description, f.description, s.say("edit.descriptionPh"), false))
+    labelled(mut v, "locale", s.say("edit.locale"), "", |mut v| select(mut v, s, "list", SelectSpec { what: .FormLocale, w: .Fill, h: 42.0 }))
+    if f.server == "VN" { toggle(mut v, s, "skip", f.skip_profile, true, s.say("vn.skip"), s.say("vn.skipHint"), .SkipProfile) }
+    button(mut v, s, "add", s.say("add.submit"), ButtonSpec { look: .Primary, w: .Fill, h: 42.0, icon: .Some(("icon_plus", 16, .Gold, .Cream)), enabled: !f.busy }, .Submit)
+}
+
+fn add_many(mut v: ui.View<Msg>, s: State) {
+    let f = s.form.clone()
+    labelled(mut v, "many", s.say("add.multiLabel"), "", |mut v| lines_box(mut v, s, f.many, s.say("add.multiPh")))
+    let (total, valid): (u64, u64) = (0, 0)
+    for text in f.many.split("\n") { if !text.trim().is_empty() { total += 1; if la.parse_account_line(text).is_some() { valid += 1 } } }
+    let format = s.words.say_with("add.multiHint", [la.slot("format", "AccountID--Name#TAG--password"), la.slot("short", "AccountID--password"), la.slot("dash", "--"), la.slot("one", "-")])
+    hint(mut v, "format", plain(format))
+    if total > 0 { line(mut v, "count", s.words.say_with("add.multiCount", [la.slot("valid", "$valid"), la.slot("total", "$total")]), 12.0, STRONG, rgb(GOLD)) }
+    labelled(mut v, "server", s.say("add.multiRegion"), "", |mut v| select(mut v, s, "list", SelectSpec { what: .FormServer, w: .Fill, h: 42.0 }))
+    labelled(mut v, "locale", s.say("edit.locale"), "", |mut v| select(mut v, s, "list", SelectSpec { what: .FormLocale, w: .Fill, h: 42.0 }))
+    button(mut v, s, "add", s.say("add.multiSubmit"), ButtonSpec { look: .Primary, w: .Fill, h: 42.0, icon: .Some(("icon_plus", 16, .Gold, .Cream)), enabled: !f.busy }, .Submit)
+}
+
+/// A box of several lines, written and erased at its end: the interface library's own text box
+/// has one line.
+fn lines_box(mut v: ui.View<Msg>, s: State, value: str, hint: str) {
+    let on = s.typing == .Some(.Many)
+    let shown = if value.is_empty() && !on { hint.clone() } else if on { "$value|" } else { value.clone() }
+    let color = if value.is_empty() && !on { 0x7C8D98 } else { CREAM }
+    v.col("edge", ui.Box { w: .Fill, h: .Fixed { pt: 204.0 }, style: v.style(ui.Style { gradient: if on { vertical(BRONZE, GOLD) } else { vertical(BRONZE, BRONZE) }, pad: ui.Insets.all(1.0) }) }, |mut v| {
+        v.scroll("box", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(0x01060C)) }) }, |mut v| {
+            v.col("text-place", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(13.0, 11.0) }, |mut v| prose(mut v, "text", shown, 12.5, rgb(color)))
+        })
+    })
+    v.on_input({ move e => match e.kind {
+        .Down { button: .Left, .. } => .Send(Msg.Typing { field: .Some(.Many) })
+        .Focus => .Send(Msg.Typing { field: .Some(.Many) })
+        .Blur => .Send(Msg.Typing { field: .None })
+        .Text { text } => .Send(Msg.Type { field: .Many, text: "$value$text" })
+        .Key { key: .Space, .. } => .Send(Msg.Type { field: .Many, text: "$value " })
+        .Key { key: .Enter, .. } => .Send(Msg.Type { field: .Many, text: "$value\n" })
+        .Key { key: .Backspace, .. } => .Send(Msg.Type { field: .Many, text: if e.mods.cmd { "" } else { value[..std.text.floor_char_boundary(value, if value.is_empty() { 0 } else { value.len() - 1 })].clone() } })
+        .Key { key: .Char { ch }, .. } => if e.mods.cmd && ch == 'v' { .Send(Msg.Do { work: .PasteMany }) } else { .Pass }
+        _ => .Pass
+    } })
+}

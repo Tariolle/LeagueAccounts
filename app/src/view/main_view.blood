@@ -17,6 +17,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
             title_bar(mut v, s, size.w)
             body(mut v, s, size)
         })
+        layers(mut v, s, size)
     })
     shortcuts(mut v, s)
 }
@@ -130,15 +131,15 @@ fn search_box(mut v: ui.View<Msg>, s: State) {
     let frame = v.style(ui.Style { bg: .Some(veil(VOID, 0.72)), border_w: 1.0, border: .Some(rgb(if focused { GOLD } else { 0x594722 })) })
     v.row("search", ui.Box { w: .Fixed { pt: 340.0 }, h: .Fill, align: .Center, gap: 12.0, style: frame, pad: ui.Insets.xy(12.0, 0.0) }, |mut v| {
         icon(mut v, s, "glass", "search", 16, .Gold)
-        input(mut v, "text", s.search, s.say("toolbar.search"), 13.0, .Search)
+        input(mut v, "text", s.search, s.say("toolbar.search"), 13.0, .Search, false)
     })
 }
 
-/// A bare one-line text box, with its hint while it is empty.
-pub fn input(mut v: ui.View<Msg>, key: str, value: str, hint: str, size: f32, field: Field) {
+/// A bare one-line text box, with its hint while it is empty. `masked` shows dots.
+pub fn input(mut v: ui.View<Msg>, key: str, value: str, hint: str, size: f32, field: Field, masked: bool) {
     v.stack("$key-box", ui.Box { w: .Fill, h: .Fixed { pt: 30.0 } }, |mut v| {
         // The box shows its label while it is empty, in its own colour.
-        let style = v.style(ui.Style { font: ui.Font.sized(size, BODY), color: .Some(rgb(if value.is_empty() { 0x7C8D98 } else { CREAM })), caret_ink: .Some(rgb(CREAM)), bg: .Some(ui.Color.clear()), pad: ui.Insets.xy(0.0, 6.0) })
+        let style = v.style(ui.Style { font: ui.Font.sized(size, if masked { MASK } else { BODY }), color: .Some(rgb(if value.is_empty() { 0x7C8D98 } else { CREAM })), caret_ink: .Some(rgb(CREAM)), bg: .Some(ui.Color.clear()), pad: ui.Insets.xy(0.0, 6.0) })
         v.field(key, hint, value, ui.FieldSpec { w: .Fill, h: .Fill, style }, { move text => Msg.Type { field, text } })
         v.on_input({ move e => match e.kind {
             .Focus => .Send(Msg.Typing { field: .Some(field) })

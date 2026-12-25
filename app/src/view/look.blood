@@ -8,13 +8,17 @@ pub const CAPS: u8 = 17
 pub const HEADING: u8 = 18
 pub const BODY: u8 = 19
 pub const STRONG: u8 = 20
+/// Dots only, for passwords.
+pub const MASK: u8 = 21
+/// Spiegel with the line height of text that wraps.
+pub const PROSE: u8 = 22
 
 /// The font file behind each face. The client's own fonts have no Chinese.
-pub fn font_files(chinese: bool) -> [(u8, str); 5] {
+pub fn font_files(chinese: bool) -> [(u8, str); 7] {
     if chinese {
-        [(TITLE, "lxgw-wenkai-medium.ttf"), (CAPS, "lxgw-wenkai-medium.ttf"), (HEADING, "lxgw-wenkai-medium.ttf"), (BODY, "noto-sans-sc-regular.otf"), (STRONG, "noto-sans-sc-bold.otf")]
+        [(TITLE, "lxgw-wenkai-medium.ttf"), (CAPS, "lxgw-wenkai-medium.ttf"), (HEADING, "lxgw-wenkai-medium.ttf"), (BODY, "noto-sans-sc-regular.otf"), (PROSE, "noto-sans-sc-regular.otf"), (STRONG, "noto-sans-sc-bold.otf"), (MASK, "mask.otf")]
     } else {
-        [(TITLE, "title.otf"), (CAPS, "caps.otf"), (HEADING, "heading.otf"), (BODY, "body.otf"), (STRONG, "strong.otf")]
+        [(TITLE, "title.otf"), (CAPS, "caps.otf"), (HEADING, "heading.otf"), (BODY, "body.otf"), (PROSE, "prose.otf"), (STRONG, "strong.otf"), (MASK, "mask.otf")]
     }
 }
 
@@ -48,7 +52,7 @@ pub fn line(mut v: ui.View<Msg>, key: str, text: str, size: f32, face: u8, color
 
 /// Text that wraps at the width it is given.
 pub fn prose(mut v: ui.View<Msg>, key: str, text: str, size: f32, color: ui.Color) {
-    v.text_box(key, text, .Fill, .Hug, v.style(type_style(size, BODY, color)))
+    v.text_box(key, text, .Fill, .Hug, v.style(type_style(size, PROSE, color)))
 }
 
 /// `text` as far as it fits in `room`, ending with an ellipsis when it doesn't.
@@ -111,6 +115,8 @@ pub struct ButtonSpec {
     /// An icon, its size and its two colours: at rest and under the pointer.
     pub icon: Option<(str, u64, Ink, Ink)> = .None
     pub enabled: bool = true
+    /// Docked on the edge of a dialog, in capitals; other plain buttons are quieter.
+    pub docked: bool = false
 }
 
 /// The client's flat button.
@@ -118,13 +124,15 @@ pub fn button(mut v: ui.View<Msg>, s: State, key: str, label: str, spec: ButtonS
     let id = v.scope_id().child(key)
     let hovered = spec.enabled && v.hover_within(id)
     let (frame, ink) = button_frame(spec.look, hovered, spec.enabled)
+    let quiet = spec.look == .Plain && !spec.docked
+    let width: f32 = if quiet { 1.0 } else { frame.width }
     v.stack(key, ui.Box { w: spec.w, h: .Fixed { pt: spec.h } }, |mut v| {
-        let edge = v.style(ui.Style { gradient: vertical(frame.top, frame.bottom), pad: ui.Insets.all(frame.width) })
+        let edge = v.style(ui.Style { gradient: vertical(frame.top, frame.bottom), pad: ui.Insets.all(width) })
         let fill = v.style(ui.Style { gradient: vertical(frame.fill_top, frame.fill_bottom), border_w: 1.0, border: .Some(rgb(VOID)) })
         v.col("edge", ui.Box { w: .Fill, h: .Fill, style: edge }, |mut v| {
-            v.row("fill", ui.Box { w: .Fill, h: .Fill, style: fill, align: .Center, justify: .Center, gap: 7.0, pad: ui.Insets.xy(spec.pad - 2.0, 0.0) }, |mut v| {
+            v.row("fill", ui.Box { w: .Fill, h: .Fill, style: fill, align: .Center, justify: .Center, gap: 7.0, pad: ui.Insets.xy(spec.pad - width, 0.0) }, |mut v| {
                 if spec.icon is .Some((name, size, rest, over)) { icon(mut v, s, "icon", name, size, if hovered { over } else { rest }) }
-                line(mut v, "label", s.caps(label), spec.size, if spec.look == .Plain && spec.h < 32.0 { STRONG } else { CAPS }, rgb(ink))
+                line(mut v, "label", if quiet { label.clone() } else { s.caps(label) }, spec.size, if quiet { STRONG } else { CAPS }, rgb(ink))
             })
         })
         if spec.enabled { v.button_box("hit", "", .Fill, .Fill, v.style(ui.Style { bg: .Some(ui.Color.clear()), focus_for: id }), move msg) }

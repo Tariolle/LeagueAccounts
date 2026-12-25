@@ -148,6 +148,7 @@ pub enum Work {
     SaveLanguage { lang: la.Lang }
     Import
     Export
+    PasteMany
     EnablePlugin
     RemovePlugin
     PluginDeclined
@@ -200,6 +201,7 @@ pub enum Msg {
     CancelLogin
     CloseLogin
     RetryLogin
+    KeepLocale
 }
 
 pub struct State {
@@ -688,6 +690,7 @@ pub fn State.tick(mut s: State) {
     let kept: Vec<Toast> = []
     for t in s.toasts { if t.ends > now { kept.push(t.clone()) } }
     if kept.len() != s.toasts.len() { s.toasts = kept }
+    if s.tip is .Some(t) && !t.shown && now >= t.since + 450 { s.tip = .Some(Tip { shown: true, ..t.clone() }) }
 }
 
 pub fn State.update(mut s: State, move msg: Msg) {
@@ -751,6 +754,7 @@ pub fn State.update(mut s: State, move msg: Msg) {
         .CloseUpdate => { let _ = s.update_closed.insert(s.update.key()) }
         .CancelLogin => s.cancel_login()
         .CloseLogin => { s.login = .None }
+        .KeepLocale => s.close_dialog()
         .RetryLogin => if s.login is .Some(l) {
             let key = l.key.clone()
             s.login = .None
