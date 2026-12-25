@@ -54,6 +54,8 @@ pub struct Words {
     priv texts: Map<str, str> = Map.new()
 }
 
+pub fn Words.new() -> Words { Words {} }
+
 /// Every string of a flat JSON object.
 fn json_strings(json: str) -> Map<str, str> {
     let out: Map<str, str> = Map.new()

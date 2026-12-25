@@ -1,0 +1,512 @@
+/// The window: title bar, filters and the accounts, as cards or rows.
+namespace la.view
+
+pub const TITLE_BAR: f32 = 64.0
+
+/// Tier colours, dark and light, for the LP bar.
+const SHADES: [(u32, u32); 10] = [
+    (0x2A6F9A, 0xFFF4CC), (0x7D1720, 0xFFBCC1), (0x5D2A8A, 0xEBCBFF), (0x2C3D9E, 0xCDD8FF), (0x13643A, 0xA6F7C6)
+    (0x17675E, 0xA6F3E7), (0x8A6316, 0xFFE7A3), (0x5E6B78, 0xEEF4F9), (0x6A3F26, 0xEFB489), (0x4A403C, 0xC9BDB7)
+]
+
+/// Draws the whole window.
+pub fn draw(s: State, mut v: ui.View<Msg>) {
+    let size = v.vp()
+    v.stack("root", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(NIGHT)), clip_children: true }) }, |mut v| {
+        v.col("page", ui.Box.fill(), |mut v| {
+            title_bar(mut v, s, size.w)
+            body(mut v, s, size)
+        })
+    })
+    shortcuts(mut v, s)
+}
+
+/// A 16:9 picture covering the window.
+pub fn backdrop(mut v: ui.View<Msg>, s: State, name: str, size: ui.Size) {
+    let scale = std.num.max(size.w / 1280.0, size.h / 720.0)
+    v.stack("backdrop", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: v.style(ui.Style { clip_children: true }) }, |mut v| {
+        picture(mut v, s, "art", name, 1280.0 * scale, 720.0 * scale)
+    })
+}
+
+fn title_bar(mut v: ui.View<Msg>, s: State, width: f32) {
+    v.stack("title-bar", ui.Box { w: .Fill, h: .Fixed { pt: TITLE_BAR } }, |mut v| {
+        v.col("rails", ui.Box.fill(), |mut v| {
+            v.rect("top", ui.Box { w: .Fill, h: .Fixed { pt: 2.0 }, style: v.style(ui.Style { bg: .Some(rgb(BRONZE)) }) })
+            v.space()
+            rule(mut v, "bottom", rgba(GOLD, 0.22))
+        })
+        v.row("sides", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: 12.0, pad: ui.Insets { left: 24.0, top: 0.0, right: 12.0, bottom: 0.0 } }, |mut v| {
+            picture(mut v, s, "app-icon", picture_name("icons/app.png", 28), 28.0, 28.0)
+            line(mut v, "app-name", if s.words.lang.chinese() { "League Accounts" } else { "LEAGUE ACCOUNTS" }, 14.7, CAPS, rgb(CREAM))
+            v.space()
+            v.row("controls", ui.Box { w: .Hug, h: .Fill, align: .Center, gap: 0.0 }, |mut v| {
+                icon_button(mut v, s, "settings", "control-settings", 17, (.Muted, .Cream), 36.0, 36.0, s.say("side.settings"), .OpenSettings)
+                gap_w(mut v, "before", 6.0)
+                v.rect("divider", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fixed { pt: 18.0 }, style: v.style(ui.Style { bg: .Some(rgba(GOLD, 0.2)) }) })
+                gap_w(mut v, "after", 4.0)
+                icon_button(mut v, s, "minimize", "control-hide", 18, (.Muted, .Cream), 36.0, 36.0, "", .Do { work: .Window { act: .Minimize } })
+                icon_button(mut v, s, "maximize", if s.maximized { "restore" } else { "maximize" }, 18, (.Muted, .Cream), 36.0, 36.0, "", .Do { work: .Window { act: .Maximize } })
+                icon_button(mut v, s, "close", "control-close", 18, (.Muted, .Danger), 36.0, 36.0, "", .Do { work: .Window { act: .Close } })
+            })
+        })
+        v.row("modes", ui.Box { w: .Fill, h: .Fill, justify: .Center, pad: ui.Insets { left: 12.0, top: 0.0, right: 0.0, bottom: 0.0 } }, |mut v| {
+            mode_tab(mut v, s, "lol", "icons/lol.png", s.say("mode.lol"), .Lol)
+            mode_tab(mut v, s, "tft", "icons/tft.png", s.say("mode.tft"), .Tft)
+        })
+    })
+}
+
+/// The width of a game's tab, which the window's frame needs to know what isn't title bar.
+pub const TAB_WIDTH: f32 = 225.0
+
+fn mode_tab(mut v: ui.View<Msg>, s: State, key: str, file: str, label: str, mode: la.Mode) {
+    let on = s.mode == mode
+    let id = v.scope_id().child(key)
+    let hovered = v.hover_within(id)
+    v.stack(key, ui.Box { w: .Fixed { pt: TAB_WIDTH }, h: .Fill, style: v.style(ui.Style { clip_children: true }) }, |mut v| {
+        if on || hovered {
+            v.col("wash", ui.Box { w: .Fill, h: .Fill, justify: .End }, |mut v| {
+                v.rect("fade", ui.Box { w: .Fill, h: .Fixed { pt: if hovered { 42.0 } else { 35.0 } }, style: v.style(ui.Style { gradient: .Some(ui.Gradient { from: rgba(TAN, 0.0), to: rgba(TAN, if hovered { 0.3 } else { 0.15 }), vertical: true }) }) })
+            })
+            v.col("light", ui.Box { w: .Fill, h: .Fill, justify: .End }, |mut v| {
+                v.image_styled("glow", ui.Size { w: TAB_WIDTH, h: 24.0 }, s.art.find(picture_name("controls/nav-highlight.png", 225)), v.style(ui.Style { opacity: if hovered { 1.0 } else { 0.42 } }))
+            })
+        }
+        if on {
+            v.col("mark", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets { left: 0.0, top: 1.0, right: 0.0, bottom: 0.0 } }, |mut v| picture(mut v, s, "pointer", picture_name("controls/nav-pointer.png", 28), 28.0, 14.0))
+        }
+        v.row("tab", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 9.0 }, |mut v| {
+            v.image_styled("game", ui.Size { w: 23.0, h: 23.0 }, s.art.find(picture_name(file, 23)), v.style(ui.Style { opacity: if on { 1.0 } else { 0.55 } }))
+            line(mut v, "name", s.caps(label), 13.0, CAPS, rgb(if on || hovered { CREAM } else { MUTED }))
+        })
+        v.button_box("hit", "", .Fill, .Fill, v.style(ui.Style { bg: .Some(ui.Color.clear()) }), .SetMode { mode })
+    })
+}
+
+fn body(mut v: ui.View<Msg>, s: State, size: ui.Size) {
+    v.scroll("body", ui.Box { w: .Fill, h: .Fill }, |mut v| {
+        v.col("inner", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: 28.0, top: 0.0, right: 39.0, bottom: 32.0 } }, |mut v| {
+            toolbar(mut v, s)
+            gap_h(mut v, "toolbar-gap", 14.0)
+            if s.save_failed { save_error(mut v, s) }
+            if s.load_failed { load_error(mut v, s) } else {
+                let shown = s.visible()
+                if shown.is_empty() { empty(mut v, s) } else { accounts(mut v, s, shown, size.w) }
+            }
+        })
+    })
+}
+
+fn toolbar(mut v: ui.View<Msg>, s: State) {
+    v.col("toolbar", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: 0.0, top: 14.0, right: 0.0, bottom: 0.0 } }, |mut v| {
+        v.row("filters", ui.Box { w: .Fill, h: .Fixed { pt: 34.0 }, gap: 8.0, align: .Center }, |mut v| {
+            search_box(mut v, s)
+            select(mut v, s, "servers", SelectSpec { what: .Servers })
+            if s.mode == .Lol {
+                select(mut v, s, "friend", SelectSpec { what: .Friend, label: s.say("toolbar.friend") })
+                if s.friend is .Some(tier) && tier > 2 { select(mut v, s, "division", SelectSpec { what: .Division }) }
+            }
+            select(mut v, s, "sort", SelectSpec { what: .SortBy })
+            v.space()
+            v.row("layouts", ui.Box { w: .Hug, h: .Hug, gap: 2.0 }, |mut v| {
+                layout_button(mut v, s, "grid", "layout-grid", !s.list, false)
+                layout_button(mut v, s, "list", "list", s.list, true)
+            })
+            button(mut v, s, "add", s.say("side.add"), ButtonSpec { look: .Primary, h: 34.0, pad: 16.0, icon: .Some(("icon_plus", 13, .Gold, .Cream)), enabled: !s.load_failed }, .OpenAdd)
+        })
+        gap_h(mut v, "between", 6.0)
+        v.row("status", ui.Box { w: .Fill, h: .Fixed { pt: 34.0 }, align: .Center }, |mut v| {
+            tiers(mut v, s)
+            v.space()
+            schedule(mut v, s)
+        })
+        rule(mut v, "rule", rgba(GOLD, 0.18))
+    })
+}
+
+fn search_box(mut v: ui.View<Msg>, s: State) {
+    let focused = s.typing == .Some(.Search)
+    let frame = v.style(ui.Style { bg: .Some(veil(VOID, 0.72)), border_w: 1.0, border: .Some(rgb(if focused { GOLD } else { 0x594722 })) })
+    v.row("search", ui.Box { w: .Fixed { pt: 340.0 }, h: .Fill, align: .Center, gap: 12.0, style: frame, pad: ui.Insets.xy(12.0, 0.0) }, |mut v| {
+        icon(mut v, s, "glass", "search", 16, .Gold)
+        input(mut v, "text", s.search, s.say("toolbar.search"), 13.0, .Search)
+    })
+}
+
+/// A bare one-line text box, with its hint while it is empty.
+pub fn input(mut v: ui.View<Msg>, key: str, value: str, hint: str, size: f32, field: Field) {
+    v.stack("$key-box", ui.Box { w: .Fill, h: .Fixed { pt: 30.0 } }, |mut v| {
+        // The box shows its label while it is empty, in its own colour.
+        let style = v.style(ui.Style { font: ui.Font.sized(size, BODY), color: .Some(rgb(if value.is_empty() { 0x7C8D98 } else { CREAM })), caret_ink: .Some(rgb(CREAM)), bg: .Some(ui.Color.clear()), pad: ui.Insets.xy(0.0, 6.0) })
+        v.field(key, hint, value, ui.FieldSpec { w: .Fill, h: .Fill, style }, { move text => Msg.Type { field, text } })
+        v.on_input({ move e => match e.kind {
+            .Focus => .Send(Msg.Typing { field: .Some(field) })
+            .Blur => .Send(Msg.Typing { field: .None })
+            _ => .Pass
+        } })
+    })
+}
+
+fn layout_button(mut v: ui.View<Msg>, s: State, key: str, name: str, on: bool, list: bool) {
+    icon_button(mut v, s, key, name, 15, if on { (.Cream, .Cream) } else { (.Dim, .Quiet) }, 30.0, 34.0, s.say(if list { "view.list" } else { "view.grid" }), .SetList { list })
+}
+
+fn tiers(mut v: ui.View<Msg>, s: State) {
+    let counts = s.tier_counts()
+    v.row("tiers", ui.Box { w: .Hug, h: .Fill, gap: 2.0 }, |mut v| {
+        for tier in 0..la.UNRANKED + 1 {
+            if counts[tier] == 0 { continue }
+            let on = s.tier == .Some(tier)
+            let id = v.id_at("tier", tier)
+            let bright = on || v.hover_within(id)
+            v.stack_at("tier", tier, ui.Box { w: .Fixed { pt: 30.0 }, h: .Fill }, |mut v| {
+                if on {
+                    v.col("mark", ui.Box { w: .Fill, h: .Fill, justify: .End, style: v.style(ui.Style { gradient: .Some(ui.Gradient { from: rgba(GOLD, 0.02), to: rgba(GOLD, 0.16), vertical: true }) }) }, |mut v| {
+                        v.rect("line", ui.Box { w: .Fill, h: .Fixed { pt: 2.0 }, style: v.style(ui.Style { bg: .Some(rgb(GOLD)) }) })
+                    })
+                }
+                v.col("crest", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }, |mut v| {
+                    let opacity: f32 = if bright { 1.0 } else if s.tier.is_some() { 0.34 } else { 0.82 }
+                    v.image_styled("art", ui.Size { w: 30.0, h: 28.0 }, s.art.find(mini_name(tier, s.mode)), v.style(ui.Style { opacity }))
+                })
+                v.button_box("hit", "", .Fill, .Fill, v.style(ui.Style { bg: .Some(ui.Color.clear()) }), .Tier { tier })
+            })
+            tooltip(mut v, s, id, "${s.words.tier(la.TIERS[tier])} (${counts[tier]})")
+        }
+    })
+}
+
+/// "h:mm:ss" or "m:ss", like the client's ladder countdown.
+pub fn countdown(ms: u64) -> str {
+    let seconds = (ms + 999) / 1000
+    let (h, m, sec) = (seconds / 3600, seconds % 3600 / 60, la.zero_pad(seconds % 60, 2))
+    if h > 0 { "$h:${la.zero_pad(m, 2)}:$sec" } else { "$m:$sec" }
+}
+
+/// "NEXT RANK UPDATE: 22:41", "REFRESHING RANKS 3/11" or "AUTO REFRESH IS OFF"; a click updates now.
+fn schedule(mut v: ui.View<Msg>, s: State) {
+    let next = s.settings.next_refresh_at()
+    let left = if next is .Some(at) && at > s.now { at - s.now } else { 0 }
+    let (text, time) = if s.refreshing {
+        (s.say("schedule.running").replace("…", ""), if s.refresh_total > 0 { "${s.refresh_done}/${s.refresh_total}" } else { "" })
+    } else if next.is_none() { (s.say("schedule.off"), "") }
+    else if left > 1000 { ("${s.say("schedule.nextLabel")}:", countdown(left)) }
+    else { (s.say("schedule.soon"), "") }
+    let id = v.scope_id().child("schedule")
+    let hovered = !s.refreshing && v.hover_within(id)
+    v.row("schedule", ui.Box { w: .Hug, h: .Fixed { pt: 28.0 }, align: .Center, gap: 5.0 }, |mut v| {
+        if s.refreshing { spinner(mut v, s, "icon", 14.0) } else { icon(mut v, s, "icon", "refresh", 13, if hovered { .Cream } else { .Gold }) }
+        line(mut v, "label", s.caps(text), 11.5, CAPS, rgb(if hovered { CREAM } else if next.is_none() && !s.refreshing { 0x7C8D98 } else { MUTED }))
+        if !time.is_empty() { line(mut v, "time", time, 11.5, CAPS, rgb(if hovered { CREAM } else { GOLD })) }
+    })
+    if !s.refreshing && !s.load_failed { v.on_click(.Refresh { force: false }) }
+}
+
+/// The client's turning ring: one turn in four seconds.
+pub fn spinner(mut v: ui.View<Msg>, s: State, key: str, size: f32) {
+    v.image(key, ui.Size { w: size, h: size }, s.art.find(turn_name(s.now % 4000 * TURNS / 4000)))
+}
+
+fn accounts(mut v: ui.View<Msg>, s: State, shown: [la.Account], width: f32) {
+    let (count, card_w) = columns(width, s.list)
+    let gap: f32 = if s.list { 6.0 } else { 12.0 }
+    let rows = (shown.len() + count - 1) / count
+    v.col("accounts", ui.Box { w: .Fill, h: .Hug, gap }, |mut v| {
+        for row in 0..rows {
+            v.row_ix(row, ui.Box { w: .Fill, h: .Hug, gap: if s.list { 10.0 } else { 12.0 } }, |mut v| {
+                for at in row * count..std.num.min((row + 1) * count, shown.len()) {
+                    let a = shown[at].clone()
+                    let key = "${a.server}:${a.account_id}"
+                    card(mut v, s, key, a, card_w)
+                    card_input(mut v, a)
+                }
+            })
+        }
+    })
+}
+
+fn card_input(mut v: ui.View<Msg>, a: la.Account) {
+    let key = a.key()
+    v.on_input({ move e => match e.kind {
+        .Down { button: .Right, .. } => .Send(Msg.Open { what: .Menu { key: key.clone() }, at: ui.Rect { x: e.rect.x + e.x, y: e.rect.y + e.y, w: 0.0, h: 0.0 } })
+        .Down { button: .Left, clicks } => .Send(if clicks == 2 { Msg.Edit { key: key.clone() } } else { Msg.Select { key: key.clone() } })
+        _ => .Pass
+    } })
+}
+
+fn card(mut v: ui.View<Msg>, s: State, key: str, a: la.Account, width: f32) {
+    let id = v.scope_id().child(key)
+    let lit = v.hover_within(id) || s.selected == .Some(a.key())
+    let edge = if lit { ui.Style { gradient: vertical(0xF0E6D2, 0xC89B3C), pad: ui.Insets.all(1.0) } } else { ui.Style { bg: .Some(ui.Color.clear()), border_w: 1.0, border: .Some(rgba(0x3C3C41, 0.7)), pad: ui.Insets.all(1.0) } }
+    let fill = ui.Style { bg: .Some(if lit { rgb(0x030D16) } else { veil(VOID, 0.7) }) }
+    v.col(key, ui.Box { w: .Fixed { pt: width }, h: .Hug, pad: ui.Insets.all(1.0) }, |mut v| {
+        v.col("edge", ui.Box { w: .Fill, h: .Hug, style: v.style(edge) }, |mut v| {
+            if s.list { row_face(mut v, s, a, lit, v.style(fill), width - 4.0) } else { card_face(mut v, s, a, lit, v.style(fill), width - 4.0) }
+        })
+    })
+}
+
+fn card_face(mut v: ui.View<Msg>, s: State, a: la.Account, lit: bool, fill: ui.StyleId, width: f32) {
+    let inner = width - 25.0
+    v.stack("face", ui.Box { w: .Fill, h: .Fixed { pt: 218.0 }, style: fill }, |mut v| {
+        v.col("lines", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 13.0, top: 12.0, right: 12.0, bottom: 11.0 } }, |mut v| {
+            name_line(mut v, s, a, lit, 18.0, inner - 28.0)
+            gap_h(mut v, "name-gap", 7.0)
+            chips(mut v, s, a, inner, false)
+            gap_h(mut v, "rank-gap", 4.0)
+            v.row("rank", ui.Box { w: .Fill, h: .Fixed { pt: 80.0 }, align: .Center }, |mut v| {
+                gap_w(mut v, "crest-room", 98.0)
+                rank_block(mut v, s, a, 20.0, inner - 98.0)
+            })
+            gap_h(mut v, "history-gap", 2.0)
+            if !a.name.is_empty() && !a.riot_id_not_found {
+                rule(mut v, "history-rule", rgba(GOLD, 0.1))
+                v.row("history", ui.Box { w: .Fill, h: .Fixed { pt: 25.0 }, align: .Center, gap: 5.0 }, |mut v| history(mut v, s, a, 11.0))
+            }
+            v.space()
+            button(mut v, s, "login", s.say("card.login"), ButtonSpec { look: .Play, w: .Fill, h: 32.0, size: PLAY_SIZE, icon: .Some(("icon_next", 14, .Ice, .Cream)) }, .Start { key: a.key() })
+        })
+        v.col("crest-place", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: 7.0, top: 63.0, right: 0.0, bottom: 0.0 } }, |mut v| crest(mut v, s, a, CARD_CREST, 100.0))
+        v.row("corner", ui.Box { w: .Fill, h: .Hug, justify: .End, pad: ui.Insets { left: 0.0, top: 6.0, right: 4.0, bottom: 0.0 } }, |mut v| more_button(mut v, s, a))
+    })
+}
+
+const PLAY_SIZE: f32 = 11.6
+
+fn row_face(mut v: ui.View<Msg>, s: State, a: la.Account, lit: bool, fill: ui.StyleId, width: f32) {
+    let play = v.measure_text(s.caps(s.say("card.login")), ui.Font.sized(PLAY_SIZE, CAPS)) + 53.0
+    // Last season needs a wide row.
+    let past = width >= 700.0
+    let room = width - 24.0 - play - 26.0 - if past { 48.0 } else { 36.0 }
+    let left = if past { room * 0.4 } else { room / 2.0 }
+    let middle = if past { room * 0.3833 } else { room / 2.0 }
+    v.row("face", ui.Box { w: .Fill, h: .Fixed { pt: 52.0 }, style: fill, align: .Center, gap: 12.0, pad: ui.Insets { left: 13.0, top: 0.0, right: 7.0, bottom: 0.0 } }, |mut v| {
+        v.col("identity", ui.Box { w: .Fixed { pt: left }, h: .Hug }, |mut v| {
+            name_line(mut v, s, a, lit, 15.0, left)
+            gap_h(mut v, "name-gap", 4.0)
+            chips(mut v, s, a, left, true)
+        })
+        v.row("rank", ui.Box { w: .Fixed { pt: middle }, h: .Hug, align: .Center, gap: 10.0 }, |mut v| {
+            crest(mut v, s, a, LIST_CREST, 56.0)
+            rank_block(mut v, s, a, 15.0, middle - 66.0)
+        })
+        if past { v.col("history", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }, |mut v| history(mut v, s, a, 11.0)) }
+        button(mut v, s, "login", s.say("card.login"), ButtonSpec { look: .Play, h: 32.0, size: PLAY_SIZE, pad: 16.0, icon: .Some(("icon_next", 14, .Ice, .Cream)) }, .Start { key: a.key() })
+        more_button(mut v, s, a)
+    })
+}
+
+fn more_button(mut v: ui.View<Msg>, s: State, a: la.Account) {
+    let id = v.scope_id().child("more")
+    let ink: Ink = if v.hover_within(id) { .Cream } else { .Dark }
+    let key = a.key()
+    v.col("more", ui.Box { w: .Fixed { pt: 26.0 }, h: .Fixed { pt: 28.0 }, align: .Center, justify: .Center }, |mut v| icon(mut v, s, "dots", "ellipses", 16, ink))
+    v.on_input({ move e => match e.kind {
+        .Down { button: .Left, .. } => .Send(Msg.Open { what: .Menu { key: key.clone() }, at: ui.Rect { x: e.rect.x, y: e.rect.y + e.rect.h + 6.0, w: 0.0, h: 0.0 } })
+        _ => .Pass
+    } })
+}
+
+fn name_line(mut v: ui.View<Msg>, s: State, a: la.Account, lit: bool, size: f32, room: f32) {
+    let (name, tag) = split_riot_id(label(a))
+    let hash = if tag.is_empty() { "" } else { "#$tag" }
+    let tag_w = if hash.is_empty() { 0.0 } else { v.measure_text(hash, ui.Font.sized(12.0, STRONG)) + 5.0 }
+    let shown = fitted(mut v, name, size, TITLE, room - tag_w - 22.0)
+    v.row("name", ui.Box { w: .Fill, h: .Fixed { pt: size * 1.25 }, align: .Baseline, gap: 5.0 }, |mut v| {
+        line(mut v, "game-name", shown, size, TITLE, rgb(CREAM))
+        if !hash.is_empty() { line(mut v, "tag", hash, 12.0, STRONG, rgb(ASH)) }
+        if lit && !a.name.is_empty() {
+            let id = v.scope_id().child("copy")
+            icon(mut v, s, "copy", "icon_copy", 13, if v.hover_within(id) { .Cream } else { .Dark })
+            v.on_click(.CopyRiotId { key: a.key() })
+        }
+    })
+}
+
+@derive(Copy)
+struct ChipInk { text: u32, border: u32, fill: f32 }
+
+fn chip(mut v: ui.View<Msg>, s: State, key: str, art: Option<(str, Ink)>, text: str, ink: ChipInk, detail: str) {
+    let style = v.style(ui.Style { border_w: 1.0, border: .Some(rgb(ink.border)), bg: .Some(rgba(ink.border, ink.fill)) })
+    let id = v.scope_id().child(key)
+    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 15.0 }, align: .Center, gap: 3.0, style, pad: ui.Insets.xy(5.0, 0.0) }, |mut v| {
+        if art is .Some((name, color)) { icon(mut v, s, "icon", name, 11, color) }
+        line(mut v, "text", text, 10.0, BODY, rgb(ink.text))
+    })
+    tooltip(mut v, s, id, detail)
+}
+
+/// Region, level, suspension, decay, phone and note, then the account ID.
+fn chips(mut v: ui.View<Msg>, s: State, a: la.Account, room: f32, row: bool) {
+    let small = ui.Font.sized(10.0, BODY)
+    let ban: Option<la.Ban> = if a.ban is .Some(b) && b.active(s.now) { .Some(b) } else { .None }
+    let left: Option<la.DecayLeft> = if s.mode == .Lol { a.decay_left(s.now) } else { .None }
+    let warned = ban.is_some() || left.is_some()
+    let level_text = if a.level.is_empty() || row && warned && room < 200.0 { "" } else { s.say("card.level") }
+    let ban_text = if ban is .Some(b) {
+        if b.until is .Some(until) { s.words.say_with("ban.chip", [la.slot("time", s.words.ban_left(until, s.now))]) } else { s.say("ban.permanent") }
+    } else { "" }
+    let decay_text = if left is .Some(d) { if d.soonest == 0 { s.say("decay.now") } else { s.words.say_with("decay.chip", [la.slot("d", "${d.soonest}")]) } } else { "" }
+    // The account ID takes a second line rather than being squeezed out.
+    let used = v.measure_text(a.region_display, small) + 12.0
+    if !level_text.is_empty() { used += v.measure_text(level_text, small) + v.measure_text(a.level, small) + 12.0 }
+    if !ban_text.is_empty() { used += v.measure_text(ban_text, small) + 32.0 }
+    if !decay_text.is_empty() { used += v.measure_text(decay_text, small) + 32.0 }
+    if a.phone_verified == .Some(true) { used += 16.0 }
+    if !a.description.is_empty() { used += 18.0 }
+    let id_w = v.measure_text(a.account_id, small) + 4.0
+    let below = used + id_w > room - (if row { 0.0 } else { 16.0 })
+    v.stack("meta", ui.Box { w: .Fill, h: .Fixed { pt: if row && below { 29.0 } else { 15.0 } } }, |mut v| {
+        v.row("chips", ui.Box { w: .Fill, h: .Fixed { pt: 15.0 }, align: .Center, gap: if row { 7.0 } else { 6.0 } }, |mut v| {
+            chip(mut v, s, "server", .None, a.region_display, ChipInk { text: 0xA6B3B7, border: 0x4C5A60, fill: 0.0 }, "")
+            if !level_text.is_empty() {
+                v.row("level", ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center }, |mut v| {
+                    line(mut v, "word", level_text, 10.0, BODY, rgb(0x93A3AB))
+                    line(mut v, "value", a.level, 10.0, STRONG, rgb(0xD6CDB9))
+                })
+            }
+            if ban is .Some(b) {
+                let detail = if b.until is .Some(until) { s.words.say_with("ban.until", [la.slot("date", s.words.date_time(until, s.offset_s))]) } else { s.say("ban.permanent") }
+                chip(mut v, s, "ban", .Some(("warning", .Rust)), ban_text, ChipInk { text: 0xE8A49B, border: 0x8F3A33, fill: 0.14 }, detail)
+            }
+            if left is .Some(d) && a.decay is .Some(decay) {
+                let (ink, art): (ChipInk, Ink) = if d.soonest == 0 { (ChipInk { text: 0xE8A49B, border: 0x8F3A33, fill: 0.14 }, .Rust) }
+                    else if d.soonest <= 3 { (ChipInk { text: CREAM, border: GOLD, fill: 0.1 }, .Gold) }
+                    else { (ChipInk { text: MUTED, border: UMBER, fill: 0.0 }, .Bronze) }
+                chip(mut v, s, "decay", .Some(("clock", art)), decay_text, ink, s.words.decay_detail(decay, d, s.offset_s))
+            }
+            if a.phone_verified == .Some(true) {
+                let id = v.scope_id().child("phone")
+                v.stack("phone", ui.Box { w: .Fixed { pt: 10.0 }, h: .Fixed { pt: 14.0 } }, |mut v| v.image("art", ui.Size { w: 10.0, h: 14.0 }, s.art.find(icon_name("mobile", 20, .Gold))))
+                tooltip(mut v, s, id, "${s.say("phone.linked")}\n${s.say("phone.detail")}")
+            }
+            if !a.description.is_empty() {
+                let id = v.scope_id().child("note")
+                icon(mut v, s, "note", "info-icon", 12, .Soft)
+                tooltip(mut v, s, id, a.description)
+            }
+            if row && !below { line(mut v, "account-id", a.account_id, 10.5, BODY, rgb(0x738891)) }
+        })
+        if row && !below { return }
+        let top: f32 = if below { 14.0 } else { 0.0 }
+        v.row("id-line", ui.Box { w: .Fill, h: .Fixed { pt: 15.0 + top }, align: .Center, justify: if row { .Start } else { .End }, pad: ui.Insets { left: 0.0, top, right: if row { 0.0 } else { 16.0 }, bottom: 0.0 } }, |mut v| {
+            line(mut v, "account-id", a.account_id, 10.0, BODY, rgb(0x738891))
+        })
+    })
+}
+
+fn crest(mut v: ui.View<Msg>, s: State, a: la.Account, size: (u64, u64), slot: f32) {
+    let tier = std.num.min(a.rank(s.mode).index(), la.UNRANKED)
+    let banned = a.ban is .Some(b) && b.active(s.now)
+    let (w, h) = (size.0.to_f32(), size.1.to_f32())
+    v.stack("crest", ui.Box { w: .Fixed { pt: slot }, h: .Fixed { pt: h }, align: .Center, justify: .Center }, |mut v| {
+        v.image_styled("art", ui.Size { w, h }, s.art.find(crest_name(if banned { tier + BANNED } else { tier }, size)), v.style(ui.Style { opacity: if tier == la.UNRANKED { 0.9 } else { 1.0 } }))
+    })
+}
+
+fn rank_block(mut v: ui.View<Msg>, s: State, a: la.Account, size: f32, room: f32) {
+    let rank = a.rank(s.mode)
+    let tier = rank.index()
+    let pending = s.pending.contains(a.key())
+    v.stack("block", ui.Box { w: .Fixed { pt: room }, h: .Hug }, |mut v| {
+        let id = v.scope_id().child("standing")
+        v.col("standing", ui.Box { w: .Fill, h: .Hug, style: v.style(ui.Style { opacity: if pending { 0.35 } else { 1.0 } }) }, |mut v| {
+            if a.name.is_empty() || a.riot_id_not_found {
+                prose(mut v, "notice", s.say(if a.name.is_empty() { "card.noRiotId" } else { "card.riotIdNotFound" }), 12.0, rgb(MUTED))
+                gap_h(mut v, "notice-gap", 4.0)
+                v.button_box("edit", s.say(if a.name.is_empty() { "card.addRiotId" } else { "card.updateRiotId" }), .Hug, .Hug, v.style(ui.Style { hover_color: .Some(rgb(CREAM)), ..type_style(11.0, STRONG, rgb(0xD5BC88)) }), .Edit { key: a.key() })
+            } else {
+                // A long tier name shrinks to its column.
+                let name = s.caps(rank.label(s.words))
+                let wide = v.measure_text(name, ui.Font.sized(size, CAPS))
+                let fit = if wide > room { std.num.max(size * room / wide - 0.2, 9.0) } else { size }
+                v.row("tier", ui.Box { w: .Fill, h: .Fixed { pt: size * 1.15 }, align: .Center }, |mut v| line(mut v, "name", name, fit, CAPS, rgb(CREAM)))
+                if rank.ranked() && !rank.lp.is_empty() {
+                    gap_h(mut v, "lp-gap", if size > 18.0 { 4.0 } else { 1.0 })
+                    v.row("lp", ui.Box { w: .Fill, h: .Fixed { pt: if size > 18.0 { 18.0 } else { 14.0 } }, align: .Center }, |mut v| line(mut v, "points", "${rank.lp} LP", if size > 18.0 { 14.0 } else { 11.0 }, CAPS, rgb(MUTED)))
+                }
+                gap_h(mut v, "bar-gap", if size > 18.0 { 10.0 } else { 4.0 })
+                let share = rank.progress()
+                v.stack("bar", ui.Box { w: .Fill, h: .Fixed { pt: 2.0 }, style: v.style(ui.Style { bg: .Some(rgba(0xFFFFFF, 0.06)) }) }, |mut v| {
+                    if share > 0.0 {
+                        let (dark, light) = SHADES[tier]
+                        v.rect("part", ui.Box { w: .Fixed { pt: room * share }, h: .Fill, style: v.style(ui.Style { gradient: .Some(ui.Gradient { from: rgb(dark), to: rgb(light) }) }) })
+                    }
+                })
+            }
+        })
+        tooltip(mut v, s, id, s.words.rank_detail(a, s.mode, s.now, s.offset_s))
+        if pending { v.col("wait", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }, |mut v| spinner(mut v, s, "ring", 24.0)) }
+    })
+}
+
+fn history(mut v: ui.View<Msg>, s: State, a: la.Account, size: f32) {
+    let saved = match s.mode { .Lol => a.reached_last_season.clone(), .Tft => a.tft.last_set.clone() }
+    line(mut v, "season", s.say(if s.mode == .Lol { "card.lastSeason" } else { "card.lastSet" }), size, BODY, rgb(MUTED))
+    line(mut v, "standing", s.words.standing(saved), size, BODY, rgb(CREAM))
+}
+
+fn empty(mut v: ui.View<Msg>, s: State) {
+    let none = s.accounts.is_empty()
+    v.col("empty", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 10.0, pad: ui.Insets { left: 0.0, top: 90.0, right: 0.0, bottom: 0.0 } }, |mut v| {
+        v.image_styled("poro", ui.Size { w: 88.0, h: 88.0 }, s.art.find(picture_name("icons/empty-poro.png", 88)), v.style(ui.Style { opacity: 0.7 }))
+        line(mut v, "title", s.caps(s.say(if none { "empty.noneTitle" } else { "empty.noMatchTitle" })), 24.0, TITLE, rgb(CREAM))
+        line(mut v, "text", s.say(if none { "empty.noneText" } else { "empty.noMatchText" }), 14.0, BODY, rgb(0xA1AFB4))
+        if none {
+            line(mut v, "client", if s.riot_found { s.say("empty.clientFound") } else { "${s.say("settings.clientMissing")} ${s.say("empty.clientHelp")}" }, 12.0, BODY, rgb(0x7C8D98))
+            button(mut v, s, "add", s.say("side.add"), ButtonSpec { look: .Primary, h: 38.0, icon: .Some(("icon_plus", 16, .Gold, .Cream)) }, .OpenAdd)
+        } else {
+            button(mut v, s, "clear", s.say("empty.clear"), ButtonSpec { h: 38.0, icon: .Some(("control-close", 16, .Gold, .Cream)) }, .ClearFilters)
+        }
+    })
+}
+
+fn load_error(mut v: ui.View<Msg>, s: State) {
+    v.col("load-error", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 12.0, pad: ui.Insets { left: 0.0, top: 90.0, right: 0.0, bottom: 0.0 } }, |mut v| {
+        icon(mut v, s, "sign", "warning", 18, .Danger)
+        line(mut v, "title", s.say("load.title"), 24.0, TITLE, rgb(CREAM))
+        line(mut v, "text", s.say(if s.load_retried { "load.failedAgain" } else { "load.text" }), 14.0, BODY, rgb(0xA1AFB4))
+        button(mut v, s, "retry", s.say("load.retry"), ButtonSpec { look: .Primary, h: 38.0 }, .Retry)
+    })
+}
+
+fn save_error(mut v: ui.View<Msg>, s: State) {
+    let style = v.style(ui.Style { bg: .Some(rgba(0xF05252, 0.08)), border_w: 1.0, border: .Some(rgba(0xF05252, 0.3)) })
+    v.row("save-error", ui.Box { w: .Fill, h: .Fixed { pt: 38.0 }, align: .Center, gap: 10.0, style, pad: ui.Insets.xy(12.0, 0.0) }, |mut v| {
+        icon(mut v, s, "sign", "warning", 16, .Danger)
+        line(mut v, "text", s.say("toast.ranksSaveFailed"), 13.0, BODY, rgb(0xFF8A8A))
+        v.space()
+        v.button_box("again", s.say("sc.refresh"), .Hug, .Hug, v.style(ui.Style { hover_color: .Some(rgb(CREAM)), ..type_style(12.0, STRONG, rgb(0xD5BC88)) }), .Refresh { force: false })
+    })
+    gap_h(mut v, "save-error-gap", 14.0)
+}
+
+fn letter(ch: u32) -> ui.KeyIn { .Char { ch } }
+
+fn shortcuts(mut v: ui.View<Msg>, s: State) {
+    let ctrl = ui.Mods { cmd: true }
+    let both = ui.Mods { cmd: true, shift: true }
+    let none = ui.Mods {}
+    v.key(.Escape, none, .Cancel)
+    if s.login.is_some() { return }
+    if s.busy_over() { v.key(.Enter, none, .Submit); return }
+    v.key(letter('r'), ctrl, .Refresh { force: false })
+    v.key(letter('r'), both, .Refresh { force: true })
+    v.key(.F { n: 5 }, none, .Refresh { force: false })
+    v.key(.F { n: 5 }, ui.Mods { shift: true }, .Refresh { force: true })
+    v.key(letter(','), ctrl, .OpenSettings)
+    v.key(letter('n'), ctrl, .OpenAdd)
+    v.key(letter('1'), ctrl, .SetMode { mode: .Lol })
+    v.key(letter('2'), ctrl, .SetMode { mode: .Tft })
+    v.key(letter('v'), both, .StartSelected)
+    // The keys of text editing keep their meaning in the search box.
+    if s.typing.is_some() { return }
+    v.key(letter('c'), ctrl, .CopySelected { password: false })
+    v.key(letter('c'), both, .CopySelected { password: true })
+    v.key(.Delete, none, .AskDelete)
+    v.key(.Down, none, .Move { by: 1, rows: true })
+    v.key(.Up, none, .Move { by: -1, rows: true })
+    v.key(.Right, none, .Move { by: 1, rows: false })
+    v.key(.Left, none, .Move { by: -1, rows: false })
+}

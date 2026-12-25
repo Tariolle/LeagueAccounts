@@ -231,12 +231,6 @@
       "sha256": "442568c66aaa4abdba0159fc7868518e5668d48deb6f40fd1372f95a82c14576"
     },
     {
-      "file": "backgrounds/hextech.jpg",
-      "url": "https://raw.communitydragon.org/16.20/plugins/rcp-fe-lol-static-assets/global/default/lcu-alpha-backdrop.jpg",
-      "bytes": 80057,
-      "sha256": "8a5e1f52833404e53c9956651fd9b3dcea6120b42509467fcac4ff154828b388"
-    },
-    {
       "file": "backgrounds/collection.jpg",
       "url": "https://raw.communitydragon.org/16.20/plugins/rcp-fe-lol-static-assets/global/default/npe-rewards-background.jpg",
       "bytes": 76549,

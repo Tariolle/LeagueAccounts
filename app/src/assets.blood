@@ -1,0 +1,19 @@
+/// The app's pictures, fonts and texts.
+namespace la
+
+/// Files are named by their path under `assets/`, such as `icons/app.png`.
+pub service Assets {
+    fn read(name: str) -> Vec<u8> from {} fails { Missing }
+}
+
+pub struct Missing { pub name: str }
+
+/// Reads them from a folder, while developing and in tests.
+pub layer Assets.Folder(root: str): Assets needs { std.sys.Fs } {
+    fn read(name: str) -> Vec<u8> fails { Missing } {
+        match (try std.sys.Fs.read("$root/$name")).ok() {
+            .Some(bytes) => bytes
+            .None => fail Missing { name: name.clone() }
+        }
+    }
+}

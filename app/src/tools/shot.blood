@@ -1,0 +1,64 @@
+/// Draws screens without a window and saves them as pictures:
+/// `blood run la.tools.shot.main -- app/assets out [scene]…`
+namespace la.tools.shot
+
+const NOW: u64 = 1_798_203_900_000
+
+fn scene(name: str, mut s: la.view.State) {
+    if name == "tft" { s.mode = .Tft }
+    if name == "list" { s.list = true }
+    if name == "hover" { s.selected = .Some(s.accounts[0].key()) }
+    if name == "pending" { s.refreshing = true; s.refresh_total = 11; s.refresh_done = 3; for a in s.accounts { let _ = s.pending.insert(a.key()) } }
+    if name == "empty" { s.accounts = [] }
+}
+
+fn turn(mut r: ui.app.Runner<u64, la.view.Msg>, mut state: la.view.State) needs { ui.WindowHost } {
+    let _ = r.next(mut state,
+        { _s, sh => sh.window_with(1, "League Accounts", ui.app.WindowSpec { kind: .Standard { initial_size: ui.app.Size { w: 1440.0, h: 810.0 } }, capacity: 4096 }) },
+        { _id, s, v => la.view.draw(s, mut v) },
+        { s, move m, _c => s.update(move m) })
+}
+
+fn shoot(assets: str, out: str, name: str, lang: la.Lang, scale: u64) needs { ui.WindowHost, la.Assets, std.sys.Stdio } fails { la.Missing } {
+    let r = ui.app.Runner.open_headless<u64, la.view.Msg>(if scale == 2 { .Retina2x } else { .Scale1x })
+    defer r.close()
+    let state = la.tools.demo.state(NOW)
+    let english = std.text.from_utf8_lossy(la.Assets.read("lang/en.json")?)
+    state.words = la.Words.read(lang, english, std.text.from_utf8_lossy(la.Assets.read("lang/${lang.code()}.json")?))
+    scene(name, mut state)
+    let fonts = ui.app.FontSet.new()
+    for (face, file) in la.view.font_files(lang.chinese()) { fonts.add(face, "$assets/fonts/$file") }
+    r.set_fonts(move fonts)
+    for pass in 0..4 {
+        turn(mut r, mut state)
+        if pass == 0 {
+            let _ = r.with_window(1) { w =>
+                try { state.art.load(mut w, scale.to_f64().to_f32())? } catch {
+                    la.Missing { name } => std.sys.Stdio.eprintln("missing $name")
+                    _ => std.sys.Stdio.eprintln("a picture can't be read")
+                }
+            }
+            r.invalidate_all()
+        }
+    }
+    let late = state.late_art()
+    let _ = r.with_window(1) { w => let _: Option<bool> = try state.art.load_late(mut w, late.0, late.1, scale.to_f64().to_f32()) }
+    r.invalidate_all()
+    turn(mut r, mut state)
+    let _ = r.with_window(1) { w => let _ = w.screenshot("$out/$name.png") }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, ui.WindowHost } {
+        let args = std.os.args()
+        if args.len() < 3 { return 2 }
+        provide { la.Assets.Folder(args[0].clone()) } {
+            for i in 2..args.len() {
+                let parts = args[i].split(":")
+                let lang: la.Lang = if parts.len() > 1 { la.Lang.of_code(parts[1]) ?? .En } else { .En }
+                try { shoot(args[0], args[1], parts[0], lang, 1)? } catch { _ => return 1 }
+            }
+        }
+    }
+    0
+}

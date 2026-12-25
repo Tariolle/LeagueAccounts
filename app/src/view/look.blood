@@ -1,0 +1,217 @@
+/// The League client's look: colours, type, frames and controls.
+namespace la.view
+
+/// Beaufort with the spacing of a name, Beaufort capitals, its lighter cut for dialog titles, and
+/// Spiegel in two weights.
+pub const TITLE: u8 = 16
+pub const CAPS: u8 = 17
+pub const HEADING: u8 = 18
+pub const BODY: u8 = 19
+pub const STRONG: u8 = 20
+
+/// The font file behind each face. The client's own fonts have no Chinese.
+pub fn font_files(chinese: bool) -> [(u8, str); 5] {
+    if chinese {
+        [(TITLE, "lxgw-wenkai-medium.ttf"), (CAPS, "lxgw-wenkai-medium.ttf"), (HEADING, "lxgw-wenkai-medium.ttf"), (BODY, "noto-sans-sc-regular.otf"), (STRONG, "noto-sans-sc-bold.otf")]
+    } else {
+        [(TITLE, "title.otf"), (CAPS, "caps.otf"), (HEADING, "heading.otf"), (BODY, "body.otf"), (STRONG, "strong.otf")]
+    }
+}
+
+pub const VOID: u32 = 0x010A13
+/// The window's own ground.
+pub const NIGHT: u32 = 0x060E17
+pub const CREAM: u32 = 0xF0E6D2
+pub const GOLD: u32 = 0xC8AA6E
+pub const TAN: u32 = 0xCDBE91
+pub const MUTED: u32 = 0xA09B8C
+pub const BRONZE: u32 = 0x785A28
+pub const UMBER: u32 = 0x463714
+pub const SLATE: u32 = 0x1E2328
+pub const ASH: u32 = 0x5B5A56
+
+pub fn rgb(value: u32) -> ui.Color { ui.Color.from_rgb(value, 1.0) }
+/// A light colour over a dark ground, as light as browsers draw it: the window mixes colours in
+/// linear light and they don't.
+pub fn rgba(value: u32, alpha: f32) -> ui.Color { ui.Color.from_rgb(value, alpha * alpha) }
+/// A dark colour over anything, as dark as browsers draw it.
+pub fn veil(value: u32, alpha: f32) -> ui.Color { ui.Color.from_rgb(value, 1.0 - (1.0 - alpha) * (1.0 - alpha)) }
+
+pub fn type_style(size: f32, face: u8, color: ui.Color) -> ui.Style {
+    ui.Style { font: ui.Font.sized(size, face), color: .Some(color) }
+}
+
+/// One line of text at its own width.
+pub fn line(mut v: ui.View<Msg>, key: str, text: str, size: f32, face: u8, color: ui.Color) {
+    v.text(key, text, v.style(type_style(size, face, color)))
+}
+
+/// Text that wraps at the width it is given.
+pub fn prose(mut v: ui.View<Msg>, key: str, text: str, size: f32, color: ui.Color) {
+    v.text_box(key, text, .Fill, .Hug, v.style(type_style(size, BODY, color)))
+}
+
+/// `text` as far as it fits in `room`, ending with an ellipsis when it doesn't.
+pub fn fitted(mut v: ui.View<Msg>, text: str, size: f32, face: u8, room: f32) -> str {
+    let font = ui.Font.sized(size, face)
+    if v.measure_text(text, font) <= room { return text.clone() }
+    let low: u64 = 0
+    let high = text.len()
+    while low + 1 < high {
+        let middle = (low + high) / 2
+        if v.measure_text("${text[..std.text.floor_char_boundary(text, middle)]}…", font) <= room { low = middle } else { high = middle }
+    }
+    "${text[..std.text.floor_char_boundary(text, low)].trim()}…"
+}
+
+/// Capitals, as the language writes them.
+pub fn State.caps(s: State, text: str) -> str {
+    if s.words.lang.chinese() { return text.clone() }
+    std.text.upper(if s.words.lang == .Tr { text.replace("i", "İ") } else { text.clone() })
+}
+
+pub fn gap_w(mut v: ui.View<Msg>, key: str, width: f32) { v.spacer(key, .Fixed { pt: width }, .Fixed { pt: 1.0 }) }
+pub fn gap_h(mut v: ui.View<Msg>, key: str, height: f32) { v.spacer(key, .Fixed { pt: 1.0 }, .Fixed { pt: height }) }
+
+pub fn picture(mut v: ui.View<Msg>, s: State, key: str, name: str, w: f32, h: f32) {
+    v.image(key, ui.Size { w, h }, s.art.find(name))
+}
+
+pub fn icon(mut v: ui.View<Msg>, s: State, key: str, name: str, size: u64, ink: Ink) {
+    v.image(key, ui.Size { w: size.to_f32(), h: size.to_f32() }, s.art.find(icon_name(name, size, ink)))
+}
+
+pub fn vertical(from: u32, to: u32) -> Option<ui.Gradient> { .Some(ui.Gradient { from: rgb(from), to: rgb(to), vertical: true }) }
+
+/// A frame drawn as a gradient behind its contents: the client's gold borders.
+@derive(Copy)
+pub struct Frame { pub top: u32, pub bottom: u32, pub width: f32, pub fill_top: u32, pub fill_bottom: u32 }
+
+@derive(Copy, Eq)
+pub enum Look { Plain, Primary, Danger, Play }
+
+fn button_frame(look: Look, hovered: bool, enabled: bool) -> (Frame, u32) {
+    if !enabled { return (Frame { top: 0x3C3C41, bottom: 0x3C3C41, width: 2.0, fill_top: SLATE, fill_bottom: SLATE }, ASH) }
+    let gold: (u32, u32) = if hovered { (0xF0E6D8, 0xC89C3C) } else { (0xC8AA6E, 0x785B28) }
+    match look {
+        .Play => if hovered { (Frame { top: 0xCDFAFA, bottom: 0x3097C6, width: 2.0, fill_top: SLATE, fill_bottom: 0x14353F }, 0xCDFAFA) }
+            else { (Frame { top: 0x08B1B2, bottom: 0x005A82, width: 2.0, fill_top: SLATE, fill_bottom: SLATE }, 0xA3C7C7) }
+        .Primary => (Frame { top: gold.0, bottom: gold.1, width: 2.0, fill_top: if hovered { 0x1F2B31 } else { 0x1E282D }, fill_bottom: if hovered { 0x514A31 } else { 0x141B21 } }, if hovered { 0xFFF6E0 } else { CREAM })
+        .Danger => (Frame { top: gold.0, bottom: gold.1, width: 2.0, fill_top: if hovered { 0x49302A } else { 0x30201D }, fill_bottom: if hovered { 0x49302A } else { 0x30201D } }, if hovered { 0xFFD6C5 } else { 0xED9B86 })
+        .Plain => (Frame { top: gold.0, bottom: gold.1, width: 2.0, fill_top: if hovered { 0x1E232A } else { SLATE }, fill_bottom: if hovered { 0x4A4330 } else { SLATE } }, if hovered { CREAM } else { TAN })
+    }
+}
+
+pub struct ButtonSpec {
+    pub look: Look = .Plain
+    pub w: ui.Sizing = .Hug
+    pub h: f32 = 32.0
+    pub size: f32 = 12.0
+    pub pad: f32 = 14.0
+    /// An icon, its size and its two colours: at rest and under the pointer.
+    pub icon: Option<(str, u64, Ink, Ink)> = .None
+    pub enabled: bool = true
+}
+
+/// The client's flat button.
+pub fn button(mut v: ui.View<Msg>, s: State, key: str, label: str, spec: ButtonSpec, move msg: Msg) {
+    let id = v.scope_id().child(key)
+    let hovered = spec.enabled && v.hover_within(id)
+    let (frame, ink) = button_frame(spec.look, hovered, spec.enabled)
+    v.stack(key, ui.Box { w: spec.w, h: .Fixed { pt: spec.h } }, |mut v| {
+        let edge = v.style(ui.Style { gradient: vertical(frame.top, frame.bottom), pad: ui.Insets.all(frame.width) })
+        let fill = v.style(ui.Style { gradient: vertical(frame.fill_top, frame.fill_bottom), border_w: 1.0, border: .Some(rgb(VOID)) })
+        v.col("edge", ui.Box { w: .Fill, h: .Fill, style: edge }, |mut v| {
+            v.row("fill", ui.Box { w: .Fill, h: .Fill, style: fill, align: .Center, justify: .Center, gap: 7.0, pad: ui.Insets.xy(spec.pad - 2.0, 0.0) }, |mut v| {
+                if spec.icon is .Some((name, size, rest, over)) { icon(mut v, s, "icon", name, size, if hovered { over } else { rest }) }
+                line(mut v, "label", s.caps(label), spec.size, if spec.look == .Plain && spec.h < 32.0 { STRONG } else { CAPS }, rgb(ink))
+            })
+        })
+        if spec.enabled { v.button_box("hit", "", .Fill, .Fill, v.style(ui.Style { bg: .Some(ui.Color.clear()), focus_for: id }), move msg) }
+    })
+}
+
+/// An icon alone, brighter under the pointer.
+pub fn icon_button(mut v: ui.View<Msg>, s: State, key: str, name: str, size: u64, inks: (Ink, Ink), w: f32, h: f32, tip: str, move msg: Msg) {
+    let id = v.scope_id().child(key)
+    let hovered = v.hover_within(id)
+    v.stack(key, ui.Box.fixed(w, h), |mut v| {
+        v.col("art", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }, |mut v| icon(mut v, s, "icon", name, size, if hovered { inks.1 } else { inks.0 }))
+        v.button_box("hit", "", .Fill, .Fill, v.style(ui.Style { bg: .Some(ui.Color.clear()) }), move msg)
+    })
+    tooltip(mut v, s, id, tip)
+}
+
+/// Gives the control just drawn a tooltip.
+pub fn tooltip(mut v: ui.View<Msg>, s: State, id: ui.Id, text: str) {
+    if text.is_empty() { return }
+    let own = if s.tip is .Some(t) { t.id == id } else { false }
+    v.on_input({ move e => match e.kind {
+        .Move => if own { .Pass } else { .Send(Msg.TipOn { id, text: text.clone(), at: e.rect }) }
+        .Leave | .Down { .. } => if own { .Send(Msg.TipOff) } else { .Pass }
+        _ => .Pass
+    } })
+}
+
+/// A framed drop-down list: closed, it shows what is chosen.
+pub struct SelectSpec { pub what: Pop, pub w: ui.Sizing = .Hug, pub label: str = "", pub plain: bool = false, pub h: f32 = 34.0 }
+
+pub fn select(mut v: ui.View<Msg>, s: State, key: str, spec: SelectSpec) {
+    let id = v.scope_id().child(key)
+    let open = if s.popup is .Some(p) { p.what == spec.what } else { false }
+    let hovered = !open && v.hover_within(id)
+    let (names, chosen) = s.options(spec.what)
+    let text = if chosen is .Some(i) { names[i].clone() } else { "" }
+    let border = if open { vertical(UMBER, UMBER) } else if hovered { vertical(0xF0E6D2, 0xC89B3C) } else { vertical(0xC8AA6E, 0x695625) }
+    v.stack(key, ui.Box { w: spec.w, h: .Fixed { pt: spec.h } }, |mut v| {
+        let edge = v.style(ui.Style { gradient: border, pad: ui.Insets.all(1.0) })
+        let fill = v.style(ui.Style { gradient: if hovered { vertical(0x111922, 0x24282A) } else { vertical(0x081119, 0x081119) } })
+        v.col("edge", ui.Box { w: .Fill, h: .Fill, style: edge }, |mut v| {
+            v.row("fill", ui.Box { w: .Fill, h: .Fill, style: fill, align: .Center, pad: ui.Insets { left: 11.0, top: 0.0, right: 8.0, bottom: 0.0 } }, |mut v| {
+                if !spec.label.is_empty() {
+                    line(mut v, "label", spec.label, 12.0, BODY, rgb(if open { 0x5C4B24 } else { 0x8C8778 }))
+                    gap_w(mut v, "label-gap", 7.0)
+                }
+                line(mut v, "value", text, 12.0, BODY, rgb(if open { UMBER } else if hovered { CREAM } else { 0xD8CCB0 }))
+                v.spacer("space", if spec.w is .Hug { .Fixed { pt: 7.0 } } else { .Fill }, .Fixed { pt: 1.0 })
+                picture(mut v, s, "arrow", picture_name(if open { "controls/up-down-arrow-locked.png" } else { "controls/up-down-arrow.png" }, 13), 13.0, 18.0)
+            })
+        })
+    })
+    let what = spec.what.clone()
+    v.on_input({ move e => match e.kind {
+        .Down { button: .Left, .. } => .Send(Msg.Open { what: what.clone(), at: e.rect })
+        _ => .Pass
+    } })
+}
+
+/// A row with a check box: the whole row flips it.
+pub fn toggle(mut v: ui.View<Msg>, s: State, key: str, on: bool, enabled: bool, title: str, hint: str, flag: Flag) {
+    choice(mut v, s, key, "controls/checkbox-spritesheet.png", 14.0, if on { 2 } else { 0 }, enabled, title, hint, Msg.Flip { flag })
+}
+
+/// One of several exclusive choices.
+pub fn radio(mut v: ui.View<Msg>, s: State, key: str, on: bool, title: str, hint: str, method: la.LoginMethod) {
+    choice(mut v, s, key, "controls/radio.png", 20.0, if on { 4 } else { 0 }, true, title, hint, Msg.Method { method })
+}
+
+fn choice(mut v: ui.View<Msg>, s: State, key: str, sheet: str, size: f32, state: u64, enabled: bool, title: str, hint: str, move msg: Msg) {
+    let id = v.scope_id().child(key)
+    let hovered = enabled && v.hover_within(id)
+    let dimmed = v.style(ui.Style { opacity: if enabled { 1.0 } else { 0.45 } })
+    v.row(key, ui.Box { w: .Fill, h: .Hug, gap: 10.0, style: dimmed, pad: ui.Insets.xy(0.0, 6.0) }, |mut v| {
+        v.col("mark", ui.Box { w: .Fixed { pt: 17.0 }, h: .Hug, pad: ui.Insets { left: 0.0, top: if size > 15.0 { 0.0 } else { 2.0 }, right: 0.0, bottom: 0.0 } }, |mut v| {
+            picture(mut v, s, "box", "$sheet/${state + if hovered { 1 } else { 0 }}", size, size)
+        })
+        v.col("text", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }, |mut v| {
+            prose(mut v, "title", title, 12.5, rgb(if hovered { CREAM } else { TAN }))
+            if !hint.is_empty() { prose(mut v, "hint", hint, 11.5, rgb(0x7D786C)) }
+        })
+    })
+    if enabled { v.on_click(move msg) }
+}
+
+/// A gold hairline across, fading or not.
+pub fn rule(mut v: ui.View<Msg>, key: str, color: ui.Color) {
+    v.rect(key, ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(color) }) })
+}
