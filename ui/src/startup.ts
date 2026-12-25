@@ -21,7 +21,11 @@ export async function revealApp(): Promise<void> {
   // Reading layout starts font requests even though the interface is hidden.
   void document.body.offsetHeight;
   await Promise.all([document.fonts.ready, ...images]);
-  await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+  // Started hidden in the notification area, the window may not draw any frame.
+  await new Promise<void>(resolve => {
+    requestAnimationFrame(() => resolve());
+    setTimeout(resolve, 1000);
+  });
   document.querySelectorAll(".card.enter, .card.enter-stagger").forEach(card => card.classList.remove("enter", "enter-stagger"));
   document.body.classList.add("ready");
   document.body.setAttribute("aria-busy", "false");

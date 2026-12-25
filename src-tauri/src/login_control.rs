@@ -2,7 +2,7 @@
 //! loop alive until native cleanup and admitted storage work have finished.
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
-use tauri::{plugin::TauriPlugin, AppHandle, RunEvent, WindowEvent, Wry};
+use tauri::{plugin::TauriPlugin, AppHandle, RunEvent, Wry};
 
 #[derive(Default)]
 struct State {
@@ -49,6 +49,10 @@ impl LoginControl {
         // erase a cancellation requested by the window-close handler.
         self.cancel.store(false, Ordering::SeqCst);
         Some(LoginGuard(Arc::clone(self)))
+    }
+
+    pub fn is_running(&self) -> bool {
+        self.state.lock().unwrap_or_else(|error| error.into_inner()).running
     }
 
     pub fn request_cancel(&self) {
@@ -162,13 +166,6 @@ fn defer_exit(app: &AppHandle, control: &Arc<LoginControl>, code: i32) -> bool {
 pub fn plugin(control: Arc<LoginControl>) -> TauriPlugin<Wry> {
     tauri::plugin::Builder::new("login-cleanup")
         .on_event(move |app, event| match event {
-            RunEvent::WindowEvent {
-                label,
-                event: WindowEvent::CloseRequested { api, .. },
-                ..
-            } if label == "main" && defer_exit(app, &control, 0) => {
-                api.prevent_close();
-            }
             RunEvent::ExitRequested { api, code, .. }
                 if defer_exit(app, &control, code.unwrap_or(0)) =>
             {

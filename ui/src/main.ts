@@ -5,6 +5,8 @@ import "./league.css";
 import "./client-controls.css";
 
 import { ApiError, accountLabel, api, events, keyId, keyOf, parseAccountLine, type AccountView, type Ban, type Decay, type DecayObservation, type Key, type LocaleOption, type Schedule, type Settings, type UpdateAccount } from "./api";
+import { activeBan, banRemaining, dateTime } from "./ban";
+import { PREFS_KEY } from "./prefs";
 import { openLoginOverlay, type LoginOverlay } from "./login";
 import { LANGUAGES, applyStatic, asLang, en, errorText, fromBrowser, lang, localeTag, localizeRank, needsLanguageChoice, setLang, t, tierName, useLang, type Lang, type MessageKey } from "./i18n";
 import { $, closeMenu, contextMenu, esc, fragment, leave, modal, reducedMotion, toast } from "./dom";
@@ -58,8 +60,6 @@ const state = {
 };
 
 // ---------------------------------------------------------------- preferences
-
-const PREFS_KEY = import.meta.env.DEV ? "leagueaccounts.dev.prefs" : "leagueaccounts.prefs";
 
 function loadPrefs(): void {
   try {
@@ -136,23 +136,6 @@ function cardSignature(account: AccountView, pending: boolean): string {
 }
 
 /** The suspension still in force; a timed one disappears once it ends. */
-function activeBan(account: AccountView): Ban | null {
-  const ban = account.ban;
-  return ban && (ban.until == null || ban.until > Date.now()) ? ban : null;
-}
-
-function banRemaining(until: number): string {
-  const minutes = Math.max(1, Math.ceil((until - Date.now()) / 60_000));
-  const days = Math.floor(minutes / 1440);
-  const hours = Math.floor((minutes % 1440) / 60);
-  if (days) return t("ban.days", { d: days, h: hours });
-  if (hours) return t("ban.hours", { h: hours, m: minutes % 60 });
-  return t("ban.minutes", { m: minutes });
-}
-
-const dateTime = (until: number): string =>
-  new Date(until).toLocaleString(localeTag(), { dateStyle: "medium", timeStyle: "short" });
-
 function banChip(account: AccountView): string {
   const ban = activeBan(account);
   if (!ban) return "";
@@ -618,6 +601,15 @@ async function runLogin(account: AccountView, closeRunning = false, launchBanned
       if (viaRiot) overlay.finishInClient();
       else overlay.succeed(t("toast.loggedIn"));
     }
+    // Leave the result up just long enough to read it, then get out of the way.
+    if (state.settings?.hideAfterLogin && !(result === "typed" && viaRiot)) {
+      setTimeout(() => {
+        // A login started meanwhile needs the window.
+        if (activeLogin) return;
+        overlay.close();
+        void api.hideMain().catch(() => {});
+      }, 1200);
+    }
   } catch (error) {
     if (error instanceof ApiError && error.code === "login_cancelled") {
       overlay.close();
@@ -957,6 +949,8 @@ async function openSettingsModal(): Promise<void> {
           <div class="select-wrap"><select name="uiScale">${scaleOptions}</select></div></label>
         ${toggle("launchAtStartup", current.launchAtStartup, t("settings.startup"))}
         ${toggle("startMinimized", current.startMinimized, t("settings.minimized"), t("settings.minimizedHint"))}
+        ${toggle("hideAfterLogin", current.hideAfterLogin, t("settings.hideAfterLogin"), t("settings.hideAfterLoginHint"))}
+        ${toggle("clientBar", current.clientBar, t("settings.clientBar"), t("settings.clientBarHint"))}
       </section>
       <section class="settings-section">
         <h3>${esc(t("settings.refresh"))}</h3>
@@ -1006,13 +1000,15 @@ async function openSettingsModal(): Promise<void> {
     onOpen: (root) => {
       const interval = $<HTMLInputElement>('[name="intervalMinutes"]', root);
       const autoRefresh = $<HTMLInputElement>('[name="autoRefresh"]', root);
-      const launchGame = $<HTMLInputElement>('[name="launchGame"]', root);
+      const riotOnly = ["launchGame", "clientBar"].map((name) => $<HTMLInputElement>(`[name="${name}"]`, root));
       const sync = () => {
         root.querySelectorAll<HTMLElement>("[data-interval]").forEach((button) => button.classList.toggle("active", button.dataset.interval === interval.value));
         root.querySelector(".interval-row")?.classList.toggle("disabled", !autoRefresh.checked);
         const riot = $<HTMLInputElement>('[name="loginMethod"][value="riot"]', root).checked;
-        launchGame.disabled = !riot;
-        launchGame.closest(".toggle-row")?.classList.toggle("disabled", !riot);
+        riotOnly.forEach((input) => {
+          input.disabled = !riot;
+          input.closest(".toggle-row")?.classList.toggle("disabled", !riot);
+        });
       };
       const toolResult = $<HTMLElement>(".settings-tool-result", root);
       const showToolResult = (kind: "success" | "error", text: string) => {
@@ -1057,6 +1053,8 @@ async function openSettingsModal(): Promise<void> {
             launchAtStartup: checked("launchAtStartup"),
             loginMethod: $<HTMLInputElement>('[name="loginMethod"]:checked', root).value as Settings["loginMethod"],
             launchGame: checked("launchGame"),
+            hideAfterLogin: checked("hideAfterLogin"),
+            clientBar: checked("clientBar"),
             autoUpdate: checked("autoUpdate"),
             uiScale: Number($<HTMLSelectElement>('[name="uiScale"]', root).value),
           }),

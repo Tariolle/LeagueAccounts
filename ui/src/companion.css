@@ -1,0 +1,30 @@
+/* The client bar's window: the bar, and the account list above or below it. */
+body { display: flex; flex-direction: column; height: 100vh; background: #010a13; }
+body.up { flex-direction: column-reverse; }
+
+.bar { position: relative; flex: none; display: flex; align-items: center; gap: 8px; height: 48px; padding: 0 8px 0 10px; border: 1px solid #785a28; background: linear-gradient(90deg, #0b1924, #010a13); }
+.bar .emblem { flex: none; }
+.bar .btn { flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 28px; height: 28px; padding: 0 10px; font-size: 12px; white-space: nowrap; }
+.who { flex: 1; min-width: 0; display: flex; flex-direction: column; text-align: left; line-height: 1.25; }
+.who small { overflow: hidden; color: var(--muted); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+.who strong { overflow: hidden; color: var(--text); font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
+.pick { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; height: 38px; color: #cdbe91; }
+.pick:is(:hover, :focus-visible) { background: #c8aa6e14; }
+.bar-icon { flex: none; display: grid; place-items: center; width: 24px; height: 28px; color: #a09b8c; opacity: .8; }
+.bar-icon:is(:hover, :focus-visible) { color: #f0e6d2; opacity: 1; }
+.message { flex: 1; min-width: 0; display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; font-size: 12px; line-height: 1.3; }
+.bar-alert { color: var(--danger); }
+.bar-check { margin-right: 8px; color: var(--success); }
+
+.bar-progress { position: absolute; right: 0; bottom: 0; left: 0; height: 2px; overflow: hidden; }
+.bar-progress::after { content: ""; display: block; width: 35%; height: 100%; background: var(--accent-2); animation: bar-progress 1.4s ease-in-out infinite; }
+@keyframes bar-progress { from { transform: translateX(-100%); } to { transform: translateX(290%); } }
+@media (prefers-reduced-motion: reduce) { .bar-progress::after { width: 100%; animation: none; } }
+
+.list { flex: 1; min-height: 0; overflow-y: auto; border: 1px solid #463714; }
+.row { display: flex; align-items: center; gap: 8px; width: 100%; height: 40px; padding: 0 10px; color: #cdbe91; text-align: left; }
+.row:is(:hover, :focus-visible) { background: #1e2328; color: #f0e6d2; }
+.row-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row-rank { color: var(--muted); font-size: 12px; white-space: nowrap; }
+.row-region { min-width: 34px; color: var(--faint); font-size: 11px; text-align: right; }
+.row-ban { color: var(--danger); }

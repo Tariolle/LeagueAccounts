@@ -35,6 +35,8 @@ Account data lives in `%APPDATA%\LeagueAccounts` and is untouched.
 
 `?scene=` opens a specific screen: `tft`, `list`, `settings`, `add`, `menu`, `login`, `update` (update offered at launch), `update-manual` (one the app can't install), `restart` (update installed, ready to restart) and `loading` (holds the startup screen).
 
+`/companion.html` previews the client bar at its sign-in screen; `?user=mainacc01` shows it next to a signed-in client.
+
 ## Translations
 
 Every dictionary lives in `ui/src/i18n.ts`. English (`en`) is the reference:

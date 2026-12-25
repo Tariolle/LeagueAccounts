@@ -5,9 +5,13 @@ export default defineConfig({
   root: "ui",
   clearScreen: false,
   server: { port: 1420, strictPort: true },
+  // Relative to `root`, unlike the build input below.
+  optimizeDeps: { entries: ["index.html", "companion.html"] },
   build: {
     outDir: "../dist",
     emptyOutDir: true,
     target: "es2022",
+    // The main window, and the client bar docked to League or the Riot Client.
+    rolldownOptions: { input: ["ui/index.html", "ui/companion.html"] },
   },
 });

@@ -30,6 +30,10 @@ export interface Settings {
   launchAtStartup: boolean;
   loginMethod: LoginMethod;
   launchGame: boolean;
+  /** Hide the window in the notification area after a login. */
+  hideAfterLogin: boolean;
+  /** Show the account bar next to an open League or Riot Client. */
+  clientBar: boolean;
   /** Install new releases automatically; when off, only notify. */
   autoUpdate: boolean;
   /** Interface size in percent; the window zooms and resizes with it. */
@@ -224,6 +228,22 @@ export interface Bootstrap {
   schedule: Schedule;
 }
 
+/** What the client next to the bar reports. */
+export interface CompanionState {
+  /** Login name of the signed-in account, when there is one. */
+  username: string | null;
+  /** The account list opens above the bar rather than below it. */
+  up: boolean;
+}
+
+export interface CompanionBootstrap {
+  accounts: AccountView[];
+  lastAccount: Key | null;
+  launchGame: boolean;
+  uiLanguage: string;
+  state: CompanionState;
+}
+
 export interface BatchResult {
   added: number;
   skipped: number;
@@ -308,6 +328,14 @@ export const api = {
   login: (key: Key, tft: boolean, closeRunning: boolean, launchBanned: boolean) =>
     call<LoginResult>("login", { key, tft, closeRunning, launchBanned }),
   cancelLogin: () => call<void>("cancel_login"),
+  /** Hide the main window in the notification area. */
+  hideMain: () => call<void>("hide_main"),
+  showMain: () => call<void>("show_main"),
+  companionBootstrap: () => call<CompanionBootstrap>("companion_bootstrap"),
+  companionReady: () => call<void>("companion_ready"),
+  /** Make room for the account list, in CSS pixels; 0 closes it. */
+  companionMenu: (height: number) => call<void>("companion_menu", { height }),
+  companionDismiss: () => call<void>("companion_dismiss"),
   gameStatus: (key: Key) => call<GameStatus>("game_status", { key }),
   updateStatus: () => call<UpdateStatus>("update_status"),
   checkUpdate: () => call<UpdateStatus>("check_update"),
@@ -334,6 +362,8 @@ export const events = {
     listen<LoginStep>("login-step", (event) => handler(event.payload)),
   onLoginUpdate: (handler: (update: LoginUpdate | null) => void): Promise<UnlistenFn> =>
     listen<LoginUpdate | null>("login-update", (event) => handler(event.payload)),
+  onCompanionState: (handler: (state: CompanionState) => void): Promise<UnlistenFn> =>
+    listen<CompanionState>("companion-state", (event) => handler(event.payload)),
   onUpdateStatus: (handler: (status: UpdateStatus) => void): Promise<UnlistenFn> =>
     listen<UpdateStatus>("update-status", (event) => handler(event.payload)),
   onRefreshStarted: (handler: (started: RefreshStarted) => void): Promise<UnlistenFn> =>

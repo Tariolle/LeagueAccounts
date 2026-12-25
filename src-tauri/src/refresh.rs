@@ -1,6 +1,7 @@
 //! Shared state, persisted settings, rank refreshes and the auto-refresh
 //! scheduler.
 
+use crate::companion::Companion;
 use crate::login_control::LoginControl;
 use crate::scale::{MAX_UI_SCALE, MIN_UI_SCALE};
 use crate::updater::Updater;
@@ -34,6 +35,13 @@ pub struct Settings {
     pub login_method: LoginMethod,
     /// Launch the game for the current mode after signing in.
     pub launch_game: bool,
+    /// Hide the main window in the notification area after a login.
+    pub hide_after_login: bool,
+    /// Show the account bar next to an open League or Riot Client.
+    pub client_bar: bool,
+    /// The account last signed in to, which the bar suggests first.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_account: Option<Key>,
     /// Check for new releases at launch and every few hours, and offer them;
     /// when off, GitHub is contacted only from Settings › Check now. Settings
     /// from before automatic updates stored this as "check for updates".
@@ -72,6 +80,9 @@ impl Default for Settings {
             start_minimized: false,
             login_method: LoginMethod::Riot,
             launch_game: true,
+            hide_after_login: true,
+            client_bar: true,
+            last_account: None,
             auto_update: true,
             ui_scale: 100,
             ui_language: String::new(),
@@ -127,6 +138,7 @@ pub struct Shared {
     pub clipboard_generation: AtomicU64,
     pub login: Arc<LoginControl>,
     pub updater: Updater,
+    pub companion: Companion,
 }
 
 pub fn now_ms() -> u64 {

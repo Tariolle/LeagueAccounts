@@ -1346,6 +1346,28 @@ pub fn in_game() -> bool {
     running_processes().iter().any(|process| process.name == GAME_PROCESS)
 }
 
+/// Whether leaving now could count as abandoning: a match, or the ready check
+/// and champion select before it.
+pub fn committed_to_match() -> bool {
+    let processes = running_processes();
+    processes.iter().any(|process| process.name == GAME_PROCESS)
+        || game_client_apis(&processes)
+            .unwrap_or_default()
+            .iter()
+            .any(|api| leads_to_match(api.get(GAMEFLOW_PHASE)))
+}
+
+/// Where the League client is: `"None"`, `"Lobby"`, `"ChampSelect"`…
+const GAMEFLOW_PHASE: &str = "/lol-gameflow/v1/gameflow-phase";
+
+fn leads_to_match(response: Option<(u16, serde_json::Value)>) -> bool {
+    let Some((200, phase)) = response else { return false };
+    matches!(
+        phase.as_str(),
+        Some("ReadyCheck" | "ChampSelect" | "GameStart" | "InProgress" | "Reconnect")
+    )
+}
+
 /// The local API of every running League client, or `None` as soon as one
 /// of them cannot be trusted.
 ///
@@ -1415,6 +1437,54 @@ pub fn game_client_running() -> bool {
             "leagueclient.exe" | "tftclient.exe" | "tftclient-win64-shipping.exe"
         )
     })
+}
+
+/// Path of the executable running as `pid`.
+pub fn process_image(pid: u32) -> Option<PathBuf> {
+    windows::process_path(pid)
+}
+
+/// What a client's window is showing, for the client bar.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ClientSession {
+    /// Login name of the signed-in account, when there is one.
+    pub username: Option<String>,
+    /// Switching accounts interrupts nothing: no lobby, queue or match.
+    pub home: bool,
+}
+
+/// The Riot Client's session. Its window never holds a lobby or a match.
+pub fn riot_session() -> ClientSession {
+    let username = LocalApi::read_running()
+        .filter(|api| api.session() == Session::SignedIn)
+        .and_then(|api| api.username());
+    ClientSession { username, home: true }
+}
+
+/// The session of the League client whose window belongs to `interface`
+/// (`LeagueClientUx.exe`). `None` until that client has signed in.
+///
+/// The lockfile is next to that executable, so this needs no process listing
+/// and can repeat while the client is open.
+pub fn league_session(interface: &std::path::Path) -> Option<ClientSession> {
+    let directory = interface.parent()?;
+    let contents = std::fs::read_to_string(directory.join("lockfile")).ok()?;
+    // Do not trust a lockfile left by a different process or installation.
+    let owner = windows::process_path(lockfile_pid(&contents)?)?;
+    if owner.parent() != Some(directory)
+        || !owner.file_name().is_some_and(|name| name.eq_ignore_ascii_case("LeagueClient.exe"))
+    {
+        return None;
+    }
+    let api = LocalApi::from_lockfile(&contents)?;
+    let username = Some(api.game_username()?);
+    let home = on_home_page(api.get(GAMEFLOW_PHASE));
+    Some(ClientSession { username, home })
+}
+
+/// `"None"` is the only phase outside a lobby, queue, match or its results.
+fn on_home_page(response: Option<(u16, serde_json::Value)>) -> bool {
+    matches!(response, Some((200, phase)) if phase == "None")
 }
 
 /// Only adopt profile metadata from a game session for this account.
@@ -1916,6 +1986,27 @@ mod windows {
 mod tests {
     use super::*;
     use std::cell::{Cell, RefCell};
+
+    #[test]
+    fn only_a_confirmed_idle_client_counts_as_its_home_page() {
+        assert!(on_home_page(Some((200, serde_json::json!("None")))));
+        for phase in ["Lobby", "Matchmaking", "ReadyCheck", "ChampSelect", "InProgress", "Reconnect", "EndOfGame"] {
+            assert!(!on_home_page(Some((200, serde_json::json!(phase)))), "{phase}");
+        }
+        assert!(!on_home_page(Some((404, serde_json::json!({"message": "not ready"})))));
+        assert!(!on_home_page(None));
+    }
+
+    #[test]
+    fn only_phases_that_can_be_abandoned_block_a_switch_from_the_bar() {
+        for phase in ["ReadyCheck", "ChampSelect", "GameStart", "InProgress", "Reconnect"] {
+            assert!(leads_to_match(Some((200, serde_json::json!(phase)))), "{phase}");
+        }
+        for phase in ["None", "Lobby", "Matchmaking", "EndOfGame"] {
+            assert!(!leads_to_match(Some((200, serde_json::json!(phase)))), "{phase}");
+        }
+        assert!(!leads_to_match(None));
+    }
 
     #[test]
     fn summoner_riot_id_joins_name_and_uppercased_tag() {
