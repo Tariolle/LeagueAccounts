@@ -21,6 +21,13 @@ fn plugin_script(token: str, own: bool) -> str needs { Assets } {
     asset_text("client_plugin.js").replace("\r\n", "\n")
         .replace("@@WHEEL@@", asset_text("wheel.js").replace("\r\n", "\n").replace("export ", ""))
         .replace("@@TOKEN@@", token).replace("@@PORTS@@", ports).replace("@@OWN@@", if own { "true" } else { "false" })
+        .replace("@@SPLASH@@", if own { splash_picture() } else { "" })
+}
+
+/// The app's picture for the client's starting screen, as text.
+fn splash_picture() -> str needs { Assets } {
+    let picture: Option<Vec<u8>> = (try Assets.read("client_splash.webp")).ok()
+    if picture is .Some(bytes) { std.enc.base64_str(bytes, .Standard) } else { "" }
 }
 
 fn new_token() -> Option<str> needs { std.sys.Random } {
