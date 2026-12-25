@@ -228,3 +228,22 @@ test "a matching old shared password moves to the account's own entry" {
         assert Vault.read(SERVICE)?.is_some()
     }
 }
+
+test "a file that can't be written is remembered as unsaved, and saved later" {
+    provide { std.sys.MemFs, Vault.Memory, Log.Null } {
+        let accounts = Accounts.at("/data/accounts.json")
+        accounts.load()?
+        let _ = accounts.add([sample("one")])?
+        std.sys.Fs.remove("/data/accounts.json")?
+        // A folder in its place: nothing can be written over it.
+        std.sys.Fs.make_dir_all("/data/accounts.json/busy")?
+        let done = try { accounts.save()?; true } catch { Fault { .. } => false }
+        assert !done && accounts.unsaved
+        std.sys.Fs.remove_tree("/data/accounts.json")?
+        accounts.save()?
+        assert !accounts.unsaved
+        let again = Accounts.at("/data/accounts.json")
+        again.load()?
+        assert again.list.len() == 1
+    }
+}

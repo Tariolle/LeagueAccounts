@@ -13,6 +13,7 @@ pub enum Event {
     DataDirectoryFailed
     AccountsLoadFailed
     AccountsSaveFailed
+    AccountsSaveStopped
     ImportFailed
     ExportFailed
     CredentialReadFailed
@@ -66,6 +67,7 @@ priv fn Event.code(e: Event) -> str {
         .DataDirectoryFailed => "data_directory_failed"
         .AccountsLoadFailed => "accounts_load_failed"
         .AccountsSaveFailed => "accounts_save_failed"
+        .AccountsSaveStopped => "accounts_save_stopped"
         .ImportFailed => "import_failed"
         .ExportFailed => "export_failed"
         .CredentialReadFailed => "credential_read_failed"
@@ -220,6 +222,12 @@ pub enum Reason {
     NotFound
     AlreadyExists
     InvalidData
+    SaveFolder
+    SaveCreate
+    SaveWrite
+    SaveSync
+    SaveClose
+    SaveRename
     Storage
     CredentialStore
     Timeout
@@ -329,6 +337,12 @@ pub fn Reason.code(r: Reason) -> str {
         .NotFound => "not_found"
         .AlreadyExists => "already_exists"
         .InvalidData => "invalid_data"
+        .SaveFolder => "save_folder"
+        .SaveCreate => "save_create"
+        .SaveWrite => "save_write"
+        .SaveSync => "save_sync"
+        .SaveClose => "save_close"
+        .SaveRename => "save_rename"
         .Storage => "storage"
         .CredentialStore => "credential_store"
         .Timeout => "timeout"

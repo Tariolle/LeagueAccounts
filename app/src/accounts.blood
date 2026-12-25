@@ -38,14 +38,18 @@ pub struct Accounts {
     /// succeeds, so a partial list can never replace a file the app failed to understand.
     pub load_failed: bool = false
     tickets_given: u64 = 0
+    /// The last write failed: what is in memory is still to be saved.
+    unsaved: bool = false
     tickets: Map<AccountKey, u64> = Map.new()
 }
 
 pub fn Accounts.at(path: str) -> Accounts { Accounts { path: path.clone() } }
 
-priv fn save_failed(kind: std.sys.IoKind) -> Fault needs { Log } {
+/// `step` says how far the write went.
+priv fn save_failed(kind: std.sys.IoKind, step: Reason) -> Fault needs { Log } {
     let reason = Reason.of_io(kind)
     Log.record(.AccountsSaveFailed, reason)
+    Log.record(.AccountsSaveStopped, step)
     Fault.of(reason)
 }
 
@@ -103,24 +107,41 @@ priv fn Accounts.prepare(a: Accounts, next: [Account]) -> std.sys.AtomicFile nee
     let stored: Vec<Account> = []
     for account in next { stored.push(account.to_file()) }
     let text = std.json.format_pretty(std.json.encode(stored)) catch { _e => fail Fault.of(.InvalidData) }
+    let step: Reason = .SaveFolder
     try {
-        if (try std.path.parent(a.path)).ok() is .Some(folder) { std.sys.Fs.make_dir_all(folder)? }
+        if (try std.path.parent(a.path)).ok() is .Some(folder) && !((try std.sys.Fs.exists(folder)).ok() ?? false) { std.sys.Fs.make_dir_all(folder)? }
+        step = .SaveCreate
         let file = std.sys.AtomicFile.create(a.path, 0o600)?
         errdefer std.sys.AtomicFile.abort(move file)
+        step = .SaveWrite
         file.write_all(text)?
         file
     } catch {
-        std.sys.IoError { kind, .. } => fail save_failed(kind)
+        std.sys.IoError { kind, .. } => fail save_failed(kind, step)
     }
 }
 
 priv fn commit(move file: std.sys.AtomicFile) needs { std.sys.Fs, Log } fails { Fault } {
-    std.sys.AtomicFile.commit_durable(move file, .Stable) catch { std.sys.IoError { kind, .. } => fail save_failed(kind) }
+    std.sys.AtomicFile.commit_durable_staged(move file, .Stable) catch {
+        std.sys.AtomicCommitError.Sync { error } => fail save_failed(error.kind, .SaveSync)
+        std.sys.AtomicCommitError.Close { error } => fail save_failed(error.kind, .SaveClose)
+        std.sys.AtomicCommitError.Rename { error } => fail save_failed(error.kind, .SaveRename)
+        // The new file is in place; only its folder could not be flushed.
+        std.sys.AtomicCommitError.SyncDir { .. } => ()
+    }
 }
 
-pub fn Accounts.save(a: Accounts) needs { std.sys.Fs, Log } fails { Fault } {
+priv fn Accounts.write(a: Accounts) needs { std.sys.Fs, Log } fails { Fault } {
     let file = a.prepare(a.list)?
     commit(move file)?
+}
+
+/// Writes the file, at once a second time if the first failed. After that it stays `unsaved`, and
+/// keep_time tries again.
+pub fn Accounts.save(mut a: Accounts) needs { std.sys.Fs, Log } fails { Fault } {
+    a.unsaved = !a.load_failed
+    a.write() catch { Fault { .. } => a.write()? }
+    a.unsaved = false
 }
 
 pub fn Accounts.find(a: Accounts, key: AccountKey) -> Option<u64> {

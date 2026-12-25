@@ -42,6 +42,10 @@ jobs:
             $log = & "$env:RUNNER_TEMP/soak2.exe" $dir 2>&1 | Out-String
             Write-Output "::notice title=saving::$($log -replace "`r?`n", '%0A')"
           }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: file-check
+          path: ${{ runner.temp }}/soak2.exe
       # The two scripts that run inside Riot's own clients.
       - name: Test the clients' scripts
         shell: pwsh

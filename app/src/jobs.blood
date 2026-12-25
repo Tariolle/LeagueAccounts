@@ -273,7 +273,7 @@ fn fetch_queue(core: Mutex<Core>, jobs: [RankJob], next: Atomic<u64>, mode: Refr
 }
 
 /// Watches the clock: starts the automatic refresh and wipes copied passwords.
-pub fn keep_time(core: Mutex<Core>) needs { Hub, la.win.User, la.win.Mem, Log, std.sys.Clock } {
+pub fn keep_time(core: Mutex<Core>) needs { Hub, la.win.User, la.win.Mem, Log, std.sys.Clock, std.sys.Fs } {
     // Gives the window a moment before the first burst of requests.
     let first = std.sys.Clock.now() / 1_000_000 + 8_000
     let looked: u64 = 0
@@ -284,6 +284,8 @@ pub fn keep_time(core: Mutex<Core>) needs { Hub, la.win.User, la.win.Mem, Log, s
         if late { Hub.ask(.CatchUp) }
         if now < first || now < looked + 15_000 { continue }
         looked = now
+        // A write that failed, for example because another program had the file open.
+        core.with { mut c => if c.accounts.unsaved { c.accounts.save() catch { Fault { .. } => () } } }
         let wall = now_ms()
         let due = core.with { mut c => !c.refreshing && !c.accounts.list.is_empty() && c.settings.next_refresh_at() is .Some(at) && wall >= at }
         if due { Hub.ask(.Refresh { mode: .Auto }) }
@@ -291,6 +293,7 @@ pub fn keep_time(core: Mutex<Core>) needs { Hub, la.win.User, la.win.Mem, Log, s
         if check { Hub.ask(.CheckUpdate { asked: false }) }
     }
     wipe_password(core, 0)
+    core.with { mut c => if c.accounts.unsaved { c.accounts.save() catch { Fault { .. } => () } } }
 }
 
 const CHECK_EVERY_MS: u64 = 21_600_000

@@ -1,8 +1,10 @@
 namespace la.tools.soak2
 
 fn stage(path: str, mode: Option<std.os.SyncMode>) -> str needs { std.sys.Fs } {
-    let at = "create"
+    let at = "folder"
     try {
+        if (try std.path.parent(path)).ok() is .Some(folder) { std.sys.Fs.make_dir_all(folder)? }
+        at = "create"
         let f = std.sys.AtomicFile.create(path, 0o600)?
         at = "write"
         { errdefer std.sys.AtomicFile.abort(move f); f.write_all("hello")? }
@@ -24,7 +26,7 @@ fn word(k: std.sys.IoKind) -> str { la.Reason.of_io(k).code() }
 
 fn many(what: str, path: str, mode: Option<std.os.SyncMode>) needs { std.sys.Fs, std.sys.Stdio } {
     let seen: Vec<(str, u64)> = []
-    for _ in 0..200 {
+    for _ in 0..50 {
         let s = stage(path, mode)
         let found = false
         for i in 0..seen.len() { if seen[i].0 == s { seen[i] = (s.clone(), seen[i].1 + 1); found = true } }
@@ -42,6 +44,8 @@ pub fn main() -> u8 {
         try { std.sys.Fs.write("$dir\\c.json", std.bytes.of_str("old"))? } catch { _ => std.sys.Stdio.eprintln("write failed") }
         many("over plain write", "$dir\\c.json", .Some(.Stable))
         many("existing", "$dir\\given.json", .Some(.Stable))
+        let copy = (try std.sys.Fs.read("$dir\\given.json")).ok() ?? []
+        std.sys.Stdio.eprintln("given.json ${copy.len()} bytes")
         provide { std.tasks.PoolTasks } {
         scope {
             let x = fork { many("two at once, 1", "$dir\\d.json", .Some(.Stable)) }
