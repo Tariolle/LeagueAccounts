@@ -1236,8 +1236,9 @@ fn main() {
     };
     // The event loop ends the process itself, so code after `run` never executes:
     // the last event is the only place to mark the end of the session.
-    app.run(|_app, event| {
+    app.run(|app, event| {
         if let tauri::RunEvent::Exit = event {
+            client_plugin::pause(&app.state::<Arc<Shared>>());
             logging::record(Event::SessionEnded, Reason::None);
         }
     });

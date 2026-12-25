@@ -1,7 +1,10 @@
 //! The Pengu Loader core this app brings along, and the files it needs.
 //!
 //! Pengu Loader (MIT, <https://github.com/PenguLoader/PenguLoader>) runs
-//! plugins inside the League client. Windows starts it instead of the client's
+//! plugins inside the League client. The core is the one of Rose (MIT,
+//! <https://github.com/Alban1911/Rose>): it reads a switch in the user's own
+//! files each time the client starts, so it works only while this app runs,
+//! without asking for administrator rights again. Windows starts it instead of the client's
 //! interface, through an "Image File Execution Options" entry for
 //! `LeagueClientUx.exe`, and it then starts that interface itself: this is Pengu
 //! Loader's own activation, unchanged. The entry is machine-wide, so the library
@@ -14,10 +17,17 @@ use sha2::{Digest, Sha256};
 use std::io;
 use std::path::{Path, PathBuf};
 
-/// `core.dll` of Pengu Loader 1.1.6, signed by the SignPath Foundation.
+/// `core.dll` of Rose, made from Pengu Loader 1.1.6 and signed by Rose's author.
 const CORE: &[u8] = include_bytes!("../vendor/pengu-loader/core.dll");
-const CORE_SHA256: &str = "d56fcf8f182dd5d392214eb989869c53e6cb7e0bc2a2d111ea0a3b9d3c0a506f";
-const LICENSE: &str = include_str!("../vendor/pengu-loader/LICENSE");
+const CORE_SHA256: &str = "280c894f800d4c00ae2363ccf2f55e63456cd6de67341aa7b2709c737487679a";
+/// The one of earlier test versions: Pengu Loader's own, always on.
+const PREVIOUS_SHA256: &str = "d56fcf8f182dd5d392214eb989869c53e6cb7e0bc2a2d111ea0a3b9d3c0a506f";
+const LICENSE: &str = concat!(
+    "Pengu Loader\n\n",
+    include_str!("../vendor/pengu-loader/LICENSE"),
+    "\n\nRose\n\n",
+    include_str!("../vendor/pengu-loader/LICENSE-ROSE"),
+);
 const CORE_NAME: &str = "core.dll";
 const CONFIG_NAME: &str = "config";
 const LICENSE_NAME: &str = "LICENSE.txt";
@@ -71,13 +81,20 @@ pub fn plugins_of(folder: &Path) -> PathBuf {
         .unwrap_or_else(|| folder.join("plugins"))
 }
 
-/// Our core's settings: only our plugins, and no change to the client itself.
-fn config(plugins: &Path) -> io::Result<String> {
-    let plugins = plugins
-        .to_str()
-        .filter(|path| !path.contains(['\r', '\n']) && path.trim() == *path)
-        .ok_or(io::ErrorKind::InvalidInput)?;
-    Ok(format!("plugins_dir={plugins}\nOptimizeClient=false\n"))
+/// Prepare the folder our core loads from, in the user's files: only our
+/// plugins, and no change to the client itself. Returns the plugins folder.
+pub fn write_loader_folder(folder: &Path) -> io::Result<PathBuf> {
+    let plugins = plugins_of(folder);
+    std::fs::create_dir_all(&plugins)?;
+    std::fs::write(folder.join(CONFIG_NAME), "OptimizeClient=false\n")?;
+    Ok(plugins)
+}
+
+/// Undo `write_loader_folder`. What someone else put there stays.
+pub fn remove_loader_folder(folder: &Path) {
+    let _ = std::fs::remove_file(folder.join(CONFIG_NAME));
+    let _ = std::fs::remove_dir(folder.join("plugins"));
+    let _ = std::fs::remove_dir(folder);
 }
 
 /// The installed core is there, and is the one this app brings.
@@ -85,17 +102,21 @@ pub fn intact(folder: &Path) -> bool {
     std::fs::read(folder.join(CORE_NAME)).is_ok_and(|core| core == CORE)
 }
 
-/// Write the core and its settings. A running client keeps an older core open,
+/// The installed core is the one of an earlier test version. It still works.
+pub fn outdated(folder: &Path) -> bool {
+    std::fs::read(folder.join(CORE_NAME)).is_ok_and(|core| format!("{:x}", Sha256::digest(core)) == PREVIOUS_SHA256)
+}
+
+/// Write the core. A running client keeps an older core open,
 /// so that one is moved aside and returned, to delete later.
-pub fn write_files(folder: &Path, plugins: &Path) -> io::Result<Vec<PathBuf>> {
-    let config = config(plugins)?;
+pub fn write_files(folder: &Path) -> io::Result<Vec<PathBuf>> {
     if format!("{:x}", Sha256::digest(CORE)) != CORE_SHA256 {
         return Err(io::ErrorKind::InvalidData.into());
     }
     std::fs::create_dir_all(folder)?;
-    std::fs::write(folder.join(CONFIG_NAME), config)?;
     std::fs::write(folder.join(LICENSE_NAME), LICENSE)?;
-    let mut aside = Vec::new();
+    // Earlier test versions kept their settings here.
+    let mut aside = Vec::from_iter(discard(&folder.join(CONFIG_NAME))?);
     if !intact(folder) {
         aside.extend(discard(&folder.join(CORE_NAME))?);
         std::fs::write(folder.join(CORE_NAME), CORE)?;
@@ -184,14 +205,13 @@ mod tests {
     fn installs_repairs_and_removes_everything() {
         let root = tempfile::tempdir().unwrap();
         let folder = root.path().join("button");
-        let plugins = root.path().join("Éloïse/plugins");
         assert!(!intact(&folder));
-        assert!(write_files(&folder, &plugins).unwrap().is_empty());
+        assert!(write_files(&folder).unwrap().is_empty());
         assert!(intact(&folder));
-        assert_eq!(plugins_of(&folder), plugins);
+        assert!(!outdated(&folder));
         std::fs::write(folder.join("core.dll"), "damaged").unwrap();
         assert!(!intact(&folder));
-        write_files(&folder, &plugins).unwrap();
+        write_files(&folder).unwrap();
         assert!(intact(&folder));
         // Left over from an earlier removal while the client was open.
         std::fs::write(folder.join("core.1.old"), "").unwrap();
@@ -201,9 +221,17 @@ mod tests {
     }
 
     #[test]
-    fn refuses_a_plugins_path_its_settings_cannot_hold() {
-        let folder = tempfile::tempdir().unwrap();
-        assert!(write_files(folder.path(), Path::new("a\nDisableWebSecurity=true")).is_err());
-        assert!(!folder.path().join("core.dll").exists());
+    fn prepares_and_removes_the_loader_folder() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join("Éloïse");
+        let plugins = write_loader_folder(&folder).unwrap();
+        assert_eq!(plugins, folder.join("plugins"));
+        assert_eq!(write_loader_folder(&folder).unwrap(), plugins);
+        std::fs::write(plugins.join("mine.js"), "").unwrap();
+        remove_loader_folder(&folder);
+        assert!(plugins.join("mine.js").exists());
+        std::fs::remove_file(plugins.join("mine.js")).unwrap();
+        remove_loader_folder(&folder);
+        assert!(!folder.exists());
     }
 }

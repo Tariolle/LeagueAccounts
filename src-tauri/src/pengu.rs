@@ -1,5 +1,7 @@
-//! Turns Pengu Loader's core on and off in Windows. Both need administrator
-//! rights: this app starts itself again with them, once, for that step only.
+//! Installs Pengu Loader's core in Windows and removes it. Both need
+//! administrator rights: this app starts itself again with them, once, for that
+//! step only. Once installed, the core is switched on and off in the user's own
+//! files, which needs no permission.
 
 use leagueaccounts::pengu::{self, Active};
 use leagueaccounts::riot_client;
@@ -19,6 +21,7 @@ use windows_sys::Win32::System::Registry::{
     RegCloseKey, RegDeleteKeyValueW, RegDeleteKeyW, RegGetValueW, RegOpenKeyExW, RegQueryInfoKeyW, RegSetKeyValueW,
     HKEY, HKEY_LOCAL_MACHINE, KEY_QUERY_VALUE, REG_SZ, RRF_RT_REG_SZ,
 };
+use windows_sys::Win32::System::WindowsProgramming::{GetPrivateProfileStringW, WritePrivateProfileStringW};
 use windows_sys::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject, INFINITE};
 use windows_sys::Win32::UI::Shell::{
     FOLDERID_ProgramFiles, SHGetKnownFolderPath, ShellExecuteExW, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS,
@@ -101,6 +104,11 @@ pub fn intact() -> bool {
     own_folder().is_ok_and(|folder| pengu::intact(&folder))
 }
 
+/// Our core is the one of an earlier test version.
+pub fn outdated() -> bool {
+    own_folder().is_ok_and(|folder| pengu::outdated(&folder))
+}
+
 /// Files of ours are in Program Files, activated or not.
 pub fn present() -> bool {
     own_folder().is_ok_and(|folder| folder.exists())
@@ -134,9 +142,107 @@ fn major_version(file: &Path) -> Option<u16> {
     }
 }
 
-/// Turn our core on, loading `plugins`. False when Windows' question was refused.
-pub fn enable(window: isize, plugins: &Path) -> io::Result<bool> {
-    elevate(window, &format!("{ENABLE} \"{}\"", plugins.display()))
+/// Rose's folder in the user's files. The core looks for its settings there,
+/// whoever installed it.
+fn rose_folder() -> io::Result<PathBuf> {
+    std::env::var_os("LOCALAPPDATA")
+        .filter(|path| !path.is_empty())
+        .map(|path| PathBuf::from(path).join("Rose"))
+        .ok_or_else(|| io::ErrorKind::NotFound.into())
+}
+
+/// The plugins of Rose, when the user has it. It then manages the core itself.
+pub fn rose_plugins() -> Option<PathBuf> {
+    Some(rose_folder().ok()?.join("Pengu Loader").join("plugins")).filter(|plugins| plugins.is_dir())
+}
+
+const SECTION: &str = "General";
+const LOADER: &str = "loaderpath";
+const DISABLED: &str = "disabled";
+
+fn setting(file: &Path, name: &str) -> String {
+    let (file, section, name, none) = (wide(file), wide(SECTION), wide(name), wide(""));
+    let mut text = [0u16; 2048];
+    // SAFETY: the strings end with a null, and the size is the buffer's, in units.
+    let length = unsafe {
+        GetPrivateProfileStringW(
+            section.as_ptr(),
+            name.as_ptr(),
+            none.as_ptr(),
+            text.as_mut_ptr(),
+            text.len() as u32,
+            file.as_ptr(),
+        )
+    };
+    String::from_utf16_lossy(&text[..length as usize])
+}
+
+/// Change one setting, or delete it with `None`. The others stay.
+fn set(file: &Path, name: &str, value: Option<&OsStr>) -> io::Result<()> {
+    let (file, section, name, value) = (wide(file), wide(SECTION), wide(name), value.map(wide));
+    let value = value.as_ref().map_or(std::ptr::null(), |value| value.as_ptr());
+    // SAFETY: the strings end with a null and outlive the call.
+    let done = unsafe { WritePrivateProfileStringW(section.as_ptr(), name.as_ptr(), value, file.as_ptr()) };
+    if done != 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
+}
+
+/// Whether the core loads `loader`'s plugins when the client starts.
+pub fn is_on(loader: &Path) -> bool {
+    rose_folder().is_ok_and(|folder| {
+        let file = folder.join("config.ini");
+        loads(&file, loader) && setting(&file, DISABLED) == "0"
+    })
+}
+
+fn loads(file: &Path, loader: &Path) -> bool {
+    setting(file, LOADER).eq_ignore_ascii_case(&loader.to_string_lossy())
+}
+
+/// From now on, a client that starts loads the plugins of `loader`.
+pub fn switch_on(loader: &Path) -> io::Result<()> {
+    let folder = rose_folder()?;
+    let file = folder.join("config.ini");
+    std::fs::create_dir_all(&folder)?;
+    if !file.exists() {
+        // Windows keeps a file's encoding, and any user name fits in this one.
+        let start: Vec<u8> = "\u{feff}[General]\r\n".encode_utf16().flat_map(u16::to_le_bytes).collect();
+        std::fs::write(&file, start)?;
+    }
+    set(&file, LOADER, Some(loader.as_os_str()))?;
+    set(&file, DISABLED, Some(OsStr::new("0")))
+}
+
+/// From now on, a client that starts is left alone. Never by emptying the
+/// loader's path: the core then tries to delete itself, and without its file
+/// the client would not start.
+pub fn switch_off(loader: &Path) -> io::Result<()> {
+    let file = rose_folder()?.join("config.ini");
+    if loads(&file, loader) { set(&file, DISABLED, Some(OsStr::new("1"))) } else { Ok(()) }
+}
+
+/// Take our settings out again, once the core is removed.
+pub fn forget(loader: &Path) -> io::Result<()> {
+    let folder = rose_folder()?;
+    let file = folder.join("config.ini");
+    if !loads(&file, loader) {
+        return Ok(());
+    }
+    set(&file, LOADER, None)?;
+    set(&file, DISABLED, None)?;
+    let empty = std::fs::read(&file)?.into_iter().filter(|byte| byte.is_ascii_graphic()).eq(*b"[General]");
+    if empty {
+        std::fs::remove_file(&file)?;
+        for log in ["core.log", "core.log.old"] {
+            let _ = std::fs::remove_file(folder.join(log));
+        }
+        let _ = std::fs::remove_dir(&folder);
+    }
+    Ok(())
+}
+
+/// Install our core. False when Windows' question was refused.
+pub fn enable(window: isize) -> io::Result<bool> {
+    elevate(window, ENABLE)
 }
 
 pub fn disable(window: isize) -> io::Result<bool> {
@@ -174,10 +280,9 @@ fn elevate(window: isize, arguments: &str) -> io::Result<bool> {
 
 /// The administrator's part, when this process was started for it.
 pub fn run_elevated_step() -> Option<i32> {
-    let mut arguments = std::env::args_os().skip(1);
-    let step = arguments.next()?;
+    let step = std::env::args_os().nth(1)?;
     let result = if step == ENABLE {
-        arguments.next().ok_or_else(|| io::ErrorKind::InvalidInput.into()).and_then(|plugins| turn_on(Path::new(&plugins)))
+        turn_on()
     } else if step == DISABLE {
         turn_off()
     } else {
@@ -186,16 +291,13 @@ pub fn run_elevated_step() -> Option<i32> {
     Some(if result.is_ok() { DONE } else { FAILED })
 }
 
-fn turn_on(plugins: &Path) -> io::Result<()> {
-    if !plugins.is_absolute() {
-        return Err(io::ErrorKind::InvalidInput.into());
-    }
+fn turn_on() -> io::Result<()> {
     let folder = own_folder()?;
     // Never replace another tool's entry.
     if !matches!(pengu::identify(entry()?.as_deref(), &folder), Active::Nothing | Active::Own) {
         return Err(io::ErrorKind::AlreadyExists.into());
     }
-    let written = pengu::write_files(&folder, plugins).and_then(|aside| {
+    let written = pengu::write_files(&folder).and_then(|aside| {
         delete_at_restart(&aside);
         let text = wide(pengu::activation(&folder));
         let (key, value) = (wide(ENTRY), wide(VALUE));
@@ -267,5 +369,48 @@ fn delete_at_restart(paths: &[PathBuf]) {
         let path = wide(path);
         // SAFETY: a path that ends with a null, and no destination.
         unsafe { MoveFileExW(path.as_ptr(), std::ptr::null(), MOVEFILE_DELAY_UNTIL_REBOOT) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // One test: the settings' folder comes from the environment.
+    #[test]
+    fn switches_the_core_in_the_users_files() {
+        let root = tempfile::tempdir().unwrap();
+        std::env::set_var("LOCALAPPDATA", root.path());
+        let file = root.path().join("Rose").join("config.ini");
+        let loader = root.path().join("Éloïse 李").join("client-button");
+
+        assert!(!is_on(&loader));
+        switch_off(&loader).unwrap();
+        assert!(!file.exists());
+        switch_on(&loader).unwrap();
+        assert!(is_on(&loader));
+        switch_off(&loader).unwrap();
+        assert!(!is_on(&loader));
+        // The path stays: without one the core deletes itself.
+        assert_eq!(setting(&file, LOADER), loader.to_string_lossy());
+        forget(&loader).unwrap();
+        assert!(!file.parent().unwrap().exists());
+
+        // Rose's own settings are not ours to change, and its others stay.
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, "[General]\r\nleaguepath=C:\\lol\r\ndisabled=0\r\nloaderpath=C:\\Rose\r\n").unwrap();
+        switch_off(&loader).unwrap();
+        forget(&loader).unwrap();
+        assert_eq!((setting(&file, LOADER), setting(&file, DISABLED)), ("C:\\Rose".into(), "0".into()));
+        let plain = Path::new(r"C:\Users\x\client-button");
+        switch_on(plain).unwrap();
+        forget(plain).unwrap();
+        assert_eq!(setting(&file, "leaguepath"), r"C:\lol");
+        assert_eq!(setting(&file, LOADER), "");
+
+        assert_eq!(rose_plugins(), None);
+        let plugins = root.path().join("Rose").join("Pengu Loader").join("plugins");
+        std::fs::create_dir_all(&plugins).unwrap();
+        assert_eq!(rose_plugins(), Some(plugins));
     }
 }

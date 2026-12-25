@@ -24,6 +24,9 @@ use tauri::{AppHandle, Emitter, Manager};
 /// The plugin asks for the accounts every 30 s; a page in the background can be slower.
 const ALIVE: Duration = Duration::from_secs(100);
 
+/// More than the 30 s between two questions of the plugin.
+const CATCH_UP: Duration = Duration::from_secs(40);
+
 /// Tiers without divisions.
 const APEX: [&str; 3] = ["Master", "Grandmaster", "Challenger"];
 
@@ -72,8 +75,12 @@ pub fn spawn(app: AppHandle, shared: Arc<Shared>) {
     thread::spawn(move || {
         // The script follows the app's version. The folder may be gone.
         if let Some(Installed { plugins, token, own }) = installed(&shared) {
+            if own {
+                let _ = std::fs::create_dir_all(&plugins);
+            }
             let _ = plugin::install(&plugins, &token, own);
         }
+        resume(&shared);
         log(match status(&shared) {
             Status::Off => Event::ClientButtonOff,
             Status::On => Event::ClientButtonOn,
@@ -94,6 +101,47 @@ pub fn spawn(app: AppHandle, shared: Arc<Shared>) {
             });
         }
     });
+}
+
+/// Our core works only while this app runs. An open client started without it.
+fn resume(shared: &Arc<Shared>) {
+    let Some(loader) = own_loader(shared).filter(|_| status(shared) == Status::On) else { return };
+    let was_on = pengu::is_on(&loader);
+    if pengu::switch_on(&loader).is_err() {
+        return log(Event::ClientButtonFailed);
+    }
+    let clients = riot_client::league_client_ids();
+    if was_on || clients.is_empty() {
+        return;
+    }
+    let shared = Arc::clone(shared);
+    thread::spawn(move || loop {
+        // Long enough for a button that is already there to be heard: this app
+        // may only have been restarted.
+        thread::sleep(CATCH_UP);
+        if shared.client_plugin.is_alive()
+            || riot_client::league_client_ids() != clients
+            || own_loader(&shared).is_none_or(|loader| !pengu::is_on(&loader))
+        {
+            return;
+        }
+        if !shared.login.is_running() && riot_client::reload_league_interface() {
+            return;
+        }
+    });
+}
+
+/// This app is closing: the next client starts without the button.
+pub fn pause(shared: &Shared) {
+    if let Some(loader) = own_loader(shared) {
+        let _ = pengu::switch_off(&loader);
+    }
+}
+
+/// The folder our own core loads from.
+fn own_loader(shared: &Shared) -> Option<PathBuf> {
+    let installed = installed(shared).filter(|installed| installed.own)?;
+    own_folder().ok().filter(|folder| installed.plugins.starts_with(folder))
 }
 
 fn answer(app: &AppHandle, shared: &Shared, token: &str, request: Request) -> Reply {
@@ -182,12 +230,16 @@ fn turn_on(app: &AppHandle, shared: &Shared) -> CommandResult<Changed> {
         Some(installed) => installed.token.clone(),
         None => plugin::new_token().map_err(failed)?,
     };
-    let (plugins, own) = match pengu::active().map_err(failed)? {
-        // The user's Pengu Loader stays as it is, and loads one more plugin.
-        Active::Pengu(folder) => (leagueaccounts::pengu::plugins_of(&folder), false),
-        Active::Other => return Err(fail("plugin_conflict")),
-        Active::Nothing | Active::Own if !pengu::compatible() => return Err(fail("plugin_incompatible")),
-        Active::Nothing | Active::Own => (own_plugins().map_err(failed)?, true),
+    let (plugins, own) = match (pengu::active().map_err(failed)?, pengu::rose_plugins()) {
+        (Active::Nothing, Some(plugins)) => (plugins, false),
+        // The user's Pengu Loader or Rose stays as it is, and loads one more plugin.
+        (Active::Pengu(folder), _) => (leagueaccounts::pengu::plugins_of(&folder), false),
+        (Active::Other, _) => return Err(fail("plugin_conflict")),
+        (Active::Nothing | Active::Own, _) if !pengu::compatible() => return Err(fail("plugin_incompatible")),
+        (Active::Nothing | Active::Own, _) => {
+            let folder = own_folder().map_err(failed)?;
+            (leagueaccounts::pengu::write_loader_folder(&folder).map_err(failed)?, true)
+        },
     };
     std::fs::create_dir_all(&plugins).map_err(failed)?;
     plugin::install(&plugins, &token, own).map_err(failed)?;
@@ -197,7 +249,7 @@ fn turn_on(app: &AppHandle, shared: &Shared) -> CommandResult<Changed> {
     // Saved first: from the moment it is active, the button can be removed.
     save(shared, Some(Installed { plugins: plugins.clone(), token, own }))?;
     if own {
-        let done = pengu::enable(main_window(app), &plugins).map_err(failed);
+        let done = pengu::enable(main_window(app)).map_err(failed);
         if !matches!(done, Ok(true)) && !matches!(pengu::active(), Ok(Active::Own)) {
             let _ = plugin::remove(&plugins);
             save(shared, None)?;
@@ -205,6 +257,7 @@ fn turn_on(app: &AppHandle, shared: &Shared) -> CommandResult<Changed> {
         if !done? {
             return Ok(None);
         }
+        pengu::switch_on(&own_folder().map_err(failed)?).map_err(failed)?;
     }
     Ok(Some(riot_client::reload_league_interface()))
 }
@@ -218,8 +271,11 @@ pub fn remove(app: &AppHandle, shared: &Shared) -> CommandResult<Changed> {
     if let Some(Installed { plugins, own, .. }) = installed(shared) {
         plugin::remove(&plugins).map_err(failed)?;
         if own {
-            // Only when nothing else was put there.
+            // Where an earlier test version kept it.
             let _ = std::fs::remove_dir(&plugins);
+            let folder = own_folder().map_err(failed)?;
+            let _ = pengu::forget(&folder);
+            leagueaccounts::pengu::remove_loader_folder(&folder);
         }
     }
     shared.client_plugin.with(|state| state.seen = None);
@@ -231,8 +287,8 @@ fn failed(error: std::io::Error) -> AppError {
     fail_with("plugin_failed", error)
 }
 
-fn own_plugins() -> std::io::Result<PathBuf> {
-    Ok(app_data_dir()?.join("client-plugins"))
+fn own_folder() -> std::io::Result<PathBuf> {
+    Ok(app_data_dir()?.join("client-button"))
 }
 
 /// Windows' question opens over this window.
@@ -253,9 +309,15 @@ pub enum Status {
 pub fn status(shared: &Shared) -> Status {
     let installed = installed(shared);
     match pengu::active() {
+        // Turning it on again brings the core that follows this app.
+        Ok(Active::Own) if pengu::outdated() => Status::Off,
         Ok(Active::Own) if !pengu::intact() || !pengu::compatible() => Status::Broken,
         Ok(Active::Own) if installed.as_ref().is_some_and(|installed| installed.own) => Status::On,
-        Ok(Active::Pengu(_)) if installed.is_some_and(|installed| !installed.own) => Status::On,
+        Ok(Active::Pengu(_)) if installed.as_ref().is_some_and(|installed| !installed.own) => Status::On,
+        // Rose turns itself on only while it runs.
+        Ok(Active::Nothing) if installed.is_some_and(|installed| !installed.own) && pengu::rose_plugins().is_some() => {
+            Status::On
+        }
         _ => Status::Off,
     }
 }

@@ -16,6 +16,8 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 const SCRIPT: &str = include_str!("client_plugin.js");
+/// The turning list, shared with the app's own panel.
+const WHEEL: &str = include_str!("../ui/src/wheel.js");
 /// First words of the script: a file without them is not ours to touch.
 const MARKER: &str = "// League Accounts:";
 const FOLDER: &str = "LeagueAccounts";
@@ -28,6 +30,7 @@ const REQUEST_TIME: Duration = Duration::from_secs(2);
 fn script(token: &str, own: bool) -> String {
     let ports = PORTS.map(|port| port.to_string()).join(", ");
     SCRIPT
+        .replace("@@WHEEL@@", &WHEEL.replace("export ", ""))
         .replace("@@TOKEN@@", token)
         .replace("@@PORTS@@", &ports)
         .replace("@@OWN@@", if own { "true" } else { "false" })
@@ -300,6 +303,8 @@ mod tests {
         assert!(text.contains("const PORTS = [47653, 47654, 47655];"));
         assert!(text.contains("const OWN = false;"));
         assert!(!text.contains("@@"));
+        assert!(text.contains("function wheel("));
+        assert_eq!(text.matches("export ").count(), 1);
         remove(&plugins).unwrap();
         assert!(!plugins.join(FOLDER).exists());
         remove(&plugins).unwrap();

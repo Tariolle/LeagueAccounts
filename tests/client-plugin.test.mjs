@@ -4,12 +4,13 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { demoBrowser, demoPage } from "../scripts/demo-browser.mjs";
 
+const wheel = await readFile(new URL("../ui/src/wheel.js", import.meta.url), "utf8");
 const script = (await readFile(new URL("../src/client_plugin.js", import.meta.url), "utf8"))
-  .replace("@@TOKEN@@", "secret").replace("@@PORTS@@", "47653, 47654").replace("@@OWN@@", "true");
+  .replace("@@WHEEL@@", () => wheel.replaceAll("export ", "")).replace("@@TOKEN@@", "secret").replace("@@PORTS@@", "47653, 47654").replace("@@OWN@@", "true");
 const CORS = { "access-control-allow-origin": "*", "access-control-allow-headers": "authorization, content-type" };
 const ACCOUNTS = {
   labels: { switch: "Changer de compte", inMatch: "Une partie est en cours", failed: "Une erreur est survenue" },
-  accounts: Array.from({ length: 9 }, (_, index) => ({ id: `id${index}`, name: index ? `Compte ${index}` : "<b>Nom</b>", rank: "Or II", tier: index ? "gold" : "" })),
+  accounts: Array.from({ length: 24 }, (_, index) => ({ id: `id${index}`, name: index ? `Compte ${index}` : "<b>Nom</b>", rank: "Or II", tier: index ? "gold" : "" })),
 };
 const openDialog = () => {
   const modal = document.createElement("div");
@@ -61,8 +62,30 @@ test("League client plugin", { timeout: 60000 }, async t => {
       assert.equal(await button.evaluate(el => el.textContent), "Changer de compte");
       assert.equal(await page.$eval(".la-list", el => el.offsetHeight), 0);
       await button.click();
-      await page.waitForFunction(() => document.querySelector(".la-list").offsetHeight >= 216);
-      assert.equal(await page.$$eval(".la-row", rows => rows.length), 9);
+      await page.waitForFunction(() => document.querySelector(".la-list").offsetHeight >= 184);
+      assert.equal(await page.$$eval(".la-row", rows => rows.length), 24);
+      // Seven of them show, and the last ones are above the first.
+      const shown = () => page.$$eval(".la-row", rows => rows.filter(row => row.style.visibility !== "hidden")
+        .sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top).map(row => rows.indexOf(row)));
+      assert.deepEqual(await shown(), [21, 22, 23, 0, 1, 2, 3]);
+      const middle = index => page.waitForFunction(at => [...document.querySelectorAll(".la-row")].findIndex(row => /translateY\(0px\)/.test(row.style.transform)) === at, {}, index);
+      const box = await page.$eval(".la-list", el => { const { left, top } = el.getBoundingClientRect(); return { x: left + 40, y: top + 92 }; });
+      await page.mouse.move(box.x, box.y);
+      for (const _ of [1, 2, 3]) await page.mouse.wheel({ deltaY: -100 });
+      await middle(21);
+      // Dragging turns it without picking what is under the pointer.
+      await page.mouse.down();
+      await page.mouse.move(box.x, box.y - 60, { steps: 4 });
+      await page.mouse.move(box.x, box.y - 114, { steps: 4 });
+      await new Promise(resolve => setTimeout(resolve, 120));
+      await page.mouse.up();
+      await middle(0);
+      assert.ok(!sent.some(({ path }) => path === "/switch"));
+      await page.focus(".la-row");
+      await page.keyboard.press("ArrowUp");
+      await middle(23);
+      await page.keyboard.press("ArrowDown");
+      await middle(0);
       assert.match(await page.$eval(".la-row:nth-child(2) .la-crest", el => el.src), /ranked-mini-crests\/gold\.svg$/);
       // Names are text, whatever they contain.
       assert.equal(await page.$eval(".la-name", el => el.textContent), "<b>Nom</b>");

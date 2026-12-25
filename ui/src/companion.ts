@@ -9,6 +9,7 @@ import { $, esc } from "./dom";
 import { asLang, errorText, t, useLang, type MessageKey } from "./i18n";
 import { icon } from "./icons";
 import { savedMode } from "./prefs";
+import { MANY, WHEEL, wheel } from "./wheel";
 import { compareRanks, emblem, rankLabel, rankOf } from "./ranks";
 
 type View =
@@ -20,7 +21,6 @@ type View =
 
 /** Client pixels, as in companion.css. */
 const ROW = 36;
-const MAX_ROWS = 6;
 
 let boot: CompanionBootstrap;
 let view: View = { kind: "idle" };
@@ -68,8 +68,11 @@ function render(): void {
       <button class="close" data-do="dismiss" aria-label="${esc(t("common.close"))}">${icon("x", 12)}</button></div>`;
   } else {
     const open = view.kind === "list";
+    const accounts = open ? choices() : [];
+    const turns = accounts.length > MANY;
     panel.innerHTML = `<button class="btn" data-do="list" aria-expanded="${open}">${esc(t("panel.switch"))}</button>
-      ${open ? `<div class="list">${choices().map(row).join("")}</div>` : ""}`;
+      ${open ? `<div class="list${turns ? " wheel" : ""}">${accounts.map(row).join("")}</div>` : ""}`;
+    if (turns) wheel($(".list", panel));
   }
 }
 
@@ -77,7 +80,11 @@ function render(): void {
 let retryable: AccountView | null = null;
 
 function show(next: View): void {
-  const height = (value: View) => (value.kind === "list" ? Math.min(choices().length, MAX_ROWS) * ROW : 0);
+  const height = (value: View) => {
+    if (value.kind !== "list") return 0;
+    const count = choices().length;
+    return count > MANY ? WHEEL : count * ROW;
+  };
   const changed = height(next) !== height(view);
   view = next;
   render();

@@ -7,6 +7,7 @@ const PORTS = [@@PORTS@@];
 const OWN = @@OWN@@;
 const DIALOG = ".app-controls-exit-dialog";
 
+@@WHEEL@@
 let base = null;
 
 async function ask(path, body = "") {
@@ -42,8 +43,13 @@ const CSS = `
 .la-switch { display: flex; flex-direction: column; align-items: center; padding: 0 20px 38px; }
 .la-list { width: 100%; max-height: 0; opacity: 0; visibility: hidden; overflow-y: auto; transition: max-height 0.22s ease-out, margin-top 0.22s ease-out, opacity 0.18s, visibility 0s 0.22s; }
 .la-open .la-list { max-height: 216px; margin-top: 14px; opacity: 1; visibility: visible; transition-delay: 0s; }
+.la-wheel { position: relative; overflow: hidden; perspective: 600px; -webkit-mask-image: linear-gradient(transparent, #000 22%, #000 78%, transparent); mask-image: linear-gradient(transparent, #000 22%, #000 78%, transparent); touch-action: none; }
+.la-open .la-wheel { height: 184px; }
+.la-wheel::before { content: ""; position: absolute; inset: calc(50% - 18px) 0 auto; height: 34px; border: solid #785a28; border-width: 1px 0; background: linear-gradient(90deg, transparent, rgba(200, 170, 110, 0.12), transparent); }
+.la-wheel .la-row { position: absolute; top: calc(50% - 18px); left: 0; border-top-color: transparent; user-select: none; }
 .la-row { display: flex; align-items: center; gap: 10px; box-sizing: border-box; width: 100%; height: 36px; padding: 0 12px; border: 0; border-top: 1px solid #1e2328; background: none; color: #cdbe91; font: 13px var(--font-body); text-align: left; cursor: pointer; }
 .la-row:hover, .la-row:focus-visible { outline: 0; background: linear-gradient(90deg, #1e2328, rgba(30, 35, 40, 0.4)); color: #f0e6d2; }
+.la-wheel .la-row:hover, .la-wheel .la-row:focus-visible { background: none; }
 .la-row[disabled] { opacity: 0.5; pointer-events: none; }
 .la-crest { flex: none; width: 22px; height: 22px; object-fit: contain; }
 .la-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -81,7 +87,7 @@ function extend(content) {
   const root = element("div", "la-switch");
   // The client's own button element, so it looks and sounds like the others.
   const button = element("lol-uikit-flat-button");
-  const list = element("div", "la-list");
+  let list = element("div", "la-list");
   const message = element("p", "la-message");
   message.hidden = true;
   root.append(button, list, message);
@@ -97,13 +103,21 @@ function extend(content) {
     if (next === shown) return;
     shown = next;
     button.textContent = data.labels.switch;
-    list.replaceChildren(...data.accounts.map((account) => {
+    // A new element: the wheel's listeners go with the old one.
+    const old = list;
+    list = element("div", "la-list");
+    list.append(...data.accounts.map((account) => {
       const row = element("button", "la-row");
       row.type = "button";
       row.append(crest(account.tier), element("span", "la-name", account.name), element("span", "la-rank", account.rank));
       row.addEventListener("click", () => void change(account.id, data.labels));
       return row;
     }));
+    if (data.accounts.length > MANY) {
+      list.classList.add("la-wheel");
+      wheel(list);
+    }
+    old.replaceWith(list);
     if (!root.isConnected) content.append(root);
   }
 

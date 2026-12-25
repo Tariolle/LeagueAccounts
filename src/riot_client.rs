@@ -1421,6 +1421,15 @@ fn leads_to_match(response: Option<(u16, serde_json::Value)>) -> bool {
     )
 }
 
+/// The open League clients: a client that was restarted has another number.
+pub fn league_client_ids() -> Vec<u32> {
+    let processes = running_processes();
+    let mut ids: Vec<u32> =
+        processes.iter().filter(|process| process.name == "leagueclient.exe").map(|process| process.pid).collect();
+    ids.sort_unstable();
+    ids
+}
+
 /// Restart only the interface of the open League client, which stays signed in.
 /// False when none is open, or when it is anywhere near a match.
 pub fn reload_league_interface() -> bool {

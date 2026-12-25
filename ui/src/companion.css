@@ -12,6 +12,10 @@ body { height: 100vh; background: #010a13; }
 .list { flex: 1; min-height: 0; overflow-y: auto; }
 .row { display: flex; align-items: center; gap: 10px; width: 100%; height: 36px; padding: 0 16px; border-top: 1px solid #1e2328; color: #cdbe91; font-size: 13px; text-align: left; }
 .row:is(:hover, :focus-visible) { background: linear-gradient(90deg, #1e2328, #1e232866); color: #f0e6d2; }
+.wheel { position: relative; overflow: hidden; perspective: 600px; -webkit-mask-image: linear-gradient(transparent, #000 22%, #000 78%, transparent); mask-image: linear-gradient(transparent, #000 22%, #000 78%, transparent); touch-action: none; }
+.wheel::before { content: ""; position: absolute; inset: calc(50% - 18px) 0 auto; height: 34px; border: solid #785a28; border-width: 1px 0; background: linear-gradient(90deg, transparent, #c8aa6e1f, transparent); }
+.wheel .row { position: absolute; top: calc(50% - 18px); left: 0; border-top-color: transparent; user-select: none; }
+.wheel .row:is(:hover, :focus-visible) { background: none; }
 .row-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row-rank { color: #a09b8c; font-size: 12px; white-space: nowrap; }
 .row-ban { color: var(--danger); }

@@ -27,16 +27,21 @@ test("switch panel, login retries and hiding after a login", { timeout: 120000 }
   const text = (page, selector) => page.$eval(selector, el => el.textContent.trim());
   try {
     await t.test("the panel names every other account and switches in two clicks", async () => {
-      const page = await open("?user=MAINACC01", 266);
+      const page = await open("?user=MAINACC01", 234);
       assert.equal(await text(page, '[data-do="list"]'), "Switch account");
       await page.click('[data-do="list"]');
       const keys = await page.$$eval(".row", rows => rows.map(row => row.dataset.key));
       assert.equal(keys.length, 10);
       assert.equal(keys[0], "na:duoqueen");
       assert.ok(!keys.includes("euw:mainacc01"));
-      // Exactly six rows fit in the height the interface asks for.
-      const seventh = await page.$eval(".row:nth-child(7)", el => el.getBoundingClientRect().top);
-      assert.ok(seventh === 264, `${seventh}`);
+      // More than six accounts turn on a wheel, which fits the height asked for.
+      const box = await page.$eval(".wheel", el => ({ height: el.clientHeight, top: el.getBoundingClientRect().top }));
+      assert.ok(box.height <= 184 && box.top + 184 <= 234, JSON.stringify(box));
+      await page.mouse.move(100, 140);
+      await page.mouse.wheel({ deltaY: -100 });
+      await page.waitForFunction(() => /translateY\(0px\)/.test(document.querySelector(".row:last-child").style.transform));
+      await page.mouse.wheel({ deltaY: 100 });
+      await page.waitForFunction(() => /translateY\(0px\)/.test(document.querySelector(".row").style.transform));
       await page.click('.row[data-key="na:duoqueen"]');
       await page.waitForSelector('#panel[data-kind="busy"]');
       assert.match(await text(page, ".who strong"), /Piltover Queen/);
