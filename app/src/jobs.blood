@@ -6,7 +6,7 @@ pub const PASSWORD_LASTS_MS: u64 = 30_000
 const REFRESH_AT_ONCE: u64 = 4
 
 /// Carries out jobs until the app closes.
-pub fn work(core: Mutex<Core>) needs { Hub, la.win.User, la.win.Mem, Http, Renewals, Vault, Log, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+pub fn work(core: Mutex<Core>) needs { Hub, Pc, Assets, la.win.User, la.win.Mem, Http, Renewals, Vault, Log, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
     loop {
         match Hub.next_job() {
             .Some(job) => if !Hub.stopping() { carry_out(core, move job) }
@@ -15,7 +15,7 @@ pub fn work(core: Mutex<Core>) needs { Hub, la.win.User, la.win.Mem, Http, Renew
     }
 }
 
-fn carry_out(core: Mutex<Core>, move job: Job) needs { Hub, la.win.User, la.win.Mem, Http, Renewals, Vault, Log, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+fn carry_out(core: Mutex<Core>, move job: Job) needs { Hub, Pc, Assets, la.win.User, la.win.Mem, Http, Renewals, Vault, Log, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
     match move job {
         .Load => {
             let news = core.with { mut c =>
@@ -36,7 +36,7 @@ fn carry_out(core: Mutex<Core>, move job: Job) needs { Hub, la.win.User, la.win.
         .CopyPassword { key } => copy_password(core, key)
         .ReadSettings { open } => {
             let settings = core.with { mut c => c.settings.clone() }
-            Hub.tell(.Settings { settings, startup: la.win.starts_with_windows(), riot_found: true, open })
+            Hub.tell(.Settings { settings, startup: la.win.starts_with_windows(), riot_found: riot_client_path().is_some(), open })
         }
         .SaveSettings { settings, startup, lang } => save_settings(core, settings, startup, lang)
         .SaveLanguage { lang } => {
@@ -49,6 +49,9 @@ fn carry_out(core: Mutex<Core>, move job: Job) needs { Hub, la.win.User, la.win.
         .CheckUpdate { asked } => check_update(core, asked)
         .InstallUpdate => install_update(core)
         .RestartUpdate { minimized } => restart_update(core, minimized)
+        .CheckLeague { key, launch_banned } => check_league(core, key, launch_banned)
+        .Login { request } => login(core, request)
+        .RememberSignIn { key, info } => remember_sign_in(core, key, info)
         .Opened => {
             let program = core.with { mut c => c.program.clone() }
             mark_healthy(InstallPaths.of(program)) catch { std.sys.IoError { kind, .. } => Log.record(.UpdateFailed, Reason.of_io(kind)) }
@@ -371,6 +374,7 @@ fn fetch_update(core: Mutex<Core>, download: Download, paths: InstallPaths) need
 fn restart_update(core: Mutex<Core>, minimized: bool) needs { Hub } {
     let ready = core.with { mut c => c.update.phase == .Ready }
     if !ready { Hub.tell(.Failed { title: "toast.updateInstallFailed", code: "update_not_ready" }); return }
+    if Hub.login_running() { Hub.tell(.Failed { title: "toast.updateInstallFailed", code: "login_busy" }); return }
     set_phase(core, .Restarting)
     Hub.tell(.Restart { minimized })
 }

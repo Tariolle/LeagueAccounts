@@ -21,6 +21,9 @@ pub enum Job {
     CheckUpdate { asked: bool }
     InstallUpdate
     RestartUpdate { minimized: bool }
+    CheckLeague { key: AccountKey, launch_banned: bool }
+    Login { request: LoginRequest }
+    RememberSignIn { key: AccountKey, info: SignInInfo }
     /// The window is open: this version works.
     Opened
 }
@@ -50,6 +53,12 @@ pub enum News {
     Update { status: la.view.UpdateView, asked: bool }
     /// Close, then start the new version.
     Restart { minimized: bool }
+    /// `ask`: a game that isn't surely this account's is open.
+    LeagueChecked { key: AccountKey, ask: bool, in_game: bool, launch_banned: bool }
+    LoginStep { step: la.view.Step }
+    LoginUpdate { progress: Option<UpdateProgress> }
+    /// `code` says why, without an `outcome`.
+    LoginEnded { outcome: Option<LoginOutcome>, code: str, ban: Option<Ban> }
     /// Something failed outside of a form.
     Failed { title: str, code: str }
 }
@@ -88,13 +97,25 @@ pub shareable service Hub {
     fn stopping() -> bool;
     /// Waits `ms`. False when the app closes, which ends the wait at once.
     fn rest(ms: u64) -> bool;
+    /// False when a login is already running.
+    fn begin_login() -> bool;
+    fn end_login();
+    fn login_running() -> bool;
+    fn cancel_login();
+    /// The running login must stop, also because the app closes.
+    fn login_cancelled() -> bool;
 }
+
+const LOGIN_NONE: u64 = 0
+const LOGIN_RUNS: u64 = 1
+const LOGIN_STOPS: u64 = 2
 
 pub layer Hub.Windows: Hub needs { la.win.User } {
     let jobs: std.sync.Channel<Job> = std.sync.Channel.unbounded<Job>()
     let news_: std.sync.Channel<News> = std.sync.Channel.unbounded<News>()
     let closing: std.sync.WaitFlag = std.sync.WaitFlag.new()
     let window_: Atomic<u64> = Atomic.new<u64>(0)
+    let login_: Atomic<u64> = Atomic.new<u64>(LOGIN_NONE)
     defer end_hub(move jobs, move news_, move closing)
     fn ask(job: Job) { let _ = jobs.send(job.clone()) }
     fn next_job() -> Option<Job> { take_job(jobs) }
@@ -104,6 +125,11 @@ pub layer Hub.Windows: Hub needs { la.win.User } {
     fn stop() { stop_hub(jobs, closing) }
     fn stopping() -> bool { closing.is_set() }
     fn rest(ms: u64) -> bool { !closing.wait_timeout(ms * 1_000_000) }
+    fn begin_login() -> bool { swap_login(login_, LOGIN_NONE, LOGIN_RUNS) }
+    fn end_login() { login_.store(LOGIN_NONE, .Release) }
+    fn login_running() -> bool { login_.load(.Acquire) != LOGIN_NONE }
+    fn cancel_login() { let _ = swap_login(login_, LOGIN_RUNS, LOGIN_STOPS) }
+    fn login_cancelled() -> bool { login_.load(.Acquire) == LOGIN_STOPS || closing.is_set() }
 }
 
 priv fn end_hub(move jobs: std.sync.Channel<Job>, move news: std.sync.Channel<News>, move closing: std.sync.WaitFlag) {
@@ -111,6 +137,8 @@ priv fn end_hub(move jobs: std.sync.Channel<Job>, move news: std.sync.Channel<Ne
     std.sync.Channel.release(move news)
     std.sync.WaitFlag.close(move closing)
 }
+
+priv fn swap_login(login: Atomic<u64>, from: u64, to: u64) -> bool { let (_, won) = login.compare_exchange(from, to, .AcqRel, .Acquire); won }
 
 priv fn take_job(jobs: std.sync.Channel<Job>) -> Option<Job> { let next: Option<Job> = try jobs.recv(); next }
 

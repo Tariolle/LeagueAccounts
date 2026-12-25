@@ -149,7 +149,7 @@ const PAGE_PART: u32 = 3
 
 /// An open line to a page's debugger on this computer.
 @derive(Copy)
-pub struct PageLine { priv session: u64, priv connection: u64, priv request: u64, priv socket: u64 }
+pub struct PageLine { pub session: u64, pub connection: u64, pub request: u64, pub socket: u64 }
 
 /// Opens a line to `ws://127.0.0.1:<port><path>`. An answer may take up to `wait_ms`.
 pub fn PageLine.open(port: u64, path: str, wait_ms: u64) -> PageLine needs { Mem, HttpApi, PageApi } fails { HttpFault } {

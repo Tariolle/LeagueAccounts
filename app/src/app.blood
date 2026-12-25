@@ -53,6 +53,8 @@ pub struct Desk {
     pub quit: bool = false
     /// Start the new version when the app closes, minimized or not.
     pub restart: Option<bool> = .None
+    /// When to get out of the way after a login. 0: not at all.
+    pub hide_at: u64 = 0
     /// Bring the window in front once it is on screen.
     pub raise: bool = false
     pub scale: u64 = 100
@@ -124,6 +126,12 @@ pub fn Desk.do_work(mut d: Desk, mut s: la.view.State, move work: la.view.Work) 
         .InstallUpdate => la.Hub.ask(.InstallUpdate)
         // The new window never comes in front of another program, a game in particular.
         .RestartUpdate => if s.login.is_some() { s.toast_error("toast.updateInstallFailed", "login_busy") } else { la.Hub.ask(.RestartUpdate { minimized: la.win.User.foreground() != d.window }) }
+        .CheckLeague { key, launch_banned } => la.Hub.ask(.CheckLeague { key, launch_banned })
+        .Login { key, close_league, launch_banned } => {
+            d.hide_at = 0
+            la.Hub.ask(.Login { request: la.LoginRequest { key, tft: s.mode == .Tft, close_league, launch_banned } })
+        }
+        .CancelLogin => la.Hub.cancel_login()
         _ => {}
     }
 }
@@ -220,11 +228,73 @@ pub fn Desk.hear(mut d: Desk, mut s: la.view.State, news: la.News) needs { la.As
             s.update = status.clone()
         }
         .Restart { minimized } => { d.restart = .Some(minimized); d.quit = true }
+        .LeagueChecked { key, ask, in_game, launch_banned } => if s.login.is_none() {
+            if ask { s.dialogs.push(.CloseLeague { key: key.clone(), in_game, launch_banned }) } else { s.show_login(key, false, launch_banned) }
+        }
+        .LoginStep { step } => if move s.login.clone() is .Some(l) { let next = l; next.reach(step, s.words); s.login = .Some(next) }
+        .LoginUpdate { progress } => if move s.login.clone() is .Some(l) {
+            let next = l
+            next.updating = progress.is_some()
+            next.percent = .None
+            next.remaining_ms = 0
+            if progress is .Some(p) {
+                if p.permille is .Some(permille) { next.percent = .Some((permille + 5) / 10) }
+                next.remaining_ms = p.remaining_ms ?? 0
+            }
+            s.login = .Some(next)
+        }
+        .LoginEnded { outcome, code, ban } => d.end_login(mut s, outcome, code, ban)
         .Failed { title, code } => {
             s.toast_error(title, code)
             if title == "toast.importFailed" || title == "toast.exportFailed" { s.draft.note = .Some((.Error, s.say(title))) }
         }
     }
+}
+
+/// How long a login's success stays up before the window gets out of the way.
+const HIDE_AFTER_MS: u64 = 1200
+/// Trying again can't fix these, and repeating a refused password can lock the account.
+const FINAL: [str; 5] = ["riot_auth_rejected", "riot_rate_limited", "riot_client_missing", "no_password", "not_found"]
+
+fn Desk.end_login(mut d: Desk, mut s: la.view.State, outcome: Option<la.LoginOutcome>, code: str, ban: Option<la.Ban>) {
+    let .Some(login) = s.login.clone() else { return }
+    let l = login
+    if outcome is .Some(done) {
+        let to_finish = done == .Typed && l.via_riot
+        if to_finish { l.end(.Info, s.say("login.finishTitle"), s.say("toast.finishSignIn"), false) }
+        else { l.end(.Success, s.say(match done { .SignedIn => "login.success", .Typed => "toast.loggedIn", .AlreadySignedIn => "toast.alreadySignedIn" }), "", false) }
+        s.login = .Some(l)
+        if s.settings.hide_after_login && !to_finish { d.hide_at = s.now + HIDE_AFTER_MS }
+        return
+    }
+    if code == "login_cancelled" { s.login = .None; return }
+    if code == "league_running" {
+        // Opened between the question and the login: ask again.
+        let key = l.key.clone()
+        s.login = .None
+        s.start(key, false)
+        return
+    }
+    if ban is .Some(b) {
+        let text = if b.until is .Some(until) { s.words.say_with("ban.stopped", [la.slot("date", s.words.date_time(until, s.offset_s)), la.slot("time", s.words.ban_left(until, s.now))]) } else { s.say("ban.stoppedPermanent") }
+        l.end(.Error, s.say("ban.title"), text, false)
+    } else {
+        let last = false
+        for f in FINAL { if f == code { last = true } }
+        l.end(.Error, s.say("login.failed"), s.words.error(code), !last)
+    }
+    s.login = .Some(l)
+    // Closed to the notification area meanwhile: the error must be seen.
+    if !d.shown { d.shown = true; d.raise = true }
+}
+
+/// Gets out of the way after a login, unless another one started.
+pub fn Desk.leave(mut d: Desk, mut s: la.view.State) {
+    if d.hide_at == 0 || s.now < d.hide_at { return }
+    d.hide_at = 0
+    if s.login is .Some(l) && l.ending.is_none() { return }
+    s.login = .None
+    d.hide()
 }
 
 /// "Open" and "Quit", for the menu of the icon in the notification area.

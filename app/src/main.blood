@@ -6,7 +6,9 @@ const WIDE: (f32, f32) = (1440.0, 810.0)
 const LEAST: (f32, f32) = (980.0, 640.0)
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, la.win.User, la.win.Mem, la.win.Kernel, la.win.CredApi, la.win.HttpApi } {
+    provide { std.sys.Host, la.win.User, la.win.Mem, la.win.Kernel, la.win.CredApi, la.win.HttpApi, la.win.PageApi } {
+        // Programs started from here must not inherit what only concerns this one.
+        la.win.clean_environment()
         let args = std.os.args()
         let at_startup = args.contains("--autostart")
         // After an update: the previous version closes first.
@@ -16,11 +18,13 @@ pub fn main() -> u8 {
         let roaming = std.sys.Env.var_non_empty("APPDATA") ?? "."
         let folder = "$roaming\\LeagueAccounts"
         let session = log_session(now_ms(), std.sys.Process.pid().to_u64())
-        provide { Log.File("$folder\\logs", session, MAX_LOG_BYTES), Vault.Windows, Http.Windows, Renewals.Live, Hub.Windows } {
+        provide { Log.File("$folder\\logs", session, MAX_LOG_BYTES), Vault.Windows, Http.Windows, Renewals.Live, Hub.Windows, Pc.Windows(read_folders()) } {
             provide { Assets.Program, ui.WindowHost, ui.desktop.Host.Live, std.tasks.PoolTasks } {
                 Log.record(.SessionStarted, .None)
                 let program = (try std.sys.Process.self_path()).ok() ?? ""
                 let paths = InstallPaths.of(program)
+                // Left behind if the app was ended during a sign-in.
+                restore_hosts()
                 clean_up(paths, previous.is_some())
                 if previous.is_some() { Log.record(.UpdateRestarted, .None) }
                 let (code, restart) = start(folder, program, at_startup, args.contains(MINIMIZED))
@@ -34,7 +38,7 @@ pub fn main() -> u8 {
 
 /// Answers the exit code, and whether to start the new version, minimized or not.
 fn start(folder: str, program: str, at_startup: bool, minimized: bool) -> (u8, Option<bool>) needs {
-    Hub, Assets, Vault, Http, Renewals, Log, la.win.User, la.win.Mem, ui.WindowHost, ui.desktop.Host
+    Hub, Pc, Assets, Vault, Http, Renewals, Log, la.win.User, la.win.Mem, ui.WindowHost, ui.desktop.Host
     std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Process, std.tasks.Tasks
 } {
     let accounts = Accounts.at("$folder\\league_accounts.json")
@@ -65,6 +69,9 @@ fn start(folder: str, program: str, at_startup: bool, minimized: bool) -> (u8, O
         let one = fork { work(core) }
         let two = fork { work(core) }
         let three = fork { work(core) }
+        // A login can take minutes: the rest goes on.
+        let four = fork { work(core) }
+        let clients = fork { watch_clients(core) }
         result = window(mut state, prefs, if hidden { .Hidden } else if minimized { .Minimized } else { .Shown })
         Hub.stop()
         Renewals.stop()
@@ -72,6 +79,8 @@ fn start(folder: str, program: str, at_startup: bool, minimized: bool) -> (u8, O
         std.tasks.Task.join_ok(move one)
         std.tasks.Task.join_ok(move two)
         std.tasks.Task.join_ok(move three)
+        std.tasks.Task.join_ok(move four)
+        std.tasks.Task.join_ok(move clients)
     }
     let _ = Mutex.into_inner(move core)
     result
@@ -128,7 +137,7 @@ fn window(mut state: la.view.State, prefs: str, opening: Opening) -> (u8, Option
         let shown = desk.shown
         let moving = shown && (state.refreshing || !state.pending.is_empty() || state.login.is_some())
         let counting = shown && !state.refreshing && state.settings.next_refresh_at().is_some() && la.win.User.is_iconic(desk.window) == 0
-        let waiting = shown && (!state.toasts.is_empty() || state.tip.is_some())
+        let waiting = shown && (desk.hide_at > 0 || !state.toasts.is_empty() || state.tip.is_some())
         let going = r.next(mut state,
             { _s, sh =>
                 sh.window_with(WINDOW, la.win.WINDOW_TITLE, ui.app.WindowSpec {
@@ -167,6 +176,7 @@ fn window(mut state: la.view.State, prefs: str, opening: Opening) -> (u8, Option
             let next: Option<la.view.Work> = try state.work.remove(0)
             if move next is .Some(work) { desk.do_work(mut state, move work); changed = true }
         }
+        if desk.hide_at > 0 { desk.leave(mut state); changed = true }
         let heard = la.win.take_heard(desk.window)
         if heard & la.win.HEARD_TASKBAR != 0 { tray = la.win.tray(desk.window, true) }
         if heard & la.win.HEARD_MENU != 0 {
