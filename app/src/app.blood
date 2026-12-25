@@ -1,0 +1,228 @@
+/// The window's side of the app: what each click asks for, and what the news change.
+namespace la.app
+
+/// Choices of the main window that only matter to it, in `interface.json`.
+@derive(Eq, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct Prefs {
+    pub tft: bool = false
+    pub list: bool = false
+    pub sort: str = "rank"
+    /// The region and game language last used to add an account.
+    @std.Json(rename: "region")
+    pub server: str = "EUW"
+    pub locale: str = ""
+}
+
+const SORTS: [(la.view.Sort, str); 4] = [(la.view.Sort.Rank, "rank"), (la.view.Sort.Name, "name"), (la.view.Sort.Level, "level"), (la.view.Sort.Server, "region")]
+
+pub fn Prefs.load(path: str) -> Prefs needs { std.sys.Fs } {
+    let .Some(text) = (try std.sys.Fs.read_text(path)).ok() else { return Prefs {} }
+    (try std.json.decode<Prefs>(text)).ok() ?? Prefs {}
+}
+
+pub fn Prefs.apply(p: Prefs, mut s: la.view.State) {
+    s.mode = if p.tft { .Tft } else { .Lol }
+    s.list = p.list
+    for (sort, name) in SORTS { if name == p.sort { s.sort = sort } }
+    if la.region_from_display(p.server).is_some() { s.last_server = p.server.clone() }
+    s.last_locale = p.locale.clone()
+}
+
+fn save_prefs(s: la.view.State, path: str) needs { std.sys.Fs } {
+    let sort = "rank"
+    for (kind, name) in SORTS { if kind == s.sort { sort = name.clone() } }
+    let prefs = Prefs { tft: s.mode == .Tft, list: s.list, sort, server: s.last_server.clone(), locale: s.last_locale.clone() }
+    // Not worth a message: the window opens with its usual choices next time.
+    try { std.sys.Fs.write_atomic(path, std.json.format_pretty(std.json.encode(prefs))?)? } catch { _ => () }
+}
+
+/// Loads a language's texts into the window.
+pub fn speak(mut s: la.view.State, lang: la.Lang) needs { la.Assets } {
+    let english = (try la.Assets.read("lang/en.json")).ok()
+    let own = (try la.Assets.read("lang/${lang.code()}.json")).ok()
+    s.words = la.Words.read(lang, std.text.from_utf8_lossy(english ?? []), std.text.from_utf8_lossy(own ?? []))
+}
+
+/// What only the window's own thread may do.
+pub struct Desk {
+    pub window: u64
+    pub prefs: str
+    /// Whether the window is on screen.
+    pub shown: bool = false
+    pub quit: bool = false
+    pub scale: u64 = 100
+    /// Set when the texts' language or the size changed: fonts and pictures must follow.
+    pub restyle: bool = false
+}
+
+fn copied(mut s: la.view.State, done: bool, note: str) {
+    if done { s.toast(.Success, s.say(note), "") } else { s.toast(.Error, s.say("toast.copyFailed"), "") }
+}
+
+pub fn Desk.hide(mut d: Desk) { d.shown = false }
+
+/// Does what the window asked for: at once when it is quick, as a job otherwise.
+pub fn Desk.do_work(mut d: Desk, mut s: la.view.State, move work: la.view.Work) needs { la.Hub, la.Assets, la.Log, la.win.User, la.win.Mem, ui.desktop.Host, std.sys.Fs } {
+    match move work {
+        .Window { act } => match act {
+            .Minimize => { let _ = la.win.User.show(d.window, 6) }
+            .Maximize => { let _ = la.win.User.show(d.window, if la.win.User.is_zoomed(d.window) != 0 { 9 } else { 3 }) }
+            // The button in the League client needs the app open.
+            .Close => if s.settings.switch_on_quit { d.hide() } else { d.quit = true }
+        }
+        .HideWindow => d.hide()
+        .SavePrefs => save_prefs(s, d.prefs)
+        .Refresh { force } => la.Hub.ask(.Refresh { mode: if force { .Force } else { .Manual } })
+        .RetryLoad => la.Hub.ask(.Load)
+        .Copy { text, note } => copied(mut s, la.win.copy_text(text), note)
+        .CopyAccountId { key } => copied(mut s, la.win.copy_text(key.account_id), "toast.idCopied")
+        .CopyPassword { key } => la.Hub.ask(.CopyPassword { key })
+        .OpenProfile { key, tft } => if s.account(key) is .Some(a) {
+            if !la.win.open_path(la.profile_url(if tft { "tft" } else { "lol" }, a.server, a.name)) { s.toast(.Error, s.say("toast.browserFailed"), "") }
+        }
+        .OpenUrl { url } => if !la.win.open_path(url) { s.toast(.Error, s.say("toast.browserFailed"), "") }
+        .OpenLogs => {
+            let folder = la.Log.folder()
+            try { std.sys.Fs.make_dir_all(folder)? } catch { std.sys.IoError { .. } => () }
+            if folder.is_empty() || !la.win.open_path(folder) {
+                la.Log.record(.LogFolderOpenFailed, .Other)
+                s.toast_error("toast.logsFailed", "logs_folder")
+            }
+        }
+        .Add => match la.new_account(s.form.account_id, s.form.name, s.form.server, s.form.password, s.form.description, s.form.locale, s.form.skip_profile) {
+            .Some(account) => la.Hub.ask(.Add { account })
+            .None => { s.form.busy = false; s.form.error = s.words.error("invalid_region") }
+        }
+        .AddMany => {
+            s.last_server = s.form.server.clone()
+            save_prefs(s, d.prefs)
+            la.Hub.ask(.AddMany { text: s.form.many.clone(), server: s.form.server.clone(), locale: s.form.locale.clone() })
+        }
+        .SaveEdit { key } => la.Hub.ask(.Edit { key, changes: la.AccountChanges {
+            name: s.form.name.trim().clone(), description: s.form.description.trim().clone(), locale: la.normalize_locale(s.form.locale)
+            skip_profile_update: s.form.skip_profile, password: s.form.password.trim().clone()
+        } })
+        .Delete { key } => la.Hub.ask(.Delete { key })
+        .LoadSettings => la.Hub.ask(.ReadSettings { open: true })
+        .SaveSettings => la.Hub.ask(.SaveSettings { settings: s.draft.settings.clone(), startup: s.draft.startup, lang: s.draft.language })
+        .SaveLanguage { lang } => la.Hub.ask(.SaveLanguage { lang })
+        .Import => {
+            let picked = (try ui.desktop.open_files(ui.desktop.OpenFileOptions { title: .Some(s.say("import.dialog")), allowed_extensions: ["json"] })).ok()
+            if picked is .Some(.Some(files)) && !files.is_empty() { la.Hub.ask(.Import { path: files[0].clone() }) }
+        }
+        .Export => {
+            let picked = (try ui.desktop.save_file(ui.desktop.SaveFileOptions { title: .Some(s.say("export.dialog")), default_name: .Some("credentials.json"), allowed_extensions: ["json"] })).ok()
+            if picked is .Some(.Some(path)) { la.Hub.ask(.Export { path: path.clone() }) }
+        }
+        .PasteMany => if la.win.clipboard_text() is .Some(text) { s.form.many = "${s.form.many}${text.replace("\r\n", "\n")}" }
+        _ => {}
+    }
+}
+
+fn close_form(mut s: la.view.State) {
+    s.form = la.view.Form {}
+    if !s.dialogs.is_empty() && s.dialogs[s.dialogs.len() - 1] is .Edit { .. } { let _ = try s.dialogs.remove(s.dialogs.len() - 1) }
+}
+
+/// Changes the window after a job's news.
+pub fn Desk.hear(mut d: Desk, mut s: la.view.State, news: la.News) needs { la.Assets } {
+    match news {
+        .Accounts { list, failed, first } => {
+            s.accounts = list.clone()
+            if s.load_failed && failed && !first { s.load_retried = true }
+            s.load_failed = failed
+        }
+        .Changed { account } => s.put(account)
+        .Pending { keys } => { for key in keys { let _ = s.pending.insert(key.clone()) } }
+        .RefreshStarted { total } => { s.refreshing = true; s.refresh_total = total; s.refresh_done = 0 }
+        .Ranked { account } => {
+            let _ = s.pending.remove(account.key())
+            s.put(account)
+            if s.refreshing { s.refresh_done = std.num.min(s.refresh_total, s.refresh_done + 1) }
+        }
+        .Refreshed { error, full } => {
+            // One account's success must not hide that the whole list couldn't be saved.
+            if full || !error.is_empty() { s.save_failed = !error.is_empty() }
+            if full { s.refreshing = false; s.pending = Set.new() }
+        }
+        .Schedule { settings } => { s.settings.last_full_refresh = settings.last_full_refresh }
+        .Added { account } => {
+            s.put(account)
+            s.selected = .Some(account.key())
+            if s.adding.is_some() { s.form = la.view.Form { server: s.last_server.clone(), locale: s.last_locale.clone() } }
+            s.toast(.Success, s.say("toast.added"), "")
+        }
+        .AddedMany { added, left, skipped } => {
+            s.form.busy = false
+            s.form.many = left.clone()
+            let text = if skipped > 0 { s.words.say_with("toast.multiSkipped", [la.slot("count", "$skipped")]) } else { "" }
+            s.toast(if added > 0 { .Success } else { .Info }, s.words.say_with("toast.multiAdded", [la.slot("count", "$added")]), text)
+            if added > 0 && skipped == 0 { s.adding = .None; s.form = la.view.Form {} }
+        }
+        .Edited { account } => {
+            s.put(account)
+            close_form(mut s)
+            s.toast(.Success, s.say("toast.updated"), "")
+        }
+        .Deleted { key } => {
+            let kept: Vec<la.Account> = []
+            for a in s.accounts { if a.key() != key { kept.push(a.clone()) } }
+            s.accounts = kept
+            if s.selected == .Some(key.clone()) { s.selected = .None }
+            s.toast(.Success, s.say("toast.deleted"), "")
+        }
+        .FormFailed { title, code } => {
+            let text = if code.is_empty() { s.say(title) } else { s.words.error(code) }
+            if s.draft.busy { s.draft.busy = false; s.draft.error = text } else { s.form.busy = false; s.form.error = text }
+        }
+        .PasswordCopied => s.toast(.Success, s.say("toast.passCopied"), s.words.say_with("toast.passCopiedText", [la.slot("seconds", "${la.PASSWORD_LASTS_MS / 1000}")]))
+        .Settings { settings, startup, riot_found, open } => {
+            s.settings = settings.clone()
+            s.startup = startup
+            s.riot_found = riot_found
+            if open && s.dialogs.is_empty() && s.login.is_none() {
+                s.draft = la.view.Draft { settings: settings.clone(), startup, language: s.words.lang, minutes: "${settings.interval_minutes}" }
+                s.dialogs.push(.Settings)
+            }
+        }
+        .SettingsSaved { settings, startup, lang } => {
+            s.settings = settings.clone()
+            s.startup = startup
+            s.draft.busy = false
+            s.update_shown = false
+            if !s.dialogs.is_empty() && s.dialogs[0] is .Settings { s.dialogs = [] }
+            if lang != s.words.lang { speak(mut s, lang); d.restyle = true }
+            s.toast(.Success, s.say("settings.saved"), "")
+        }
+        .LanguageSaved { settings, lang } => {
+            s.settings = settings.clone()
+            if lang != s.words.lang { speak(mut s, lang); d.restyle = true }
+        }
+        .Imported { added, skipped } => {
+            let title = s.words.say_with("toast.imported", [la.slot("count", "$added")])
+            let detail = if skipped > 0 { s.words.say_with("toast.importSkipped", [la.slot("count", "$skipped")]) } else { "" }
+            s.toast(.Success, title, detail)
+            s.draft.note = .Some((.Success, if detail.is_empty() { title } else { "$title $detail" }))
+        }
+        .Exported => { s.toast(.Success, s.say("toast.exported"), ""); s.draft.note = .Some((.Success, s.say("toast.exported"))) }
+        .Failed { title, code } => {
+            s.toast_error(title, code)
+            if title == "toast.importFailed" || title == "toast.exportFailed" { s.draft.note = .Some((.Error, s.say(title))) }
+        }
+    }
+}
+
+/// "Open" and "Quit", for the menu of the icon in the notification area.
+pub fn tray_words(lang: la.Lang) -> [str; 2] {
+    match lang {
+        .Fr => ["Ouvrir League Accounts", "Quitter"]
+        .De => ["League Accounts öffnen", "Beenden"]
+        .Es => ["Abrir League Accounts", "Salir"]
+        .Pt => ["Abrir League Accounts", "Sair"]
+        .Tr => ["League Accounts'u aç", "Çıkış"]
+        .Zh => ["打开 League Accounts", "退出"]
+        .ZhTw => ["開啟 League Accounts", "結束"]
+        .En => ["Open League Accounts", "Quit"]
+    }
+}

@@ -120,7 +120,7 @@ pub struct UpdateView {
 }
 
 @derive(Copy, Eq)
-pub enum WindowAct { Minimize, Maximize, Close, Drag }
+pub enum WindowAct { Minimize, Maximize, Close }
 
 /// What the program must do for the window, outside of it.
 @derive(Eq)

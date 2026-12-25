@@ -1,0 +1,256 @@
+/// The main window's own frame, its icon in the notification area, and one running copy.
+///
+/// The interface library opens an ordinary Windows window. `window_proc` stands in front of the
+/// library's own procedure to take the title bar away, keep it draggable, and hear the
+/// notification area. What it hears is left on the window as a property, because a C callback has
+/// no other way to reach the program.
+namespace la.win
+
+// Properties kept on the window, named by number.
+const PREVIOUS: u64 = 0x2A01
+const HEARD: u64 = 0x2A02
+const TASKBAR: u64 = 0x2A03
+const SCALE: u64 = 0x2A04
+const LEAST: u64 = 0x2A05
+const ALIVE: u64 = 0x2A06
+
+/// What the window heard since it was last asked.
+pub const HEARD_OPEN: u64 = 1
+pub const HEARD_MENU: u64 = 2
+pub const HEARD_TASKBAR: u64 = 4
+pub const HEARD_SECOND: u64 = 8
+
+pub const WINDOW_CLASS: str = "BloodUiWindowClass"
+pub const WINDOW_TITLE: str = "League Accounts"
+
+const WM_COPYDATA: u32 = 0x4A
+const WM_GETMINMAXINFO: u32 = 0x24
+const WM_NCCALCSIZE: u32 = 0x83
+const WM_NCHITTEST: u32 = 0x84
+const WM_NCACTIVATE: u32 = 0x86
+const WM_DPICHANGED: u32 = 0x2E0
+/// Sent by the icon in the notification area.
+const TRAY: u32 = 0x8014
+/// Sent by a second copy of the app.
+const SECOND: u32 = 0x8015
+/// Wakes the interface library's loop.
+const WAKE: u32 = 0x8001
+
+const ICON_ID: u64 = 1
+
+fn heard(window: u64, what: u64) needs { User } { let _ = User.set_prop(window, HEARD, User.prop(window, HEARD) | what) }
+
+/// How many pixels make a point, for a window at `scale` percent.
+fn pixels(window: u64) -> f64 needs { User } {
+    let scale = User.prop(window, SCALE)
+    User.dpi(window).to_f64() / 96.0 * (if scale == 0 { 100 } else { scale }).to_f64() / 100.0
+}
+
+@c_fn("la_window_proc")
+pub fn window_proc(window: u64, message: u32, w: u64, l: u64) -> u64 needs { User } {
+    let previous = User.prop(window, PREVIOUS)
+    if previous == 0 { return User.default_proc(window, message, w, l) }
+    if message == WM_NCCALCSIZE && w != 0 {
+        // The whole window is ours. A maximized one hangs over the screen by its hidden borders.
+        if User.is_zoomed(window) != 0 {
+            let rect = Rect {}
+            User.rect_in(mut rect, l, 16)
+            let dpi = User.dpi(window)
+            let (x, y) = (User.metric(32, dpi) + User.metric(92, dpi), User.metric(33, dpi) + User.metric(92, dpi))
+            User.rect_out(l, Rect { left: rect.left + x, top: rect.top + y, right: rect.right - x, bottom: rect.bottom - y }, 16)
+        }
+        return 0
+    }
+    if message == WM_NCHITTEST { return hit(window, l) }
+    // -1 keeps Windows from drawing its title bar when the focus changes.
+    if message == WM_NCACTIVATE { return User.default_proc(window, message, w, 0xFFFF_FFFF_FFFF_FFFF) }
+    if message == WM_GETMINMAXINFO {
+        let answer = User.call_proc(previous, window, message, w, l)
+        let least = User.prop(window, LEAST)
+        // The library adds the borders this window doesn't have.
+        if least != 0 { User.rect_out(l + 24, Rect { left: (least >> 16).to_i32(), top: (least & 0xFFFF).to_i32() }, 8) }
+        return answer
+    }
+    if message == WM_DPICHANGED && l != 0 {
+        // Settings › Interface size counts as extra pixels per inch.
+        let scale = User.prop(window, SCALE)
+        let dpi = (w & 0xFFFF) * (if scale == 0 { 100 } else { scale }) / 100
+        return User.call_proc(previous, window, message, dpi << 16 | dpi, l)
+    }
+    if message == TRAY {
+        let event = l & 0xFFFF
+        if event == 0x202 { heard(window, HEARD_OPEN) }
+        if event == 0x205 { heard(window, HEARD_MENU) }
+        return 0
+    }
+    if message == SECOND { heard(window, HEARD_SECOND); return ALIVE }
+    if message >= 0xC000 && message.to_u64() == User.prop(window, TASKBAR) { heard(window, HEARD_TASKBAR) }
+    User.call_proc(previous, window, message, w, l)
+}
+
+fn signed(word: u64) -> i32 { let n = (word & 0xFFFF).to_i32(); if n >= 32768 { n - 65536 } else { n } }
+
+/// Which part of the frame is under the pointer: an edge, the title bar, or the app itself.
+fn hit(window: u64, at: u64) -> u64 needs { User } {
+    let rect = Rect {}
+    let _ = User.window_rect(window, mut rect)
+    let (x, y) = (signed(at) - rect.left, signed(at >> 16) - rect.top)
+    let zoomed = User.is_zoomed(window) != 0
+    if !zoomed {
+        let edge = User.metric(32, User.dpi(window)) + 1
+        let (left, right) = (x < edge, x >= rect.w() - edge)
+        let (top, bottom) = (y < edge, y >= rect.h() - edge)
+        if top { return if left { 13 } else if right { 14 } else { 12 } }
+        if bottom { return if left { 16 } else if right { 17 } else { 15 } }
+        if left { return 10 }
+        if right { return 11 }
+    }
+    let point = pixels(window)
+    let (px, py, width) = (x.to_f64() / point, y.to_f64() / point, rect.w().to_f64() / point)
+    let on_tabs = std.f64.abs(px - width / 2.0 - 6.0) <= la.view.TAB_WIDTH.to_f64()
+    let on_buttons = px >= width - la.view.BUTTONS_WIDTH.to_f64()
+    if py < la.view.TITLE_BAR.to_f64() && !on_tabs && !on_buttons { 2 } else { 1 }
+}
+
+/// Takes over the frame of a window the library opened.
+pub fn take_frame(window: u64) needs { User, Mem } {
+    let pad = Pad.new(256)
+    defer Pad.close(move pad)
+    let created = pad.wide("TaskbarCreated")
+    let _ = User.set_prop(window, TASKBAR, User.register_message(created).to_u64())
+    let _ = User.set_prop(window, PREVIOUS, User.set_proc(window, -4, User.window_proc_sym()))
+    // Square corners, like the client's own window. Windows 10 doesn't know this and ignores it.
+    let square = pad.reserve(4)
+    pad.put_u32(square, 1)
+    let _ = User.dwm_set(window, 33, square, 4)
+    let module = User.module(0)
+    let sizes: [(i32, u64); 2] = [(32, 1), (16, 0)]
+    for (size, kind) in sizes {
+        let icon = User.load_icon(module, ICON_ID, 1, size, size, 0x8000)
+        if icon != 0 { let _ = User.send(window, 0x80, kind, icon) }
+    }
+    let _ = User.place(window, 0, 0, 0, 0, 0, 0x37)
+}
+
+/// The part of the screen the taskbar leaves free.
+fn work_area(window: u64) -> Rect needs { User, Mem } {
+    let pad = Pad.new(64)
+    defer Pad.close(move pad)
+    let info = pad.reserve(40)
+    pad.put_u32(info, 40)
+    let area = Rect {}
+    if User.monitor_info(User.monitor(window, 2), info) != 0 { User.rect_in(mut area, info + 20, 16) }
+    area
+}
+
+/// Sets the size of a point, in percent, and of the smallest window. `size`, in points, also
+/// resizes the window around its middle, never beyond the screen.
+pub fn set_scale(window: u64, percent: u64, least: (f64, f64), size: Option<(f64, f64)>) needs { User, Mem } {
+    let _ = User.set_prop(window, SCALE, percent)
+    let area = work_area(window)
+    let point = pixels(window)
+    let (low_w, low_h) = (std.num.min((least.0 * point).to_i32(), area.w()), std.num.min((least.1 * point).to_i32(), area.h()))
+    let _ = User.set_prop(window, LEAST, low_w.to_u64() << 16 | low_h.to_u64())
+    let dpi = (point * 96.0).to_u64()
+    if size is .Some(want) && User.is_zoomed(window) == 0 {
+        let now = Rect {}
+        let _ = User.window_rect(window, mut now)
+        let (w, h) = (std.num.min((want.0 * point).to_i32(), area.w()), std.num.min((want.1 * point).to_i32(), area.h()))
+        let x = std.num.clamp(now.left + (now.w() - w) / 2, area.left, area.right - w)
+        let y = std.num.clamp(now.top + (now.h() - h) / 2, area.top, area.bottom - h)
+        let _ = User.place(window, 0, x, y, w, h, 0x34)
+    }
+    let _ = User.call_proc(User.prop(window, PREVIOUS), window, WM_DPICHANGED, dpi << 16 | dpi, 0)
+}
+
+/// Puts the window in the middle of its screen.
+pub fn center(window: u64) needs { User, Mem } {
+    let (area, now) = (work_area(window), Rect {})
+    let _ = User.window_rect(window, mut now)
+    let _ = User.place(window, 0, area.left + (area.w() - now.w()) / 2, area.top + (area.h() - now.h()) / 2, 0, 0, 0x35)
+}
+
+/// What the window heard, which is then forgotten.
+pub fn take_heard(window: u64) -> u64 needs { User } {
+    let what = User.prop(window, HEARD)
+    if what != 0 { let _ = User.set_prop(window, HEARD, 0) }
+    what
+}
+
+/// Makes the window's loop look at its queue, from any thread.
+pub fn wake(window: u64) needs { User } { if window != 0 { let _ = User.post(window, WAKE, 0, 0) } }
+
+pub fn bring_up(window: u64) needs { User } {
+    if User.is_iconic(window) != 0 { let _ = User.show(window, 9) }
+    let _ = User.set_foreground(window)
+}
+
+const ADD: u32 = 0
+const REMOVE: u32 = 2
+
+/// Adds or removes the icon in the notification area. False when Windows refused.
+pub fn tray(window: u64, present: bool) -> bool needs { User, Mem } {
+    let pad = Pad.new(1400)
+    defer Pad.close(move pad)
+    let data = pad.reserve(976)
+    pad.put_u32(data, 976)
+    pad.put_u64(data + 8, window)
+    pad.put_u32(data + 16, 1)
+    pad.put_u32(data + 20, 7)
+    pad.put_u32(data + 24, TRAY)
+    let module = User.module(0)
+    let own = User.load_icon(module, ICON_ID, 1, User.metric(49, User.dpi(window)), User.metric(50, User.dpi(window)), 0x8000)
+    pad.put_u64(data + 32, if own != 0 { own } else { User.load_icon(0, 32512, 1, 0, 0, 0x8040) })
+    let tip = pad.wide(WINDOW_TITLE)
+    Mem.copy_in(data + 40, read_bytes(tip, (WINDOW_TITLE.len() + 1) * 2))
+    User.tray(if present { ADD } else { REMOVE }, data) != 0
+}
+
+/// Shows the icon's menu and gives the number of the line picked, from 1.
+pub fn tray_menu(window: u64, lines: [str]) -> u64 needs { User, Mem } {
+    let menu = User.menu()
+    if menu == 0 { return 0 }
+    defer { let _ = User.menu_drop(menu) }
+    let pad = Pad.new(1024)
+    defer Pad.close(move pad)
+    for i in 0..lines.len() { let text = pad.wide(lines[i]); let _ = User.menu_add(menu, 0, i + 1, text) }
+    let at = Point {}
+    let _ = User.cursor_at(mut at)
+    // Without the focus, a click elsewhere wouldn't close the menu.
+    let _ = User.set_foreground(window)
+    User.menu_pick(menu, 0x182, at.x, at.y, 0, window, 0).to_u64()
+}
+
+/// False when another copy of the app is open; that copy's window is then brought up unless
+/// `quietly`. The Rust versions share these names, so the two never run together.
+pub fn only_copy(quietly: bool) -> bool needs { User, Mem } {
+    let pad = Pad.new(1024)
+    defer Pad.close(move pad)
+    let name = pad.wide("dev.leagueaccounts.app-sim")
+    let _ = User.mutex(0, 1, name)
+    if Mem.last_error() != 183 { return true }
+    let process: u32 = 0
+    let (own_class, own_title) = (pad.wide(WINDOW_CLASS), pad.wide(WINDOW_TITLE))
+    let window = User.find(own_class, own_title)
+    if window != 0 {
+        if quietly { return false }
+        let _ = User.window_thread(window, mut process)
+        let _ = User.allow_foreground(process)
+        let _ = User.send_within(window, SECOND, 0, 0, 2, 10_000, 0)
+        return false
+    }
+    let (class, title) = (pad.wide("dev.leagueaccounts.app-sic"), pad.wide("dev.leagueaccounts.app-siw"))
+    let older = User.find(class, title)
+    if older != 0 && !quietly {
+        let _ = User.window_thread(older, mut process)
+        let _ = User.allow_foreground(process)
+        let text = "|LeagueAccounts.exe\0"
+        let block = pad.reserve(24)
+        pad.put_u64(block, 1542)
+        pad.put_u32(block + 8, text.len().to_u32())
+        let body = pad.bytes(text)
+        pad.put_u64(block + 16, body)
+        let _ = User.send_within(older, WM_COPYDATA, 0, block, 0, 10_000, 0)
+    }
+    false
+}

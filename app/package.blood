@@ -8,10 +8,17 @@ Package {
         Dep { name: "ui.app", source: .Blood, allow_ffi: true }
         Dep { name: "ui.desktop", source: .Blood, allow_ffi: true }
         Dep { name: "image", source: .Blood }
-        Dep { name: "svg", source: .Blood }
     ]
     ffi: Ffi {
-        symbols: ["Cred*", "LocalAlloc", "LocalFree", "RtlMoveMemory", "GetLastError", "WinHttp*"]
-        windows: Link { libs: ["advapi32", "kernel32", "winhttp"] }
+        symbols: ["Cred*", "LocalAlloc", "LocalFree", "RtlMoveMemory", "GetLastError", "WinHttp*"
+            "AllowSetForegroundWindow", "AppendMenuW", "CallWindowProcW", "CloseClipboard", "CloseHandle", "CreateMutexW", "CreatePopupMenu", "DefWindowProcW"
+            "DestroyMenu", "DwmSetWindowAttribute", "EmptyClipboard", "FindResourceW", "FindWindowExW", "FindWindowW", "GetClipboardData", "GetCursorPos"
+            "GetDpiForWindow", "GetForegroundWindow", "GetModuleHandleW", "GetMonitorInfoW", "GetPropW", "GetSystemMetricsForDpi", "GetTimeZoneInformation", "GetUserDefaultLocaleName"
+            "GetWindowRect", "GetWindowThreadProcessId", "GlobalAlloc", "GlobalFree", "GlobalLock", "GlobalSize", "GlobalUnlock", "IsIconic"
+            "IsWindow", "IsWindowVisible", "IsZoomed", "LoadImageW", "LoadResource", "LockResource", "MonitorFromWindow", "OpenClipboard"
+            "PostMessageW", "RegCloseKey", "RegCreateKeyExW", "RegDeleteValueW", "RegOpenKeyExW", "RegQueryValueExW", "RegSetValueExW", "RegisterClipboardFormatW"
+            "RegisterWindowMessageW", "SendMessageTimeoutW", "SendMessageW", "SetClipboardData", "SetForegroundWindow", "SetPropW", "SetWindowLongPtrW"
+            "SetWindowPos", "ShellExecuteW", "Shell_NotifyIconW", "ShowWindow", "SizeofResource", "Sleep", "TrackPopupMenu", "la_window_proc"]
+        windows: Link { libs: ["advapi32", "kernel32", "winhttp", "user32", "shell32", "dwmapi"] }
     }
 }

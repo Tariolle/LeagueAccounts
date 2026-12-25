@@ -1,0 +1,159 @@
+/// The clipboard, the programs Windows opens, starting with Windows, and what the PC is set to.
+namespace la.win
+
+const UNICODE_TEXT: u32 = 13
+
+/// Waits for the clipboard, which another program may be using.
+fn open_clipboard() -> bool needs { User } {
+    for _ in 0..10 {
+        if User.clip_open(0) != 0 { return true }
+        User.sleep(10)
+    }
+    false
+}
+
+/// Puts `text` on the clipboard, out of the clipboard's history.
+pub fn copy_text(text: str) -> bool needs { User, Mem } {
+    let pad = Pad.new(256 + (text.len() + 1) * 2)
+    defer Pad.close(move pad)
+    let private = pad.wide("ExcludeClipboardContentFromMonitorProcessing")
+    let units = std.utf16.utf8_to_utf16(text).len()
+    let source = pad.wide(text)
+    let block = User.global_alloc(0x42, (units + 1) * 2)
+    if block == 0 { return false }
+    Mem.copy_in(User.global_lock(block), read_bytes(source, (units + 1) * 2))
+    let _ = User.global_unlock(block)
+    if !open_clipboard() { let _ = User.global_free(block); return false }
+    defer { let _ = User.clip_close() }
+    let _ = User.clip_empty()
+    let mark = User.global_alloc(0x42, 4)
+    // Without its mark, the text would stay in the history: leave nothing instead.
+    if mark == 0 || User.clip_set(User.clip_format(private), mark) == 0 { let _ = User.clip_empty(); let _ = User.global_free(block); return false }
+    if User.clip_set(UNICODE_TEXT, block) == 0 { let _ = User.clip_empty(); let _ = User.global_free(block); return false }
+    true
+}
+
+pub fn clipboard_text() -> Option<str> needs { User, Mem } {
+    if !open_clipboard() { return .None }
+    defer { let _ = User.clip_close() }
+    let block = User.clip_get(UNICODE_TEXT)
+    if block == 0 { return .None }
+    let at = User.global_lock(block)
+    if at == 0 { return .None }
+    defer { let _ = User.global_unlock(block) }
+    .Some(read_wide(at, User.global_size(block) / 2))
+}
+
+pub fn clear_clipboard() needs { User } {
+    if !open_clipboard() { return }
+    let _ = User.clip_empty()
+    let _ = User.clip_close()
+}
+
+/// Opens a link, a folder or a program the way Explorer does.
+pub fn open_path(path: str) -> bool needs { User, Mem } {
+    let pad = Pad.new(64 + (path.len() + 1) * 2)
+    defer Pad.close(move pad)
+    let (verb, file) = (pad.wide("open"), pad.wide(path))
+    User.open(0, verb, file, 0, 0, 1) > 32
+}
+
+const CURRENT_USER: u64 = 0xFFFF_FFFF_8000_0001
+pub const LOCAL_MACHINE: u64 = 0xFFFF_FFFF_8000_0002
+const RUN: str = "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run"
+const APPROVED: str = "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run"
+
+/// The bytes of a registry value.
+pub fn registry_value(root: u64, path: str, name: str) -> Option<Vec<u8>> needs { User, Mem } {
+    let pad = Pad.new(8192 + (path.len() + name.len()) * 2)
+    defer Pad.close(move pad)
+    let (path_at, name_at) = (pad.wide(path), pad.wide(name))
+    let key: u64 = 0
+    if User.reg_open(root, path_at, 0, 0x20119, mut key) != 0 { return .None }
+    defer { let _ = User.reg_close(key) }
+    let data = pad.reserve(4096)
+    let (kind, size): (u32, u32) = (0, 4096)
+    if User.reg_get(key, name_at, 0, mut kind, data, mut size) != 0 { return .None }
+    .Some(read_bytes(data, size.to_u64()))
+}
+
+/// A registry value that holds text.
+pub fn registry_text(root: u64, path: str, name: str) -> Option<str> needs { User, Mem } {
+    let bytes = registry_value(root, path, name)?
+    let units: Vec<u16> = []
+    let i: u64 = 0
+    while i + 1 < bytes.len() {
+        let unit = bytes[i].to_u16() | bytes[i + 1].to_u16() << 8
+        if unit == 0 { break }
+        units.push(unit)
+        i += 2
+    }
+    .Some(std.utf16.utf16_to_utf8_lossy(units))
+}
+
+/// Whether Windows starts the app. Task Manager can switch the entry off without removing it.
+pub fn starts_with_windows() -> bool needs { User, Mem } {
+    let listed = registry_value(CURRENT_USER, RUN, WINDOW_TITLE).is_some() || registry_value(LOCAL_MACHINE, RUN, WINDOW_TITLE).is_some()
+    if !listed { return false }
+    for root in [LOCAL_MACHINE, CURRENT_USER] {
+        if registry_value(root, APPROVED, WINDOW_TITLE) is .Some(state) && state.len() >= 8 {
+            for i in state.len() - 8..state.len() { if state[i] != 0 { return false } }
+        }
+    }
+    true
+}
+
+/// Adds the app to the programs Windows starts, or removes it.
+pub fn start_with_windows(program: str, on: bool) needs { User, Mem } fails { WinError } {
+    let pad = Pad.new(1024 + program.len() * 2)
+    defer Pad.close(move pad)
+    let (run, approved, name) = (pad.wide(RUN), pad.wide(APPROVED), pad.wide(WINDOW_TITLE))
+    let key: u64 = 0
+    check(User.reg_create(CURRENT_USER, run, 0, 0, 0, 0x20006, 0, mut key, 0))?
+    defer { let _ = User.reg_close(key) }
+    if !on {
+        let code = User.reg_delete(key, name)
+        if code != 2 { check(code)? }
+        return
+    }
+    let command = "\"$program\" --autostart"
+    let value = pad.wide(command)
+    check(User.reg_set(key, name, 0, 1, value, ((std.utf16.utf8_to_utf16(command).len() + 1) * 2).to_u32()))?
+    let states: u64 = 0
+    if User.reg_open(CURRENT_USER, approved, 0, 0x20006, mut states) != 0 { return }
+    defer { let _ = User.reg_close(states) }
+    let enabled = pad.reserve(12)
+    pad.put_u32(enabled, 2)
+    check(User.reg_set(states, name, 0, 3, enabled, 12))?
+}
+
+fn check(code: i32) fails { WinError } { if code != 0 { fail WinError { code: code.to_u32() } } }
+
+/// The PC's language, such as `fr-FR`.
+pub fn system_language() -> str needs { User, Mem } {
+    let pad = Pad.new(256)
+    defer Pad.close(move pad)
+    let name = pad.reserve(170)
+    if User.languages(0, name, 0) == 0 { "" } else { read_wide(name, 85) }
+}
+
+/// A file kept inside the program by its number.
+pub fn resource(number: u64) -> Option<Vec<u8>> needs { User, Mem } {
+    let found = User.find_resource(0, number, 10)
+    if found == 0 { return .None }
+    let at = User.lock_resource(User.load_resource(0, found))
+    if at == 0 { return .None }
+    .Some(read_bytes(at, User.resource_size(0, found).to_u64()))
+}
+
+/// How far the PC's clock is from UTC now, in seconds.
+pub fn utc_offset_s() -> i64 needs { User, Mem } {
+    let pad = Pad.new(256)
+    defer Pad.close(move pad)
+    let info = pad.reserve(172)
+    let season = User.local_offset(info)
+    let bias = minutes(info) + if season == 2 { minutes(info + 168) } else { minutes(info + 84) }
+    -bias * 60
+}
+
+fn minutes(at: u64) -> i64 needs { Mem } { let n = read_u32(at).to_i64(); if n > 0x7FFF_FFFF { n - 0x1_0000_0000 } else { n } }

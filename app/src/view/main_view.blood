@@ -60,6 +60,8 @@ fn title_bar(mut v: ui.View<Msg>, s: State, width: f32) {
 
 /// The width of a game's tab, which the window's frame needs to know what isn't title bar.
 pub const TAB_WIDTH: f32 = 225.0
+/// The same for the settings and window buttons on the right.
+pub const BUTTONS_WIDTH: f32 = 170.0
 
 fn mode_tab(mut v: ui.View<Msg>, s: State, key: str, file: str, label: str, mode: la.Mode) {
     let on = s.mode == mode
