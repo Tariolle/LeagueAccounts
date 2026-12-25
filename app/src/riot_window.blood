@@ -173,7 +173,7 @@ fn check_form(code: str) needs { Log } fails { Stopped } {
         "captcha_expired" => .AuthCaptchaExpired
         "auth_failure" => .AuthFailure
         "service_unavailable" => .AuthServiceUnavailable
-        "other_error" => .AuthOtherError
+        "other_error" | "invalid_request" => .AuthOtherError
         "request_timeout" => .AuthRequestTimeout
         "request_exception" => .AuthRequestException
         "form_error_before_request" => .AuthFormErrorBeforeRequest

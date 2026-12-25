@@ -158,6 +158,7 @@ test("terminal authentication errors are not hidden by a visible challenge", asy
     ["captcha_invalid", "captcha_rejected"],
     ["rate_limited", "rate_limited"],
     ["auth_failure", "auth_failure"],
+    ["invalid_request", "invalid_request"],
     ["SERVICE_UNAVAILABLE", "service_unavailable"],
     ["private detail", "other_error"],
   ]) {
