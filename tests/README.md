@@ -4,9 +4,10 @@
 use simulated files, passwords, web answers, processes and Riot clients: nothing is read from or
 sent to a real account. `fixtures/` holds pages and scripts captured from OP.GG.
 
-`npm ci; npm test` runs the two scripts that work inside Riot's own clients: the one that fills
+`npm ci; npm test` runs the scripts that work inside Riot's own clients: the one that fills
 the Riot Client's sign-in form, against an imitation of that form, and the League client's
-plugin, in a page shaped like its quit dialog.
+plugin, in a page shaped like its quit dialog. `quick-login.test.mjs` does the same for the
+accounts on the Riot Client's sign-in screen.
 
 On GitHub, `.github/workflows/blood.yml` also opens the built app on Windows with made-up
 accounts, and the switch panel under a stand-in for the League client's quit dialog

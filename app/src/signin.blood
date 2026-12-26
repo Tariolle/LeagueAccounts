@@ -4,10 +4,11 @@ namespace la
 
 const RIOT_ID_WAIT_MS: u64 = 60_000
 
-/// Reports a login to the window, which can cancel it.
-pub layer Attempt.Live(key: AccountKey, launch_banned: bool): Attempt needs { Hub, Log, std.sys.Clock } {
-    fn step(step: la.view.Step) { Log.record(.LoginProgress, step_reason(step)); Hub.tell(.LoginStep { step }) }
-    fn update(progress: Option<UpdateProgress>) { Hub.tell(.LoginUpdate { progress }) }
+/// Reports a login to the window, which can cancel it. `quiet`: the window didn't ask for it, and
+/// may still show another one.
+pub layer Attempt.Live(key: AccountKey, launch_banned: bool, quiet: bool): Attempt needs { Hub, Log, std.sys.Clock } {
+    fn step(step: la.view.Step) { Log.record(.LoginProgress, step_reason(step)); if !quiet { Hub.tell(.LoginStep { step }) } }
+    fn update(progress: Option<UpdateProgress>) { if !quiet { Hub.tell(.LoginUpdate { progress }) } }
     fn account(info: SignInInfo) -> bool { Hub.ask(.RememberSignIn { key: key.clone(), info }); launch_banned }
     fn cancelled() -> bool { Hub.login_cancelled() }
     fn wait(ms: u64) { wait_for_login(ms) }
@@ -74,21 +75,28 @@ fn login(core: Mutex<Core>, r: LoginRequest) needs { Hub, Pc, Http, Renewals, Va
     let (account, settings) = core.with { mut c => (c.accounts.get(r.key), c.settings.clone()) }
     let .Some(a) = account else { turn_down("not_found"); return }
     if r.from_panel && committed_to_match() { turn_down("league_running"); return }
-    let result: Result<LoginOutcome, LoginError> = provide { Attempt.Live(r.key.clone(), r.launch_banned) } {
+    let result: Result<LoginOutcome, LoginError> = provide { Attempt.Live(r.key.clone(), r.launch_banned, false) } {
         try { Result<LoginOutcome, LoginError>.Ok(sign_in_as(a, settings, r)?) } catch { Stopped { why } => .Err(why) }
     }
+    end_login(result)
+    match result {
+        .Ok(outcome) => Hub.tell(.LoginEnded { outcome: .Some(outcome), code: "", ban: .None })
+        .Err(why) => Hub.tell(.LoginEnded { outcome: .None, code: why.code(), ban: why.ban() })
+    }
+    // The login has already succeeded: nothing waits for this.
+    if result is .Ok(outcome) && outcome != .Typed { adopt_riot_id(core, r.key, settings.launch_game) }
+}
+
+/// Writes down how a login went, and makes place for the next one.
+fn end_login(result: Result<LoginOutcome, LoginError>) needs { Hub, Log } {
     match result {
         .Ok(outcome) => Log.record(.LoginCompleted, match outcome { .SignedIn => Reason.SignedIn, .Typed => .Typed, .AlreadySignedIn => .AlreadySignedIn })
         .Err(why) => Log.record(if why == .Cancelled { .LoginCancelled } else { .LoginFailed }, why.reason())
     }
     Hub.end_login()
-    match result {
-        .Ok(outcome) => Hub.tell(.LoginEnded { outcome: .Some(outcome), code: "", ban: .None })
-        .Err(why) => Hub.tell(.LoginEnded { outcome: .None, code: why.code(), ban: if why is .Banned { ban } { .Some(ban) } else { .None } })
-    }
-    // The login has already succeeded: nothing waits for this.
-    if result is .Ok(outcome) && outcome != .Typed { adopt_riot_id(core, r.key, settings.launch_game) }
 }
+
+fn LoginError.ban(e: LoginError) -> Option<Ban> { if e is .Banned { ban } { .Some(ban) } else { .None } }
 
 fn sign_in_as(a: Account, settings: Settings, r: LoginRequest) -> LoginOutcome needs { Attempt, Pc, Http, Vault, Log, Assets, std.sys.Fs, std.sys.Clock } fails { Stopped } {
     go_on()?

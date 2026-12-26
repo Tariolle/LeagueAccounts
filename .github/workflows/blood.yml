@@ -29,7 +29,7 @@ jobs:
       - name: Build and test
         shell: pwsh
         run: ./scripts/build.ps1 -Test
-      # The two scripts that run inside Riot's own clients.
+      # The scripts that run inside Riot's own clients.
       - name: Test the clients' scripts
         shell: pwsh
         run: |

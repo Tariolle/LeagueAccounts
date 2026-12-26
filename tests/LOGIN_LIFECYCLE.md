@@ -52,6 +52,15 @@ expressions, or renderer command lines while inspecting these cases.
    After a patch finishes, verify another update during login confirmation is
    reported before success, even if the game process has appeared. Confirm
    the final language remains `zh_CN`; do not substitute `zh_MY` in this check.
+10. Turn on **Quick login in the Riot Client**, close League Accounts to the
+   notification area, and open the Riot Client signed out. Its window is replaced
+   once and lists the accounts. Pick one: the game starts, League Accounts stays
+   hidden, and no process listens on the debugging port any more. Repeat with a
+   wrong password (the reason shows above the list's other button and another pick
+   works), with a login typed by hand (Riot's normal window comes back, signed
+   in), with the window closed instead (the Riot Client ends and stays closed),
+   and with League Accounts closed meanwhile (Riot's normal window comes back).
+   A Riot Client that starts hidden with Windows must stay hidden.
 
 The automated dummy-process tests are not a substitute for these installed-client
 checks: Riot's native renderer and authentication UI are undocumented interfaces.

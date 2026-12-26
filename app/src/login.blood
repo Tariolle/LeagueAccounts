@@ -151,23 +151,42 @@ const SIGN_OUT_SILENCE_MS: u64 = 20_000
 /// Riot sometimes closes the game and its own session on the first start, or refuses a valid
 /// sign-in.
 pub fn sign_in_to(o: LoginOptions) -> LoginOutcome needs { Attempt, Pc, Http, Log, Assets, std.sys.Fs, std.sys.Clock } fails { Stopped } {
-    let tries: u64 = 1
-    let last = LoginError.Cancelled
-    loop {
-        let started = Attempt.clock()
-        if tries > 1 { Attempt.step(.Retrying); Attempt.update(.None) }
+    let started = Attempt.clock()
+    let failed: LoginError = try { return sign_in_once(o)? } catch { Stopped { why } => why }
+    sign_in_again(o, failed, started)?
+}
+
+/// Goes on after a first try that began at `started` and ended with `failed`.
+fn sign_in_again(o: LoginOptions, failed: LoginError, started: u64) -> LoginOutcome needs { Attempt, Pc, Http, Log, Assets, std.sys.Fs, std.sys.Clock } fails { Stopped } {
+    let (last, since) = (failed, started)
+    for _ in 1..TRIES {
+        if !last.passes() || last != .InvalidRequest && Attempt.clock() - since >= TRY_AGAIN_WITHIN_MS { break }
+        // Each failure is written down, also when a later try works.
+        Log.record(.LoginWaiting, last.reason())
+        pause(TRY_AGAIN_MS)?
+        if last == .GameLaunchFailed { start_afresh() }
+        since = Attempt.clock()
+        Attempt.step(.Retrying)
+        Attempt.update(.None)
         // What an earlier try started and never saw confirmed is stuck: close it, but no match.
         // Agreeing to close the client was for the first try: a match may have started since.
         // After a refused request no game was started, so there is nothing more to close.
-        let close_running = if tries > 1 { !in_match() && (o.close_running || last != .InvalidRequest) } else { o.close_running }
-        let failed: LoginError = try { return sign_in_once(LoginOptions { close_running, ..o.clone() })? } catch { Stopped { why } => why }
-        if !failed.passes() || tries >= TRIES || failed != .InvalidRequest && Attempt.clock() - started >= TRY_AGAIN_WITHIN_MS { fail stop(failed) }
-        // Each failure is written down, also when a later try works.
-        Log.record(.LoginWaiting, failed.reason())
-        pause(TRY_AGAIN_MS)?
-        tries += 1
-        last = failed
+        let close_running = !in_match() && (o.close_running || last != .InvalidRequest)
+        last = try { return sign_in_once(LoginOptions { close_running, ..o.clone() })? } catch { Stopped { why } => why }
     }
+    fail stop(last)
+}
+
+/// Starts the Riot Client anew after a game didn't start: its service can go on answering while it
+/// starts nothing any more. The new one comes at once, with what the old one was started with, as
+/// a chat proxy ends when none does.
+fn start_afresh() needs { Attempt, Pc, std.sys.Fs } {
+    if in_match() { return }
+    let .Some(service) = riot_client_path() else { return }
+    let w = RiotWindow { service }
+    try { w.kept = w.service_args()? } catch { Stopped { .. } => return }
+    w.close_client() catch { Stopped { .. } => () }
+    if !runs(Pc.running(), "riotclientservices.exe") { w.start_service(false) catch { Stopped { .. } => () } }
 }
 
 fn sign_in_once(o: LoginOptions) -> LoginOutcome needs { Attempt, Pc, Http, Log, Assets, std.sys.Fs, std.sys.Clock } fails { Stopped } {
@@ -250,6 +269,12 @@ fn sign_in_with(o: LoginOptions, mut window: RiotWindow) -> LoginOutcome needs {
         Attempt.wait(POLL_MS)
     }
     window.sign_in(o.name, o.password)?
+    after_sign_in(o, mut window)?
+    .SignedIn
+}
+
+/// What follows once Riot confirmed the account in the window this app started.
+fn after_sign_in(o: LoginOptions, mut window: RiotWindow) needs { Attempt, Pc, Http, Log, std.sys.Fs, std.sys.Clock } fails { Stopped } {
     check_account(o)?
     if o.game is .Some(game) {
         wait_for_session(mut window)?
@@ -266,7 +291,6 @@ fn sign_in_with(o: LoginOptions, mut window: RiotWindow) -> LoginOutcome needs {
         go_on()?
     }
     Attempt.step(.Done)
-    .SignedIn
 }
 
 fn sign_out(api: LocalApi) needs { Attempt, Http } fails { Stopped } {
@@ -393,12 +417,17 @@ fn start_game(game: Game, o: LoginOptions) needs { Attempt, Pc, Http, Log, std.s
         follow_region(api)?
     }
     if o.locale is .Some(locale) { apply_locale(game, locale) }
-    let failed: Option<LoginError> = try { launch(game, o)?; .None } catch { Stopped { why } => .Some(why) }
-    if failed is .Some(why) {
-        if why != .GameLaunchFailed || game != .Tft { fail stop(why) }
-        if o.locale is .Some(locale) { apply_locale(.League, locale) }
-        launch(.League, o)?
+    let result: Result<bool, LoginError> = try { Result<bool, LoginError>.Ok(launch(game, o)?) } catch { Stopped { why } => .Err(why) }
+    let answers = match result {
+        .Ok(answers) => answers
+        .Err(why) => {
+            if why != .GameLaunchFailed || game != .Tft { fail stop(why) }
+            if o.locale is .Some(locale) { apply_locale(.League, locale) }
+            launch(.League, o)?
+        }
     }
+    // Then the League client wouldn't start either.
+    if !answers { fail stop(.GameLaunchFailed) }
     // Only now: had the game not started, Riot's window would be the way to it.
     let windows: Vec<u32> = []
     for p in Pc.running() { if p.name == "riot client.exe" { windows.push(p.process) } }
@@ -409,6 +438,9 @@ fn start_game(game: Game, o: LoginOptions) needs { Attempt, Pc, Http, Log, std.s
 const LAUNCH_TURNS: u64 = 40
 /// How long Riot's session may be gone after the game closed again.
 const LOST_TURNS: u64 = 6
+/// How long Riot may leave requests to start the game unanswered after it closed again. Its service
+/// often ends with the game, and then a new one is the way on.
+const REOPEN_MS: u64 = 20_000
 const UPDATE_TURNS: u64 = 1_800
 /// Without a byte or a percent more for this long, the update is stuck.
 const STUCK_TURNS: u64 = 240
@@ -478,13 +510,15 @@ fn LaunchView.show(mut v: LaunchView, progress: Option<UpdateProgress>) needs { 
     if v.progress != progress { Attempt.update(progress); v.progress = progress }
 }
 
-/// Asks Riot to start the game, and waits until the game's own client confirms the account.
-fn launch(game: Game, o: LoginOptions) needs { Attempt, Pc, Http, Log, std.sys.Fs } fails { Stopped } {
+/// Asks Riot to start the game, and waits until the game's own client confirms the account. False
+/// when the game closed again and Riot's service then starts nothing any more.
+fn launch(game: Game, o: LoginOptions) -> bool needs { Attempt, Pc, Http, Log, std.sys.Fs } fails { Stopped } {
     let view = LaunchView {}
     let waiting = Waiting {}
     let (asked, blocked, opened): (bool, bool, bool) = (false, false, false)
     let (turns, update_turns, stuck, lost, ticks): (u64, u64, u64, u64, u64) = (0, 0, 0, 0, 0)
     let seen: Option<(u64, Option<u64>)> = .None
+    let silent_since: Option<u64> = .None
     while turns < LAUNCH_TURNS {
         go_on()?
         let now = game_status()
@@ -496,6 +530,7 @@ fn launch(game: Game, o: LoginOptions) needs { Attempt, Pc, Http, Log, std.sys.F
             // The update is over: the game gets its whole time to start.
             turns = 0
             blocked = false
+            silent_since = .None
         }
         go_on()?
         // An update that only waits is about the next start, and doesn't matter to a running game.
@@ -503,17 +538,18 @@ fn launch(game: Game, o: LoginOptions) needs { Attempt, Pc, Http, Log, std.sys.F
         if now.open() && now.is(o.name) && !running_patch {
             view.show(.None)
             if o.locale is .Some(locale) && riot_api() is .Some(api) && !has_locale(api, game, locale) { Log.record(.LoginProgress, .LocaleRejected) }
-            return
+            return true
         }
         if now.open() {
             // Its own sign-in gets the whole time too.
             if !opened { opened = true; turns = 0 }
             lost = 0
+            silent_since = .None
         } else if opened {
             // It closed again: ask once more, unless Riot's session went with it.
             asked = false
             lost = if now.riot_user.is_none() { lost + 1 } else { 0 }
-            if lost >= LOST_TURNS { fail stop(.GameLaunchFailed) }
+            if lost >= LOST_TURNS { return false }
         }
         let ours = now.is(o.name)
         let why = if now.open() { Reason.GameIdentityPending } else if ours { Reason.GameProcessPending } else { Reason.AuthUnavailable }
@@ -521,9 +557,15 @@ fn launch(game: Game, o: LoginOptions) needs { Attempt, Pc, Http, Log, std.sys.F
         let turn_to_ask = if blocked { update_turns % ASK_AGAIN_TURNS == 0 } else { turns % 2 == 0 }
         if !asked && !running_patch && !now.open() && ours && turn_to_ask {
             match ask_launch(game, o)? {
-                .Accepted => { asked = true; blocked = patch.is_some() }
-                .Pending => { blocked = patch.is_some(); why = .LaunchPending }
-                .Updating => { blocked = true }
+                .Accepted => { asked = true; silent_since = .None; blocked = patch.is_some() }
+                .Pending => {
+                    blocked = patch.is_some()
+                    why = .LaunchPending
+                    if blocked || !opened { silent_since = .None }
+                    else if silent_since is .Some(since) { if Attempt.clock() - since >= REOPEN_MS { return false } }
+                    else { silent_since = .Some(Attempt.clock()) }
+                }
+                .Updating => { blocked = true; silent_since = .None }
                 .Rejected => { blocked = patch.is_some(); why = .LaunchRejected }
             }
         }

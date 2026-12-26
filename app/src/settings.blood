@@ -35,6 +35,8 @@ pub struct Settings {
     pub client_button: bool = true
     /// That button was declined, so it is not offered again.
     pub client_button_declined: bool = false
+    /// Show the accounts on the Riot Client's own sign-in screen, with this window hidden.
+    pub quick_login: bool = false
     /// Look for new versions by itself.
     pub auto_update: bool = true
     /// The interface's size in percent.

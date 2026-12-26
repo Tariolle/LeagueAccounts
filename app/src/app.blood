@@ -76,8 +76,8 @@ pub fn Desk.do_work(mut d: Desk, mut s: la.view.State, move work: la.view.Work) 
         .Window { act } => match act {
             .Minimize => { let _ = la.win.User.show(d.window, 6) }
             .Maximize => { let _ = la.win.User.show(d.window, if la.win.User.is_zoomed(d.window) != 0 { 9 } else { 3 }) }
-            // The button in the League client needs the app open.
-            .Close => if s.settings.switch_on_quit { d.hide() } else { d.quit = true }
+            // The button in the League client and the list in the Riot Client need the app open.
+            .Close => if s.settings.switch_on_quit || s.settings.quick_login && s.settings.login_method == .Riot { d.hide() } else { d.quit = true }
         }
         .HideWindow => d.hide()
         .SavePrefs => save_prefs(s, d.prefs)
@@ -261,6 +261,17 @@ pub fn Desk.hear(mut d: Desk, mut s: la.view.State, news: la.News) needs { la.As
             s.login = .Some(next)
         }
         .LoginEnded { outcome, code, ban } => d.end_login(mut s, outcome, code, ban)
+        .QuickLoginFailed { key, code, ban } => {
+            // One that ended may still be on screen, of another account.
+            let busy = for_panel(s) || (if s.login is .Some(l) { l.ending.is_none() } else { false })
+            if !busy && s.account(key).is_some() {
+                d.hide_at = 0
+                s.login = .Some(la.view.Login { key: key.clone(), via_riot: true, steps: [], title: "" })
+                d.end_login(mut s, .None, code, ban)
+                // Also when it only asks something.
+                if !d.shown { d.shown = true; d.raise = true }
+            }
+        }
         .Failed { title, code } => {
             s.toast_error(title, code)
             if title == "toast.importFailed" || title == "toast.exportFailed" { s.draft.note = .Some((.Error, s.say(title))) }
