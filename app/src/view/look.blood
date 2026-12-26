@@ -119,25 +119,92 @@ pub struct ButtonSpec {
     pub docked: bool = false
 }
 
+fn blend(a: u32, b: u32, part: f32) -> ui.Color { rgb(a).mix_srgb(rgb(b), part) }
+
+fn button_gradient(a: u32, b: u32, c: u32, d: u32, part: f32) -> Option<ui.Gradient> {
+    .Some(ui.Gradient { from: blend(a, c, part), to: blend(b, d, part), vertical: true })
+}
+
+/// A soft halo under the label, strongest just as the pointer arrives.
+fn button_label(mut v: ui.View<Msg>, label: str, size: f32, face: u8, ink: ui.Color, glow: f32) {
+    v.stack("label", ui.Box { w: .Hug, h: .Hug }, |mut v| {
+        if glow > 0.0 {
+            for i in 0..8 {
+                let angle = i.to_f64() * 0.785398163
+                let style = ui.Style { offset_x: std.f64.cos(angle).to_f32() * 1.5, offset_y: std.f64.sin(angle).to_f32() * 1.5, ..type_style(size, face, rgba(CREAM, glow * 0.24)) }
+                v.text("glow-$i", label, v.style(style))
+                v.decorative()
+            }
+        }
+        line(mut v, "text", label, size, face, ink)
+    })
+}
+
+fn light_curve(part: f32) -> f32 { ui.motion.curve(part.to_f64(), 0.0, 0.0, 0.33, 1.0).to_f32() }
+
+fn button_flash(mut v: ui.View<Msg>, s: State, part: f32, h: f32) {
+    let light = s.art.find(picture_name("controls/sheen.png", 48))
+    let opacity = if part < 0.25 { 0.6 * light_curve(part * 4.0) }
+        else if part < 0.5 { 0.6 - 0.3 * light_curve(part * 4.0 - 1.0) }
+        else { 0.3 * (1.0 - light_curve(part * 2.0 - 1.0)) }
+    for end in [false, true] {
+        let shift: f32 = if end { 25.0 } else { -25.0 }
+        v.col(if end { "bottom" } else { "top" }, ui.Box { w: .Fill, h: .Fill, align: if end { .End } else { .Start }, justify: if end { .End } else { .Start } }, |mut v| {
+            v.image_styled("flare", ui.Size { w: 48.0, h: 48.0 }, light, v.style(ui.Style { opacity, offset_x: shift, offset_y: shift }))
+        })
+    }
+    let sweep = part * 400.0 / 330.0
+    if sweep < 1.0 {
+        let height = h * 1.5
+        let peak = rgba(0xFFFFFF, 0.15)
+        let shift = v.style(ui.Style { offset_y: height * (2.0 * sweep - 1.0) })
+        v.col("sheen", ui.Box { w: .Fill, h: .Fixed { pt: height }, style: shift }, |mut v| {
+            let up = ui.Gradient { from: ui.Color.clear(), to: peak, vertical: true }
+            let down = ui.Gradient { from: peak, to: ui.Color.clear(), vertical: true }
+            v.rect("rise", ui.Box { w: .Fill, h: .Fixed { pt: height * 0.92 }, style: v.style(ui.Style { gradient: .Some(up) }) })
+            v.rect("fall", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { gradient: .Some(down) }) })
+        })
+    }
+}
+
 /// The client's flat button.
 pub fn button(mut v: ui.View<Msg>, s: State, key: str, label: str, spec: ButtonSpec, move msg: Msg) {
     let id = v.scope_id().child(key)
     let hovered = spec.enabled && v.hover_within(id)
-    let (frame, ink) = button_frame(spec.look, hovered, spec.enabled)
+    let (frame, ink) = button_frame(spec.look, false, spec.enabled)
+    let (over, lit) = button_frame(spec.look, true, spec.enabled)
     let quiet = spec.look == .Plain && !spec.docked
     let width: f32 = if quiet { 1.0 } else { frame.width }
-    v.stack(key, ui.Box { w: spec.w, h: .Fixed { pt: spec.h } }, |mut v| {
-        let edge = v.style(ui.Style { gradient: vertical(frame.top, frame.bottom), pad: ui.Insets.all(width) })
-        let fill = v.style(ui.Style { gradient: vertical(frame.fill_top, frame.fill_bottom), border_w: 1.0, border: .Some(rgb(VOID)) })
+    let click = if s.clicked == id { enter(mut v, s, "click-${s.clicks}", 400) } else { 1.0 }
+    let scale = 0.94 + 0.06 * std.num.min(click * 400.0 / 130.0, 1.0)
+    v.stack(key, ui.Box { w: spec.w, h: .Fixed { pt: spec.h }, style: v.style(ui.Style { scale, clip_children: click < 1.0 }) }, |mut v| {
+        let part = highlight(mut v, s, "hover", hovered, 160)
+        let lit_for = if hovered { enter(mut v, s, "glow", 600) } else { 1.0 }
+        let glow = if click < 1.0 { 1.0 - click } else { 1.0 - light_curve(lit_for) }
+        let edge = v.style(ui.Style { gradient: button_gradient(frame.top, frame.bottom, over.top, over.bottom, part), pad: ui.Insets.all(width) })
+        let fill = v.style(ui.Style { gradient: button_gradient(frame.fill_top, frame.fill_bottom, over.fill_top, over.fill_bottom, part), border_w: 1.0, border: .Some(rgb(VOID)) })
         v.col("edge", ui.Box { w: .Fill, h: .Fill, style: edge }, |mut v| {
             v.row("fill", ui.Box { w: .Fill, h: .Fill, style: fill, align: .Center, justify: .Center, gap: 7.0, pad: ui.Insets.xy(spec.pad - width, 0.0) }, |mut v| {
-                if spec.icon is .Some((name, size, rest, over)) { icon(mut v, s, "icon", name, size, if hovered { over } else { rest }) }
-                line(mut v, "label", if quiet { label.clone() } else { s.caps(label) }, spec.size, if quiet { STRONG } else { CAPS }, rgb(ink))
+                if spec.icon is .Some((name, size, rest, bright)) { changing_icon(mut v, s, "icon", name, size, (rest, bright), part) }
+                button_label(mut v, if quiet { label.clone() } else { s.caps(label) }, spec.size, if quiet { STRONG } else { CAPS }, blend(ink, lit, part), glow)
             })
         })
+        if click < 1.0 { button_flash(mut v, s, click, spec.h) }
         if spec.enabled {
-            v.button_box("hit", label, .Fill, .Fill, v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(ui.Color.clear()), font: ui.Font.sized(1.0, BODY), focus_for: id }), msg.clone())
-            pressed_by_enter(mut v, move msg)
+            let press = Msg.Clicked { id, action: msg.clone() }
+            v.button_box("hit", label, .Fill, .Fill, v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(ui.Color.clear()), font: ui.Font.sized(1.0, BODY), focus_for: id }), press.clone())
+            pressed_by_enter(mut v, move press)
+        }
+    })
+}
+
+/// The icon colours are prepared at load time. Mix the two pictures while the pointer moves.
+fn changing_icon(mut v: ui.View<Msg>, s: State, key: str, name: str, size: u64, inks: (Ink, Ink), part: f32) {
+    let side = size.to_f32()
+    v.stack(key, ui.Box.fixed(side, side), |mut v| {
+        icon(mut v, s, "base", name, size, if part == 1.0 { inks.1 } else { inks.0 })
+        if part > 0.0 && part < 1.0 {
+            v.image_styled("over", ui.Size { w: side, h: side }, s.art.find(icon_name(name, size, inks.1)), v.style(ui.Style { opacity: part }))
         }
     })
 }
@@ -154,7 +221,8 @@ pub fn quiet_icon_button(mut v: ui.View<Msg>, s: State, key: str, name: str, siz
     let id = v.scope_id().child(key)
     let hovered = v.hover_within(id)
     v.stack(key, ui.Box.fixed(w, h), |mut v| {
-        v.col("art", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }, |mut v| icon(mut v, s, "icon", name, size, if hovered { inks.1 } else { inks.0 }))
+        let part = highlight(mut v, s, "hover", hovered, 140)
+        v.col("art", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }, |mut v| changing_icon(mut v, s, "icon", name, size, inks, part))
         hit(mut v, label, move msg)
     })
 }

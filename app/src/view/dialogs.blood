@@ -101,15 +101,14 @@ fn window(mut v: ui.View<Msg>, s: State, index: u64, size: ui.Size, title: str, 
     let room = size.h - TITLE_BAR - 64.0 - if actions.is_empty() { 96.0 } else { 128.0 }
     let layer = v.style(ui.Style { overlay: true, blocks_input: true, pad: ui.Insets { left: 0.0, top: TITLE_BAR, right: 0.0, bottom: 0.0 } })
     let over = v.open_stack("dialog-$index", ui.Box { w: .Fill, h: .Fill, style: layer })
-    let shade = veil(0x020911, 0.8)
-    v.button_box("shade", "", .Fill, .Fill, v.style(ui.Style { bg: .Some(shade), hover_bg: .Some(shade), pressed_bg: .Some(shade) }), .Cancel)
+    modal_shade(mut v, s)
     v.key(.Escape, ui.Mods {}, .Cancel)
     v.key(.Enter, ui.Mods {}, if index < s.dialogs.len() && s.dialogs[index].cautious() { .Cancel } else { .Submit })
     let middle = v.open_col("middle", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center })
     // The close button stands out of the corner.
-    let whole = v.open_stack("box", ui.Box { w: .Fixed { pt: w + 40.0 }, h: .Hug, style: v.style(ui.Style { fade_enter: true }) })
+    let whole = v.open_stack("box", ui.Box { w: .Fixed { pt: w + 40.0 }, h: .Hug, style: v.style(fade(mut v, s, "dialog-fade", 200)) })
     let place = v.open_col("frame-place", ui.Box { w: .Fill, h: .Hug, align: .Center, pad: ui.Insets.xy(0.0, 16.0) })
-    framed(mut v, s, "frame", w, |mut v| {
+    framed(mut v, s, "frame", w, ui.Style {}, |mut v| {
         let inside = v.open_col("inside", ui.Box { w: .Fixed { pt: w - 4.0 }, h: .Hug, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: if actions.is_empty() { 14.0 } else { 46.0 } } })
         dialog_head(mut v, s, title, w)
         let scroll = v.open_scroll("body", ui.Box { w: .Fill, h: .Hug, max_h: room })
@@ -372,7 +371,10 @@ fn State.update_result(s: State) -> str {
 // ---------------------------------------------------------------- adding accounts
 
 fn drawer_body(mut v: ui.View<Msg>, s: State, many: bool, w: f32) {
-    v.row("side", ui.Box { w: .Fill, h: .Fill, justify: .End }, |mut v| {
+    let part = glide(enter(mut v, s, "slide", 500))
+    let shift = (w + 4.0) * (1.0 - part)
+    let slide = v.style(ui.Style { offset_x: shift, fade_exit: !s.still, exit_ms: 250, exit_ease: true, exit_dx: (w + 4.0) * part })
+    v.row("side", ui.Box { w: .Fill, h: .Fill, justify: .End, style: slide }, |mut v| {
         v.col("rail", ui.Box { w: .Fixed { pt: 4.0 }, h: .Fill, pad: ui.Insets.xy(0.0, 12.0) }, |mut v| {
             v.image("top", ui.Size { w: 4.0, h: 4.0 }, s.art.find("rail/side-top"))
             v.row("bar", ui.Box { w: .Fill, h: .Fill }, |mut v| {
@@ -396,7 +398,9 @@ fn drawer_body(mut v: ui.View<Msg>, s: State, many: bool, w: f32) {
                 tab(mut v, s, "many", s.say("add.tabMulti"), true, many)
             })
             v.scroll("body", ui.Box { w: .Fill, h: .Fill }, |mut v| {
-                v.col("fields", ui.Box { w: .Fill, h: .Hug, gap: 14.0, pad: ui.Insets { left: 26.0, top: 20.0, right: 26.0, bottom: 26.0 } }, |mut v| {
+                let opacity = interactive(enter(mut v, s, if many { "bulk" } else { "single" }, 200))
+                let offset_x = if s.form.attempts > 0 { shake(enter(mut v, s, "shake-${s.form.attempts}", 400)) } else { 0.0 }
+                v.col("fields", ui.Box { w: .Fill, h: .Hug, style: v.style(ui.Style { opacity, offset_x }), gap: 14.0, pad: ui.Insets { left: 26.0, top: 20.0, right: 26.0, bottom: 26.0 } }, |mut v| {
                     form_error(mut v, s)
                     if many { add_many(mut v, s) } else { add_one(mut v, s) }
                 })
@@ -407,7 +411,10 @@ fn drawer_body(mut v: ui.View<Msg>, s: State, many: bool, w: f32) {
 
 fn drawer(mut v: ui.View<Msg>, s: State, many: bool, size: ui.Size) {
     let w = std.num.min(440.0, size.w)
-    cover(mut v, "drawer", TITLE_BAR, veil(0x020911, 0.8), .Cancel, |mut v| {
+    let layer = v.style(ui.Style { overlay: true, pad: ui.Insets { left: 0.0, top: TITLE_BAR, right: 0.0, bottom: 0.0 } })
+    v.stack("drawer", ui.Box { w: .Fill, h: .Fill, style: layer }, |mut v| {
+        modal_shade(mut v, s)
+        v.key(.Escape, ui.Mods {}, .Cancel)
         v.key(.Enter, ui.Mods {}, .Submit)
         drawer_body(mut v, s, many, w)
     })
@@ -417,7 +424,7 @@ fn tab(mut v: ui.View<Msg>, s: State, key: str, name: str, many: bool, on: bool)
     let lit = v.hover_within(v.scope_id().child(key))
     v.stack(key, ui.Box { w: .Fill, h: .Fixed { pt: 33.0 }, style: v.style(ui.Style { gradient: if on { .Some(ui.Gradient { from: rgba(TAN, 0.0), to: rgba(TAN, 0.15), vertical: true }) } else { .None } }) }, |mut v| {
         v.col("under", ui.Box { w: .Fill, h: .Fill, justify: .End }, |mut v| rule(mut v, "line", rgb(if on { TAN } else { UMBER })))
-        v.col("text", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }, |mut v| line(mut v, "name", s.caps(name), 13.0, CAPS, rgb(if on || lit { CREAM } else { 0xA1AFB4 })))
+        v.col("text", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }, |mut v| line(mut v, "name", s.caps(name), 13.0, CAPS, rgb(0xA1AFB4).mix_srgb(rgb(CREAM), highlight(mut v, s, "ink", on || lit, 200))))
         hit(mut v, name, .AddTab { many })
     })
 }

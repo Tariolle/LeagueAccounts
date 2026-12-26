@@ -210,7 +210,7 @@ fn window(mut state: la.view.State, prefs: str, opening: Opening) -> (u8, Option
     while !desk.quit {
         let shown = desk.shown
         let moving = shown && !state.still && (state.refreshing || !state.pending.is_empty() || state.login.is_some())
-        let unfolding = shown && state.opening()
+        let transitioning = shown && (state.opening() || !state.departing.is_empty())
         let counting = shown && !state.refreshing && state.settings.next_refresh_at().is_some() && la.win.User.is_iconic(desk.window) == 0
         let waiting = shown && (desk.hide_at > 0 || !state.toasts.is_empty() || state.tip.is_some())
         let (near, tall, leaving) = (state.panel.near || state.panel.pinned, state.panel_height(), state.panel.leaves_at != 0)
@@ -238,12 +238,13 @@ fn window(mut state: la.view.State, prefs: str, opening: Opening) -> (u8, Option
                     if switching || turning { sh.every("turn", FRAME, .Tick) }
                     if leaving { sh.every("leave", std.time.millis(250), .Tick) }
                 }
-                if moving || unfolding { sh.every("spin", FRAME, .Tick) } else if waiting { sh.every("wait", std.time.millis(100), .Tick) }
+                if moving || transitioning { sh.every("spin", FRAME, .Tick) } else if waiting { sh.every("wait", std.time.millis(100), .Tick) }
             },
             { id, s, v => if id == PANEL { la.view.draw_panel(s, mut v) } else { la.view.draw(s, mut v) } },
             { s, move m, c => s.answer(move m, mut c) })
         if !going { break }
         state.now = now_ms()
+        let still = state.still
         if state.now >= read_at + 60_000 { read_at = state.now; state.zone = la.win.time_zone(); state.still = !la.win.animated() }
         if desk.window == 0 {
             desk.window = own_window(la.win.WINDOW_TITLE)
@@ -258,7 +259,7 @@ fn window(mut state: la.view.State, prefs: str, opening: Opening) -> (u8, Option
             Hub.ask(.Opened)
         }
         let before = state.toast_ids
-        let changed = false
+        let changed = still != state.still
         while Hub.hear() is .Some(news) { desk.hear(mut state, news); changed = true }
         while !state.work.is_empty() {
             let next: Option<la.view.Work> = try state.work.remove(0)
@@ -305,7 +306,9 @@ fn window(mut state: la.view.State, prefs: str, opening: Opening) -> (u8, Option
         }
         let zoomed = la.win.User.is_zoomed(desk.window) != 0
         if zoomed != state.maximized { state.maximized = zoomed; changed = true }
+        let departing = state.departing.len()
         state.tick()
+        if state.departing.len() != departing { changed = true }
         state.panel.tick(state.now)
         panel.follow(mut r, mut state)
         if state.toast_ids != before { changed = true }

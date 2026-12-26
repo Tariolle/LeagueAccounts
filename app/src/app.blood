@@ -188,6 +188,12 @@ pub fn Desk.hear(mut d: Desk, mut s: la.view.State, news: la.News) needs { la.As
             s.toast(.Success, s.say("toast.updated"), "")
         }
         .Deleted { key } => {
+            if !s.still {
+                let shown = s.cards()
+                for i in 0..shown.len() {
+                    if shown[i].key() == key { s.departing.push((shown[i].to_file(), i, s.now + 200)); break }
+                }
+            }
             let kept: Vec<la.Account> = []
             for a in s.accounts { if a.key() != key { kept.push(a.clone()) } }
             s.accounts = kept

@@ -78,6 +78,7 @@ fn shoot(assets: str, out: str, name: str, lang: la.Lang, scale: u64) needs { ui
     let state = la.tools.demo.state(NOW)
     let english = std.text.from_utf8_lossy(la.Assets.read("lang/en.json")?)
     state.words = la.Words.read(lang, english, std.text.from_utf8_lossy(la.Assets.read("lang/${lang.code()}.json")?))
+    state.still = true
     scene(name, mut state)
     let fonts = ui.app.FontSet.new()
     for (face, file) in la.view.font_files(lang.chinese()) { fonts.add(face, "$assets/fonts/$file") }

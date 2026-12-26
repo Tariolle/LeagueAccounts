@@ -11,8 +11,9 @@ const SHADES: [(u32, u32); 10] = [
 
 /// Draws the whole window.
 pub fn draw(s: State, mut v: ui.View<Msg>) {
-    let size = v.vp()
-    v.stack("root", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(NIGHT)), clip_children: true }) }, |mut v| {
+    let size = ui.Size { w: v.width(), h: v.height() }
+    v.stack("root", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(VOID)), clip_children: true }) }, |mut v| {
+        backdrop(mut v, s, "backgrounds/hextech.jpg", size)
         v.col("page", ui.Box.fill(), |mut v| {
             title_bar(mut v, s, size.w)
             body(mut v, s, size)
@@ -24,9 +25,10 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
 
 /// A 16:9 picture covering the window.
 pub fn backdrop(mut v: ui.View<Msg>, s: State, name: str, size: ui.Size) {
-    let scale = std.num.max(size.w / 1280.0, size.h / 720.0)
-    v.stack("backdrop", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: v.style(ui.Style { clip_children: true }) }, |mut v| {
-        picture(mut v, s, "art", name, 1280.0 * scale, 720.0 * scale)
+    let w = std.num.max(size.w, size.h * 16.0 / 9.0)
+    let h = std.num.max(size.h, size.w * 9.0 / 16.0)
+    v.col("backdrop", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: v.style(ui.Style { clip_children: true }) }, |mut v| {
+        picture(mut v, s, "art", name, w, h)
     })
 }
 
@@ -80,8 +82,8 @@ fn mode_tab(mut v: ui.View<Msg>, s: State, key: str, file: str, label: str, mode
             v.col("mark", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets { left: 0.0, top: 1.0, right: 0.0, bottom: 0.0 } }, |mut v| picture(mut v, s, "pointer", picture_name("controls/nav-pointer.png", 28), 28.0, 14.0))
         }
         v.row("tab", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 9.0 }, |mut v| {
-            v.image_styled("game", ui.Size { w: 23.0, h: 23.0 }, s.art.find(picture_name(file, 23)), v.style(ui.Style { opacity: if on { 1.0 } else { 0.55 } }))
-            line(mut v, "name", s.caps(label), 13.0, CAPS, rgb(if on || hovered { CREAM } else { MUTED }))
+            v.image_styled("game", ui.Size { w: 23.0, h: 23.0 }, s.art.find(picture_name(file, 23)), v.style(ui.Style { opacity: change(mut v, s, "game-opacity", if on { 1.0 } else { 0.55 }, 200) }))
+            line(mut v, "name", s.caps(label), 13.0, CAPS, blend(MUTED, CREAM, highlight(mut v, s, "caption", on || hovered, 300)))
         })
         hit(mut v, label, .SetMode { mode })
     })
@@ -94,7 +96,7 @@ fn body(mut v: ui.View<Msg>, s: State, size: ui.Size) {
             gap_h(mut v, "toolbar-gap", 14.0)
             if s.save_failed { save_error(mut v, s) }
             if s.load_failed { load_error(mut v, s) } else {
-                let shown = s.visible()
+                let shown = s.cards()
                 if shown.is_empty() { empty(mut v, s) } else { accounts(mut v, s, shown, size.w) }
             }
         })
@@ -173,7 +175,18 @@ pub fn input(mut v: ui.View<Msg>, key: str, value: str, hint: str, size: f32, fi
 }
 
 fn layout_button(mut v: ui.View<Msg>, s: State, key: str, name: str, on: bool, list: bool) {
-    icon_button(mut v, s, key, name, 15, if on { (.Cream, .Cream) } else { (.Dim, .Quiet) }, 30.0, 34.0, s.say(if list { "view.list" } else { "view.grid" }), .SetList { list })
+    let id = v.scope_id().child(key)
+    let tip = s.say(if list { "view.list" } else { "view.grid" })
+    v.stack(key, ui.Box.fixed(30.0, 34.0), |mut v| {
+        let target: f32 = if on { 2.0 } else if v.hover_within(id) { 1.0 } else { 0.0 }
+        let part = change(mut v, s, "ink", target, 150)
+        v.col("art", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }, |mut v| {
+            if part <= 1.0 { changing_icon(mut v, s, "icon", name, 15, (.Dim, .Quiet), part) }
+            else { changing_icon(mut v, s, "icon", name, 15, (.Quiet, .Cream), part - 1.0) }
+        })
+        hit(mut v, tip, .SetList { list })
+    })
+    tooltip(mut v, s, id, tip)
 }
 
 fn tiers(mut v: ui.View<Msg>, s: State) {
@@ -192,7 +205,13 @@ fn tiers(mut v: ui.View<Msg>, s: State) {
                 }
                 v.col("crest", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }, |mut v| {
                     let opacity: f32 = if bright { 1.0 } else if s.tier.is_some() { 0.34 } else { 0.82 }
-                    v.image_styled("art", ui.Size { w: 30.0, h: 28.0 }, s.art.find(mini_name(tier, s.mode)), v.style(ui.Style { opacity }))
+                    let name = mini_name(tier, s.mode)
+                    let part = highlight(mut v, s, "light", v.hover_within(id), 150)
+                    let size = ui.Size { w: 30.0, h: 28.0 }
+                    v.stack("icons", ui.Box.fixed(size.w, size.h), |mut v| {
+                        v.image_styled("art", size, s.art.find(name), v.style(ui.Style { opacity: change(mut v, s, "opacity", opacity, 150) }))
+                        if part > 0.0 { v.image_styled("bright", size, s.art.find("$name/lit"), v.style(ui.Style { opacity: part })) }
+                    })
                 })
                 hit(mut v, s.words.tier(la.TIERS[tier]), .Tier { tier })
             })
@@ -220,9 +239,10 @@ fn schedule(mut v: ui.View<Msg>, s: State) {
     let id = v.scope_id().child("schedule")
     let hovered = !s.refreshing && v.hover_within(id)
     v.row("schedule", ui.Box { w: .Hug, h: .Fixed { pt: 28.0 }, align: .Center, gap: 5.0 }, |mut v| {
-        if s.refreshing { spinner(mut v, s, "icon", 14.0) } else { icon(mut v, s, "icon", "refresh", 13, if hovered { .Cream } else { .Gold }) }
-        line(mut v, "label", s.caps(text), 11.5, CAPS, rgb(if hovered { CREAM } else if next.is_none() && !s.refreshing { 0x7C8D98 } else { MUTED }))
-        if !time.is_empty() { line(mut v, "time", time, 11.5, CAPS, rgb(if hovered { CREAM } else { GOLD })) }
+        let part = highlight(mut v, s, "hover", hovered, 150)
+        if s.refreshing { spinner(mut v, s, "icon", 14.0) } else { changing_icon(mut v, s, "icon", "refresh", 13, (.Gold, .Cream), part) }
+        line(mut v, "label", s.caps(text), 11.5, CAPS, blend(if next.is_none() && !s.refreshing { 0x7C8D98 } else { MUTED }, CREAM, part))
+        if !time.is_empty() { line(mut v, "time", time, 11.5, CAPS, blend(GOLD, CREAM, part)) }
     })
     if !s.refreshing && !s.load_failed { v.on_click(.Refresh { force: false }) }
 }
@@ -242,8 +262,18 @@ fn accounts(mut v: ui.View<Msg>, s: State, shown: [la.Account], width: f32) {
                 for at in row * count..std.num.min((row + 1) * count, shown.len()) {
                     let a = shown[at].clone()
                     let key = "${a.server}:${a.account_id}"
-                    card(mut v, s, key, a, card_w)
-                    card_input(mut v, a)
+                    let left = for (removed, _, until) in s.departing {
+                        if until > s.now && removed.key() == a.key() { break std.num.min((until - s.now).to_f32() / 200.0, 1.0) }
+                    } else { 1.0 }
+                    // Row scopes change when sorting. Keep the account's own track across rows.
+                    let id = ui.key("card/$key/${s.list}")
+                    let arrival = if s.still { 1.0 } else { v.tween(id, 0.0, 1.0, 200) }
+                    let moved = if s.still { 1.0 } else { v.tween(id.child("at-$at"), 0.4, 1.0, 200) }
+                    let rank = if s.still { 1.0 } else { v.tween(rank_track(s, a), 0.0, 1.0, 200) }
+                    // A newly mounted rank already fades with its card.
+                    let rank_alpha = if rank >= arrival { 1.0 } else { interactive(rank) }
+                    card(mut v, s, key, a, card_w, interactive(std.num.min(left, std.num.min(arrival, moved))), rank_alpha)
+                    if !s.departing.is_empty() && s.account(a.key()).is_none() { v.describe(ui.DISABLED, "") } else { card_input(mut v, a) }
                 }
             })
         }
@@ -255,19 +285,19 @@ fn card_input(mut v: ui.View<Msg>, a: la.Account) {
     v.on_input({ move e => card_press(e, key) })
 }
 
-fn card(mut v: ui.View<Msg>, s: State, key: str, a: la.Account, width: f32) {
+fn card(mut v: ui.View<Msg>, s: State, key: str, a: la.Account, width: f32, opacity: f32, rank_alpha: f32) {
     let id = v.scope_id().child(key)
     let lit = v.hover_within(id) || s.selected == .Some(a.key())
     let edge = if lit { ui.Style { gradient: vertical(0xF0E6D2, 0xC89B3C), pad: ui.Insets.all(1.0) } } else { ui.Style { bg: .Some(ui.Color.clear()), border_w: 1.0, border: .Some(rgba(0x3C3C41, 0.7)), pad: ui.Insets.all(1.0) } }
     let fill = ui.Style { bg: .Some(if lit { rgb(0x030D16) } else { veil(VOID, 0.7) }) }
-    v.col(key, ui.Box { w: .Fixed { pt: width }, h: .Hug, pad: ui.Insets.all(1.0) }, |mut v| {
+    v.col(key, ui.Box { w: .Fixed { pt: width }, h: .Hug, style: v.style(ui.Style { opacity }), pad: ui.Insets.all(1.0) }, |mut v| {
         v.col("edge", ui.Box { w: .Fill, h: .Hug, style: v.style(edge) }, |mut v| {
-            if s.list { row_face(mut v, s, a, lit, v.style(fill), width - 4.0) } else { card_face(mut v, s, a, lit, v.style(fill), width - 4.0) }
+            if s.list { row_face(mut v, s, a, lit, v.style(fill), width - 4.0, rank_alpha) } else { card_face(mut v, s, a, lit, v.style(fill), width - 4.0, rank_alpha) }
         })
     })
 }
 
-fn card_face(mut v: ui.View<Msg>, s: State, a: la.Account, lit: bool, fill: ui.StyleId, width: f32) {
+fn card_face(mut v: ui.View<Msg>, s: State, a: la.Account, lit: bool, fill: ui.StyleId, width: f32, rank_alpha: f32) {
     let inner = width - 25.0
     v.stack("face", ui.Box { w: .Fill, h: .Fixed { pt: 218.0 }, style: fill }, |mut v| {
         v.col("lines", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 13.0, top: 12.0, right: 12.0, bottom: 11.0 } }, |mut v| {
@@ -277,7 +307,7 @@ fn card_face(mut v: ui.View<Msg>, s: State, a: la.Account, lit: bool, fill: ui.S
             gap_h(mut v, "rank-gap", 4.0)
             v.row("rank", ui.Box { w: .Fill, h: .Fixed { pt: 80.0 }, align: .Center }, |mut v| {
                 gap_w(mut v, "crest-room", 98.0)
-                rank_block(mut v, s, a, 20.0, inner - 98.0)
+                rank_block(mut v, s, a, 20.0, inner - 98.0, rank_alpha)
             })
             gap_h(mut v, "history-gap", 2.0)
             if !a.name.is_empty() && !a.riot_id_not_found {
@@ -287,14 +317,14 @@ fn card_face(mut v: ui.View<Msg>, s: State, a: la.Account, lit: bool, fill: ui.S
             v.space()
             button(mut v, s, "login", s.say("card.login"), ButtonSpec { look: .Play, w: .Fill, h: 32.0, size: PLAY_SIZE, icon: .Some(("icon_next", 14, .Ice, .Cream)) }, .Start { key: a.key() })
         })
-        v.col("crest-place", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: 7.0, top: 63.0, right: 0.0, bottom: 0.0 } }, |mut v| crest(mut v, s, a, CARD_CREST, 100.0))
+        v.col("crest-place", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: 7.0, top: 63.0, right: 0.0, bottom: 0.0 } }, |mut v| crest(mut v, s, a, CARD_CREST, 100.0, rank_alpha))
         v.row("corner", ui.Box { w: .Fill, h: .Hug, justify: .End, pad: ui.Insets { left: 0.0, top: 6.0, right: 4.0, bottom: 0.0 } }, |mut v| more_button(mut v, s, a))
     })
 }
 
 const PLAY_SIZE: f32 = 11.6
 
-fn row_face(mut v: ui.View<Msg>, s: State, a: la.Account, lit: bool, fill: ui.StyleId, width: f32) {
+fn row_face(mut v: ui.View<Msg>, s: State, a: la.Account, lit: bool, fill: ui.StyleId, width: f32, rank_alpha: f32) {
     let play = v.measure_text(s.caps(s.say("card.login")), ui.Font.sized(PLAY_SIZE, CAPS)) + 53.0
     // Last season needs a wide row.
     let past = width >= 700.0
@@ -308,8 +338,8 @@ fn row_face(mut v: ui.View<Msg>, s: State, a: la.Account, lit: bool, fill: ui.St
             chips(mut v, s, a, left, true)
         })
         v.row("rank", ui.Box { w: .Fixed { pt: middle }, h: .Hug, align: .Center, gap: 10.0 }, |mut v| {
-            crest(mut v, s, a, LIST_CREST, 56.0)
-            rank_block(mut v, s, a, 15.0, middle - 66.0)
+            crest(mut v, s, a, LIST_CREST, 56.0, rank_alpha)
+            rank_block(mut v, s, a, 15.0, middle - 66.0, rank_alpha)
         })
         if past { v.col("history", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }, |mut v| history(mut v, s, a, 11.0)) }
         button(mut v, s, "login", s.say("card.login"), ButtonSpec { look: .Play, h: 32.0, size: PLAY_SIZE, pad: 16.0, icon: .Some(("icon_next", 14, .Ice, .Cream)) }, .Start { key: a.key() })
@@ -319,10 +349,10 @@ fn row_face(mut v: ui.View<Msg>, s: State, a: la.Account, lit: bool, fill: ui.St
 
 fn more_button(mut v: ui.View<Msg>, s: State, a: la.Account) {
     let id = v.scope_id().child("more")
-    let ink: Ink = if v.hover_within(id) { .Cream } else { .Dark }
+    let part = highlight(mut v, s, "dots-hover", v.hover_within(id), 150)
     let key = a.key()
-    v.stack("more", ui.Box { w: .Fixed { pt: 26.0 }, h: .Fixed { pt: 28.0 } }, |mut v| {
-        v.col("art", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }, |mut v| icon(mut v, s, "dots", "ellipses", 16, ink))
+    v.stack("more", ui.Box { w: .Fixed { pt: 26.0 }, h: .Fixed { pt: 28.0 }, style: v.style(ui.Style { opacity: 0.65 + 0.35 * part }) }, |mut v| {
+        v.col("art", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }, |mut v| changing_icon(mut v, s, "dots", "ellipses", 16, (.Dark, .Cream), part))
         v.button_box("hit", "${s.say("card.more")}: ${label(a)}", .Fill, .Fill, bare(mut v), .Nothing)
         opens(mut v, .Menu { key }, { rect => ui.Rect { x: rect.x, y: rect.y + rect.h + 6.0, w: 0.0, h: 0.0 } })
     })
@@ -336,10 +366,12 @@ fn name_line(mut v: ui.View<Msg>, s: State, a: la.Account, lit: bool, size: f32,
     v.row("name", ui.Box { w: .Fill, h: .Fixed { pt: size * 1.25 }, align: .Baseline, gap: 5.0 }, |mut v| {
         line(mut v, "game-name", shown, size, TITLE, rgb(CREAM))
         if !hash.is_empty() { line(mut v, "tag", hash, 12.0, STRONG, rgb(ASH)) }
-        if lit && !a.name.is_empty() {
+        let opacity = highlight(mut v, s, "visible", lit, 160)
+        if opacity > 0.0 && !a.name.is_empty() {
             let id = v.scope_id().child("copy")
-            icon(mut v, s, "copy", "icon_copy", 13, if v.hover_within(id) { .Cream } else { .Dark })
-            v.on_click(.CopyRiotId { key: a.key() })
+            let ink: Ink = if v.hover_within(id) { .Cream } else { .Dark }
+            v.image_styled("copy", ui.Size { w: 13.0, h: 13.0 }, s.art.find(icon_name("icon_copy", 13, ink)), v.style(ui.Style { opacity }))
+            if lit { v.on_click(.CopyRiotId { key: a.key() }) }
         }
     })
 }
@@ -416,22 +448,29 @@ fn chips(mut v: ui.View<Msg>, s: State, a: la.Account, room: f32, row: bool) {
     })
 }
 
-fn crest(mut v: ui.View<Msg>, s: State, a: la.Account, size: (u64, u64), slot: f32) {
+/// The rank and its crest share a clock even though they are in separate
+/// parts of a grid card. A change of row alone keeps the existing rank.
+fn rank_track(s: State, a: la.Account) -> ui.Id {
+    let r = a.rank(s.mode)
+    ui.key("rank/${a.server}:${a.account_id}/${s.mode == .Tft}/${r.tier}/${r.division}/${r.lp}")
+}
+
+fn crest(mut v: ui.View<Msg>, s: State, a: la.Account, size: (u64, u64), slot: f32, opacity: f32 = 1.0) {
     let tier = std.num.min(a.rank(s.mode).index(), la.UNRANKED)
     let banned = a.ban is .Some(b) && b.active(s.now)
     let (w, h) = (size.0.to_f32(), size.1.to_f32())
     v.stack("crest", ui.Box { w: .Fixed { pt: slot }, h: .Fixed { pt: h }, align: .Center, justify: .Center }, |mut v| {
-        v.image_styled("art", ui.Size { w, h }, s.art.find(crest_name(if banned { tier + BANNED } else { tier }, size)), v.style(ui.Style { opacity: if tier == la.UNRANKED { 0.9 } else { 1.0 } }))
+        v.image_styled("art", ui.Size { w, h }, s.art.find(crest_name(if banned { tier + BANNED } else { tier }, size)), v.style(ui.Style { opacity: opacity * if tier == la.UNRANKED { 0.9 } else { 1.0 } }))
     })
 }
 
-fn rank_block(mut v: ui.View<Msg>, s: State, a: la.Account, size: f32, room: f32) {
+fn rank_block(mut v: ui.View<Msg>, s: State, a: la.Account, size: f32, room: f32, opacity: f32) {
     let rank = a.rank(s.mode)
     let tier = rank.index()
     let pending = s.pending.contains(a.key())
     v.stack("block", ui.Box { w: .Fixed { pt: room }, h: .Hug }, |mut v| {
         let id = v.scope_id().child("standing")
-        v.col("standing", ui.Box { w: .Fill, h: .Hug, style: v.style(ui.Style { opacity: if pending { 0.35 } else { 1.0 } }) }, |mut v| {
+        v.col("standing", ui.Box { w: .Fill, h: .Hug, style: v.style(ui.Style { opacity: opacity * if pending { 0.35 } else { 1.0 } }) }, |mut v| {
             if a.name.is_empty() || a.riot_id_not_found {
                 prose(mut v, "notice", s.say(if a.name.is_empty() { "card.noRiotId" } else { "card.riotIdNotFound" }), 12.0, rgb(MUTED))
                 gap_h(mut v, "notice-gap", 4.0)
@@ -447,7 +486,8 @@ fn rank_block(mut v: ui.View<Msg>, s: State, a: la.Account, size: f32, room: f32
                     v.row("lp", ui.Box { w: .Fill, h: .Fixed { pt: if size > 18.0 { 18.0 } else { 14.0 } }, align: .Center }, |mut v| line(mut v, "points", "${rank.lp} LP", if size > 18.0 { 14.0 } else { 11.0 }, CAPS, rgb(MUTED)))
                 }
                 gap_h(mut v, "bar-gap", if size > 18.0 { 10.0 } else { 4.0 })
-                let share = rank.progress()
+                let growth = if s.still { 1.0 } else { glide(v.tween(rank_track(s, a).child("bar-${s.list}"), 0.0, 1.0, 1000)) }
+                let share = rank.progress() * growth
                 v.stack("bar", ui.Box { w: .Fill, h: .Fixed { pt: 2.0 }, style: v.style(ui.Style { bg: .Some(rgba(0xFFFFFF, 0.06)) }) }, |mut v| {
                     if share > 0.0 {
                         let (dark, light) = SHADES[tier]

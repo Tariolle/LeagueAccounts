@@ -11,7 +11,7 @@ delays the window. It wakes on time for each frame of a 144 Hz screen (Windows' 
 steps of 15.6 ms), glides to where the mouse wheel scrolls instead of jumping there, shows a hand
 over what can be clicked, passes on right clicks, and draws right-to-left text (such as Arabic) in
 the right order. app/patches/pictures.patch lets the app notice that the graphics card was reset, to
-load its pictures again.
+load its pictures again. motion.patch adds timed transitions and a blur behind modal overlays.
 """
 
 import json
@@ -40,6 +40,24 @@ def add(source: Path, target: Path) -> None:
     description.write_text(as_member(description.read_text("utf-8")), "utf-8")
 
 
+def compile_blur(target: Path) -> None:
+    """Compile the two shaders with the Windows SDK installed by the C++ Build Tools."""
+    import winreg
+
+    kits = r"SOFTWARE\Microsoft\Windows Kits\Installed Roots"
+    try:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, kits, 0, winreg.KEY_READ | winreg.KEY_WOW64_32KEY) as key:
+            root = Path(winreg.QueryValueEx(key, "KitsRoot10")[0])
+        compiler = max((root / "bin").glob("10.*/x64/fxc.exe"), key=lambda p: tuple(map(int, p.parents[1].name.split("."))))
+    except (FileNotFoundError, ValueError):
+        sys.exit("Install the Windows SDK with fxc.exe in Visual Studio Build Tools to build the blur shaders.")
+    for stage in ("vs", "ps"):
+        subprocess.run(
+            [compiler, "/nologo", "/O3", "/T", stage + "_5_0", "/E", stage, "/Vn", "blur_" + stage,
+             "/Fh", target / f"blur_{stage}.h", APP / "patches/blur.hlsl"], check=True,
+        )
+
+
 members = ["la"]
 out.mkdir(parents=True)
 (out / "la").mkdir()
@@ -51,11 +69,13 @@ for name in re.findall(r'LockedDep \{\s*name: "([^"]+)"', (APP / "package.lock")
     add(Path(json.loads(info.stdout)["cache_path"]), out / "pkg" / name)
     members.append(f"pkg/{name}")
 # The ceiling keeps git from taking a repository around `out` for the one to patch.
-for patch in ("ui.patch", "pictures.patch"):
+for patch in ("ui.patch", "pictures.patch", "motion.patch"):
     subprocess.run(
         ["git", "apply", "--whitespace=nowarn", str(APP / "patches" / patch)],
         cwd=out / "pkg" / "ui", check=True, env={**os.environ, "GIT_CEILING_DIRECTORIES": str(out.parent)},
     )
+if os.name == "nt":
+    compile_blur(out / "pkg/ui/win")
 if "find_changes" not in (out / "pkg/ui/win/d3d12_win.c").read_text("utf-8"):
     sys.exit("app/patches/ui.patch was not applied")
 (out / "workspace.blood").write_text(

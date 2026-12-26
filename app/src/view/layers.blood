@@ -18,13 +18,23 @@ pub fn layers(mut v: ui.View<Msg>, s: State, size: ui.Size) {
 
 /// A click-proof layer across the window, `top` points below its top. Escape does what a click
 /// beside its contents does. Keys bound under it do nothing, so each layer binds its own.
-pub fn cover(mut v: ui.View<Msg>, key: str, top: f32, shade: ui.Color, move away: Msg, body: |mut ui.View<Msg>| -> ()) {
-    let over = v.style(ui.Style { overlay: true, blocks_input: true, pad: ui.Insets { left: 0.0, top, right: 0.0, bottom: 0.0 } })
+pub fn cover(mut v: ui.View<Msg>, key: str, top: f32, shade: ui.Color, motion: ui.Style, move away: Msg, body: |mut ui.View<Msg>| -> ()) {
+    let over = v.style(ui.Style { overlay: true, blocks_input: true, pad: ui.Insets { left: 0.0, top, right: 0.0, bottom: 0.0 }, ..motion })
     let layer = v.open_stack(key, ui.Box { w: .Fill, h: .Fill, style: over })
-    v.button_box("shade", "", .Fill, .Fill, v.style(ui.Style { bg: .Some(shade), hover_bg: .Some(shade), pressed_bg: .Some(shade), color: .Some(ui.Color.clear()) }), move away)
+    screen_shade(mut v, shade, ui.Style {}, move away)
     v.key(.Escape, ui.Mods {}, .Cancel)
     body(mut v)
     v.end(move layer)
+}
+
+fn screen_shade(mut v: ui.View<Msg>, shade: ui.Color, motion: ui.Style, move away: Msg) {
+    v.button_box("shade", "", .Fill, .Fill, v.style(ui.Style { bg: .Some(shade), hover_bg: .Some(shade), pressed_bg: .Some(shade), color: .Some(ui.Color.clear()), ..motion }), move away)
+}
+
+/// The blur covers the same area as the shade, below the title bar.
+fn modal_shade(mut v: ui.View<Msg>, s: State) {
+    let motion = fade(mut v, s, "shade-fade", 250, true)
+    screen_shade(mut v, veil(0x020911, 0.67), ui.Style { frost: 1.0, ..motion }, .Cancel)
 }
 
 /// Puts a box at a place of the window.
@@ -37,7 +47,7 @@ fn at(mut v: ui.View<Msg>, key: str, x: f32, y: f32, body: |mut ui.View<Msg>| ->
 fn popup(mut v: ui.View<Msg>, s: State, p: Popup, size: ui.Size) {
     let menu: Option<la.Account> = if p.what is .Menu { key } { s.account(key) } else { .None }
     let (names, chosen) = s.options(p.what)
-    cover(mut v, "popup", 0.0, ui.Color.clear(), .ClosePopup, |mut v| {
+    cover(mut v, "popup", 0.0, ui.Color.clear(), ui.Style {}, .ClosePopup, |mut v| {
         if menu is .Some(a) { account_menu(mut v, s, a, p, size) } else { options(mut v, s, names, chosen, p, size) }
     })
 }
@@ -153,7 +163,7 @@ fn menu_face(item: MenuItem, tft: bool) -> (str, str) {
 }
 
 fn menu_rows(mut v: ui.View<Msg>, s: State, items: [MenuItem], w: f32, opacity: f32, lit_key: Option<u64>) {
-    v.col("menu", ui.Box { w: .Fixed { pt: w }, h: .Hug, style: v.style(ui.Style { gradient: vertical(UMBER, BRONZE), pad: ui.Insets.all(2.0), opacity, transition: .Snap }) }, |mut v| {
+    v.col("menu", ui.Box { w: .Fixed { pt: w }, h: .Hug, style: v.style(ui.Style { gradient: vertical(UMBER, BRONZE), pad: ui.Insets.all(2.0), opacity: interactive(opacity), fade_exit: !s.still, exit_ms: 120, exit_ease: true }) }, |mut v| {
         for i in 0..items.len() {
             let (art, key) = menu_face(items[i], s.mode == .Tft)
             let danger = items[i] == .Delete
@@ -193,11 +203,11 @@ fn tip(mut v: ui.View<Msg>, s: State, t: Tip, size: ui.Size) {
     let middle = t.at.x + t.at.w / 2.0
     let x = std.num.clamp(middle - w / 2.0, 8.0, std.num.max(size.w - w - 8.0, 8.0))
     let over = t.at.y >= rows * 18.0 + 44.0
-    let layer = v.style(ui.Style { overlay: true, blocks_input: false })
+    let layer = v.style(ui.Style { overlay: true, blocks_input: false, opacity: enter(mut v, s, "tip-fade", 160) })
     let place = if over { ui.Insets { left: x, top: 0.0, right: 0.0, bottom: size.h - t.at.y + 12.0 } } else { ui.Insets { left: x, top: t.at.y + t.at.h + 12.0, right: 0.0, bottom: 0.0 } }
     v.stack("tip", ui.Box { w: .Fill, h: .Fill, style: layer }, |mut v| {
         v.col("place", ui.Box { w: .Fill, h: .Fill, justify: if over { .End } else { .Start }, pad: place }, |mut v| {
-            let edge = v.style(ui.Style { gradient: if over { vertical(UMBER, BRONZE) } else { vertical(BRONZE, UMBER) }, pad: ui.Insets.all(2.0), fade_enter: true })
+            let edge = v.style(ui.Style { gradient: if over { vertical(UMBER, BRONZE) } else { vertical(BRONZE, UMBER) }, pad: ui.Insets.all(2.0) })
             v.col("edge", ui.Box { w: .Fixed { pt: w }, h: .Hug, style: edge }, |mut v| {
                 v.col("fill", ui.Box { w: .Fixed { pt: w - 4.0 }, h: .Hug, pad: ui.Insets.xy(12.0, 10.0), style: v.style(ui.Style { bg: .Some(rgb(0x1A1C21)) }) }, |mut v| {
                     let row: u64 = 0
@@ -210,8 +220,8 @@ fn tip(mut v: ui.View<Msg>, s: State, t: Tip, size: ui.Size) {
 }
 
 /// A panel with the client's stepped gold frame. The rails stand 4 points outside it.
-fn framed(mut v: ui.View<Msg>, s: State, key: str, w: f32, body: |mut ui.View<Msg>| -> ()) {
-    let whole = v.open_stack(key, ui.Box { w: .Fixed { pt: w }, h: .Hug })
+fn framed(mut v: ui.View<Msg>, s: State, key: str, w: f32, motion: ui.Style, body: |mut ui.View<Msg>| -> ()) {
+    let whole = v.open_stack(key, ui.Box { w: .Fixed { pt: w }, h: .Hug, style: v.style(motion) })
     v.col("rails", ui.Box { w: .Fill, h: .Fill }, |mut v| {
         rail(mut v, s, "top", true)
         v.space()
@@ -278,7 +288,7 @@ fn toast_box(mut v: ui.View<Msg>, s: State, t: Toast, most: f32) {
     let body_w = v.measure_text(t.body, ui.Font.sized(12.0, BODY))
     let count_w: f32 = if t.count > 1 { 34.0 } else { 0.0 }
     let w = std.num.min(std.num.max(title_w, body_w) + 91.0 + count_w, most)
-    framed(mut v, s, "toast-${t.id}", w, |mut v| toast_body(mut v, s, t))
+    framed(mut v, s, "toast-${t.id}", w, fade(mut v, s, "notice-${t.id}", 200), |mut v| toast_body(mut v, s, t))
     // Read at leisure: it stays while the pointer is on it.
     let (id, held) = (t.id, t.held)
     v.on_input({ move e => match e.kind {
@@ -294,7 +304,7 @@ fn megabytes(words: la.Words, bytes: u64) -> str {
     "${tenths / 10}${if words.lang == .En || words.lang.chinese() { "." } else { "," }}${tenths % 10}"
 }
 
-fn update_banner(mut v: ui.View<Msg>, s: State, w: f32) { framed(mut v, s, "update", w, |mut v| update_body(mut v, s, w)) }
+fn update_banner(mut v: ui.View<Msg>, s: State, w: f32) { framed(mut v, s, "update", w, fade(mut v, s, "banner", 200), |mut v| update_body(mut v, s, w)) }
 
 fn update_body(mut v: ui.View<Msg>, s: State, w: f32) {
     let u = s.update.clone()
