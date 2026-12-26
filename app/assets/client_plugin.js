@@ -59,10 +59,16 @@ const CSS = `
 `;
 
 // While the client starts, that core shows Rose's name and picture over the client's own. As this
-// is not Rose, but its library at work for League Accounts, the screen says so. Done at once, and
-// not in load(): the screen is gone by then.
-@@INTRO@@
-if (OWN) intro();
+// is not Rose, but its library at work for League Accounts, the client's own screen is put back.
+// Done at once, and not in load(): the screen is gone by then.
+if (OWN) {
+  const own = document.createElement("style");
+  own.textContent = `
+html body div[id^="index_loading_div"]::before, html body div[id^="index_loading_div"]::after { display: none; }
+html body div[id^="index_loading_div"] > img { display: revert; }
+`;
+  document.documentElement.append(own);
+}
 
 function element(tag, className, text) {
   const node = document.createElement(tag);

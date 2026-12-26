@@ -5,10 +5,8 @@ import { readFile } from "node:fs/promises";
 import puppeteer from "puppeteer-core";
 
 const wheel = await readFile(new URL("../app/assets/wheel.js", import.meta.url), "utf8");
-const intro = await readFile(new URL("../app/assets/intro.js", import.meta.url), "utf8");
 const script = (await readFile(new URL("../app/assets/client_plugin.js", import.meta.url), "utf8"))
-  .replace("@@WHEEL@@", () => wheel.replaceAll("export ", "")).replace("@@TOKEN@@", "secret").replace("@@PORTS@@", "47653, 47654").replace("@@OWN@@", "true")
-  .replace("@@INTRO@@", () => intro.replaceAll("export ", ""));
+  .replace("@@WHEEL@@", () => wheel.replaceAll("export ", "")).replace("@@TOKEN@@", "secret").replace("@@PORTS@@", "47653, 47654").replace("@@OWN@@", "true");
 // What the library that loads the plugin puts on the client's starting screen, read from the library.
 const roseScreen = (await readFile(new URL("../app/assets/pengu/core.dll", import.meta.url), "latin1")).match(/body\{position:relative\}#pengu-root\{.*?text-transform:uppercase\}/)[0];
 const CORS = { "access-control-allow-origin": "*", "access-control-allow-headers": "authorization, content-type" };
@@ -116,11 +114,9 @@ test("League client plugin", { timeout: 60000 }, async t => {
       assert.equal(await page.$(".la-switch"), null);
       assert.deepEqual(errors, []);
     });
-    await t.test("shows the app's own starting screen in place of the library's", async () => {
-      const look = async (text, late, motion = "no-preference") => {
+    await t.test("puts the client's own starting screen back in place of the library's", async () => {
+      const look = async (text, late) => {
         const page = await browser.newPage();
-        // GitHub's Windows machines ask for less movement.
-        await page.emulateMediaFeatures([{ name: "prefers-reduced-motion", value: motion }]);
         const errors = [];
         page.on("pageerror", error => errors.push(error.message));
         await page.setContent("<style>body { margin: 0; } #index_loading_div_1 { position: fixed; inset: 0; }</style>");
@@ -133,22 +129,21 @@ test("League client plugin", { timeout: 60000 }, async t => {
         const result = await page.evaluate(() => {
           const shown = part => { const style = getComputedStyle(document.querySelector("#index_loading_div_1"), part); return style.display === "none" ? "" : style.content; };
           return {
-            before: shown("::before"), after: shown("::after"), intros: document.querySelectorAll("#index_loading_div_1 > .la-intro").length,
-            // Anything else would stop whenever the client is busy.
-            moves: [...new Set(document.getAnimations().flatMap(({ effect }) => effect.getKeyframes().flatMap(Object.keys)))].filter(key => !["offset", "computedOffset", "easing", "composite"].includes(key)).sort(),
+            before: shown("::before"), after: shown("::after"),
+            picture: getComputedStyle(document.querySelector("#index_loading_div_1 > img")).display !== "none",
+            added: document.querySelector("#index_loading_div_1").children.length - 1,
           };
         });
         assert.deepEqual(errors, []);
         await page.close();
         return result;
       };
-      const ours = { before: "", after: "", intros: 1, moves: ["opacity", "transform"] };
+      const ours = { before: "", after: "", picture: true, added: 0 };
       assert.deepEqual(await look(script, false), ours);
       assert.deepEqual(await look(script, true), ours);
-      assert.deepEqual(await look(script, false, "reduce"), { ...ours, moves: [] });
       // Someone's own Rose or Pengu Loader keeps its screen.
       const theirs = await look(script.replace("const OWN = true", "const OWN = false"), false);
-      assert.deepEqual([theirs.after, theirs.intros], ['"Rose"', 0]);
+      assert.deepEqual([theirs.after, theirs.picture], ['"Rose"', false]);
     });
   } finally {
     await browser.close();
