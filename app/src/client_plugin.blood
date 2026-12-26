@@ -21,7 +21,6 @@ fn plugin_script(token: str, own: bool) -> str needs { Assets } {
     asset_text("client_plugin.js").replace("\r\n", "\n")
         .replace("@@WHEEL@@", asset_text("wheel.js").replace("\r\n", "\n").replace("export ", ""))
         .replace("@@TOKEN@@", token).replace("@@PORTS@@", ports).replace("@@OWN@@", if own { "true" } else { "false" })
-        .replace("@@INTRO@@", if own { asset_text("intro.js").replace("\r\n", "\n").replace("export ", "") } else { "" })
 }
 
 fn new_token() -> Option<str> needs { std.sys.Random } {
