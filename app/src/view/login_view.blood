@@ -36,7 +36,7 @@ fn login_body(mut v: ui.View<Msg>, s: State, l: Login, size: ui.Size) {
     backdrop(mut v, s, "backgrounds/collection.jpg", room)
     v.rect("veil", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(veil(0x061019, 0.92)) }) })
     v.col("stage-place", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, pad: ui.Insets.all(30.0) }, |mut v| {
-        v.col("stage", ui.Box { w: .Fixed { pt: std.num.min(820.0, size.w - 60.0) }, h: .Hug, align: .Center, gap: if low { 22.0 } else { 34.0 }, style: v.style(ui.Style { opacity: interactive(enter(mut v, s, "content", 200)) }) }, |mut v| {
+        v.col("stage", ui.Box { w: .Fixed { pt: std.num.min(820.0, size.w - 60.0) }, h: .Hug, align: .Center, gap: if low { 22.0 } else { 34.0 }, style: v.style(ui.Style { opacity: interactive(enter(mut v, "content", 200)) }) }, |mut v| {
             v.col("who", ui.Box { w: .Fill, h: .Hug, align: .Center }, |mut v| {
                 v.col("orbit", ui.Box { w: .Fixed { pt: 340.0 }, h: .Fixed { pt: if low { 160.0 } else { 230.0 } }, align: .Center, justify: .Center }, |mut v| {
                     if l.ending.is_none() {
@@ -45,7 +45,7 @@ fn login_body(mut v: ui.View<Msg>, s: State, l: Login, size: ui.Size) {
                     } else if account is .Some(a) {
                         let part: f32 = if low { 0.724 } else { 1.0 }
                         let tier = std.num.min(a.rank(s.mode).index(), la.UNRANKED)
-                        let settled = glide(enter(mut v, s, "settle", 500))
+                        let settled = v.tween(v.scope_id().child("settle"), 0.0, 1.0, 500, .Glide)
                         let box = ui.Size { w: LOGIN_CREST.0.to_f32() * part, h: LOGIN_CREST.1.to_f32() * part }
                         v.image_styled("crest", box, s.art.find(crest_name(tier, LOGIN_CREST)), v.style(ui.Style { opacity: 0.5 + settled * 0.5, offset_y: 5.0 * (1.0 - settled) }))
                     }
@@ -90,8 +90,8 @@ fn steps(mut v: ui.View<Msg>, s: State, l: Login, width: f32) {
         v.row("track", ui.Box { w: .Fill, h: .Fixed { pt: 24.0 }, align: .Center, pad: ui.Insets.xy(w / 2.0 + 20.0, 0.0), gap: 40.0 }, |mut v| {
             for i in 1..count {
                 let state = l.steps[i].1
-                let lit = highlight(mut v, s, "lit-$i", state != .Waiting, 300)
-                let failed = highlight(mut v, s, "failed-$i", state == .Failed, 300)
+                let lit = highlight(mut v, "lit-$i", state != .Waiting, 300)
+                let failed = highlight(mut v, "failed-$i", state == .Failed, 300)
                 let dim = rgba(GOLD, 0.15)
                 let style = ui.Style { gradient: .Some(ui.Gradient { from: dim.mix_srgb(rgb(BRONZE), lit), to: dim.mix_srgb(rgb(GOLD).mix_srgb(rgb(0xA83A3C), failed), lit) }) }
                 v.rect("part-$i", ui.Box { w: .Fixed { pt: w - 40.0 }, h: .Fixed { pt: 2.0 }, style: v.style(style) })
@@ -102,9 +102,9 @@ fn steps(mut v: ui.View<Msg>, s: State, l: Login, width: f32) {
                 let (step, state) = l.steps[i]
                 let name = if step == .LaunchGame && l.updating { "login.step.updating" } else { step_name(step) }
                 v.col("step-$i", ui.Box { w: .Fixed { pt: w }, h: .Hug, align: .Center, gap: 12.0, pad: ui.Insets.xy(8.0, 0.0) }, |mut v| {
-                    let active = highlight(mut v, s, "active", state == .Active, 300)
-                    let done = highlight(mut v, s, "done", state == .Done, 300)
-                    let failed = highlight(mut v, s, "failed", state == .Failed, 300)
+                    let active = highlight(mut v, "active", state == .Active, 300)
+                    let done = highlight(mut v, "done", state == .Done, 300)
+                    let failed = highlight(mut v, "failed", state == .Failed, 300)
                     let ink = rgb(0x7C8D98).mix_srgb(rgb(CREAM), active).mix_srgb(rgb(MUTED), done).mix_srgb(rgb(0xF48B8B), failed)
                     let ring = rgb(0x493A1F).mix_srgb(rgb(GOLD), done).mix_srgb(rgb(0xE05252), failed).with_alpha(1.0 - active)
                     let fill = rgb(VOID).mix_srgb(rgb(0x1B0A0E), failed).with_alpha(1.0 - active)
@@ -116,7 +116,7 @@ fn steps(mut v: ui.View<Msg>, s: State, l: Login, width: f32) {
                             .Failed => ("cross", icon_name("control-close", 13, .Danger), 13.0)
                             .Waiting => return
                         }
-                        v.image_styled(key, ui.Size { w: size, h: size }, s.art.find(art), v.style(ui.Style { opacity: enter(mut v, s, key, 200) }))
+                        v.image_styled(key, ui.Size { w: size, h: size }, s.art.find(art), v.style(ui.Style { opacity: enter(mut v, key, 200) }))
                     })
                     v.text_box("name", s.say(name), .Fill, .Hug, v.style(ui.Style { font: ui.Font.aligned(13.0, PROSE, .Center), color: .Some(ink) }))
                 })

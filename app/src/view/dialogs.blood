@@ -372,7 +372,7 @@ fn State.update_result(s: State) -> str {
 // ---------------------------------------------------------------- adding accounts
 
 fn drawer_body(mut v: ui.View<Msg>, s: State, many: bool, w: f32) {
-    let part = glide(enter(mut v, s, "slide", 500))
+    let part = v.tween(v.scope_id().child("slide"), 0.0, 1.0, 500, .Glide, 250)
     let shift = (w + 4.0) * (1.0 - part)
     let slide = v.style(ui.Style { offset_x: shift, fade_exit: !s.still, exit_ms: 250, exit_ease: true, exit_dx: (w + 4.0) * part })
     v.row("side", ui.Box { w: .Fill, h: .Fill, justify: .End, style: slide }, |mut v| {
@@ -399,8 +399,8 @@ fn drawer_body(mut v: ui.View<Msg>, s: State, many: bool, w: f32) {
                 tab(mut v, s, "many", s.say("add.tabMulti"), true, many)
             })
             v.scroll("body", ui.Box { w: .Fill, h: .Fill }, |mut v| {
-                let opacity = interactive(enter(mut v, s, if many { "bulk" } else { "single" }, 200))
-                let offset_x = if s.form.attempts > 0 { shake(enter(mut v, s, "shake-${s.form.attempts}", 400)) } else { 0.0 }
+                let opacity = interactive(enter(mut v, if many { "bulk" } else { "single" }, 200))
+                let offset_x = if s.form.attempts > 0 { shake(enter(mut v, "shake-${s.form.attempts}", 400)) } else { 0.0 }
                 v.col("fields", ui.Box { w: .Fill, h: .Hug, style: v.style(ui.Style { opacity, offset_x }), gap: 14.0, pad: ui.Insets { left: 26.0, top: 20.0, right: 26.0, bottom: 26.0 } }, |mut v| {
                     form_error(mut v, s)
                     if many { add_many(mut v, s) } else { add_one(mut v, s) }
@@ -425,7 +425,7 @@ fn tab(mut v: ui.View<Msg>, s: State, key: str, name: str, many: bool, on: bool)
     let lit = v.hover_within(v.scope_id().child(key))
     v.stack(key, ui.Box { w: .Fill, h: .Fixed { pt: 33.0 }, style: v.style(ui.Style { gradient: if on { .Some(ui.Gradient { from: rgba(TAN, 0.0), to: rgba(TAN, 0.15), vertical: true }) } else { .None } }) }, |mut v| {
         v.col("under", ui.Box { w: .Fill, h: .Fill, justify: .End }, |mut v| rule(mut v, "line", rgb(if on { TAN } else { UMBER })))
-        v.col("text", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }, |mut v| line(mut v, "name", s.caps(name), 13.0, CAPS, rgb(0xA1AFB4).mix_srgb(rgb(CREAM), highlight(mut v, s, "ink", on || lit, 200))))
+        v.col("text", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }, |mut v| line(mut v, "name", s.caps(name), 13.0, CAPS, rgb(0xA1AFB4).mix_srgb(rgb(CREAM), highlight(mut v, "ink", on || lit, 200))))
         hit(mut v, name, .AddTab { many })
     })
 }

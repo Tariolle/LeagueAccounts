@@ -309,9 +309,7 @@ fn window(mut state: la.view.State, prefs: str, opening: Opening) -> (u8, Option
         }
         let zoomed = la.win.User.is_zoomed(desk.window) != 0
         if zoomed != state.maximized { state.maximized = zoomed; changed = true }
-        let departing = state.departing.len()
-        state.tick()
-        if state.departing.len() != departing { changed = true }
+        if state.tick() { changed = true }
         state.panel.tick(state.now)
         panel.follow(mut r, mut state)
         if state.toast_ids != before { changed = true }

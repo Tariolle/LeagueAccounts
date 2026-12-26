@@ -28,44 +28,107 @@
          emit_sidecars_before(decl, shown, theme, gctx, i, mut bands, mut fb)
 --- a/motion/book.blood
 +++ b/motion/book.blood
-@@ -62,11 +62,16 @@
+@@ -4,7 +4,17 @@
+ /// is undone when the next draw takes the book.
+ namespace ui.engine
+
++@derive(Copy)
++struct Tween {
++    initial: f32
++    ms: u64
++    easing: ui.motion.Easing
++    exit_ms: u64
++}
++
+ struct NamedSpring {
++    exit_ms: u64 = 0
++    exit_ease: bool = false
+     id: ui.Id
+     track: ui.motion.Track
+     /// `track` before the last draw that asked, or `.None` if that draw made the spring.
+@@ -31,6 +41,7 @@
+
+ pub struct SpringBook {
+     items: Vec<ui.engine.NamedSpring> = []
++    last_ns: u64 = 0
+     pref: ui.MotionPref = ui.MotionPref.Full
+     /// This draw only looks for who answers an input: it retargets nothing, and nothing it adds stays.
+     probing: bool = false
+@@ -62,11 +73,20 @@
 
  /// The spring `id` at `now_ns`, on its way to `target`. A new one starts there. The first ask of
  /// a draw sets the target; a second one with the same name only reads it.
 -fn SpringBook.at(mut b: ui.engine.SpringBook, id: ui.Id, target: f32, token: ui.motion.Token, now_ns: u64) -> f32 {
-+fn SpringBook.at(mut b: ui.engine.SpringBook, id: ui.Id, target: f32, token: ui.motion.Token, now_ns: u64, timed: Option<(f32, u64, bool)> = .None) -> f32 {
++fn SpringBook.at(mut b: ui.engine.SpringBook, id: ui.Id, target: f32, token: ui.motion.Token, now_ns: u64, timed: Option<Tween> = .None) -> f32 {
      let i = match b.find(id) {
          .Some(i) => i
          .None => {
 -            b.items.push(ui.engine.NamedSpring { id, track: ui.motion.Track.rest(target), seen: b.draw })
-+            let track = ui.motion.Track.rest(target)
-+            if timed is .Some((initial, ms, ease)) && b.pref != .Instant {
-+                track.snap(initial)
-+                track.tween(target, ms, ease, now_ns)
++            let item = NamedSpring { id, track: ui.motion.Track.rest(target), seen: b.draw }
++            if timed is .Some(spec) {
++                item.exit_ms = spec.exit_ms
++                item.exit_ease = spec.easing != .Linear
++                if b.pref != .Instant {
++                    item.track.snap(spec.initial)
++                    item.track.tween(target, spec.ms, spec.easing, now_ns)
++                }
 +            }
-+            b.items.push(ui.engine.NamedSpring { id, track, seen: b.draw })
++            b.items.push(move item)
              b.items.len() - 1
          }
      }
-@@ -82,7 +87,9 @@
+@@ -82,18 +102,35 @@
          }
          b.items[i].seen = b.draw
          b.items[i].before = .Some(b.items[i].track)
 -        b.items[i].track.aim(target, token, b.pref, now_ns)
-+        if timed is .Some((_, ms, ease)) {
-+            b.items[i].track.tween(target, if b.pref == .Instant { 0 } else { ms }, ease, now_ns)
++        if timed is .Some(spec) {
++            b.items[i].track.tween(target, if b.pref == .Instant { 0 } else { spec.ms }, spec.easing, now_ns)
 +        } else { b.items[i].track.aim(target, token, b.pref, now_ns) }
      }
      b.items[i].track.sample(now_ns).x
  }
+
+-/// Keeps what the draw at `now_ns` asked for and drops the springs it left out.
++/// Keep mounted controls and layers still on their way out.
+ fn SpringBook.commit(mut b: ui.engine.SpringBook, now_ns: u64) {
+     let draw = b.draw
+-    b.items.retain { s => s.seen == draw }
++    // Mirror a departing layer from the last presented value. A quick return
++    // can then reverse the same track instead of restarting from zero.
++    let instant = b.pref == .Instant
++    let last = b.last_ns
++    b.last_ns = now_ns
++    if !instant {
++        for s in mut b.items {
++            if s.seen == draw || s.exit_ms == 0 || s.track.target() == 0.0 { continue }
++            let start = s.track.sample(last).x
++            s.track.snap(start)
++            s.track.tween(0.0, s.exit_ms, if s.exit_ease { .Ease } else { .Linear }, now_ns)
++        }
++    }
++    b.items.retain { s => s.seen == draw || (!instant && s.exit_ms > 0 && s.track.is_active(now_ns)) }
+     b.moved = b.moved || b.moving
+     b.moving = false
+     for s in b.items {
++        // Exit ghosts already schedule paint. Only live controls need a rebuild.
++        if s.seen != draw { continue }
+         if s.track.is_active(now_ns) {
+             b.moving = true
+         } else if !b.moved && s.before is .Some(track) && track.sample(now_ns).x != s.track.sample(now_ns).x {
 --- a/motion/track.blood
 +++ b/motion/track.blood
-@@ -310,7 +310,32 @@
+@@ -308,9 +308,37 @@
+     Linear { from: f32, to: f32, rate: f32, start_ns: u64, end_ns: u64 }
+ }
 
++@derive(Copy, Eq)
++pub enum Easing { Linear, Ease, Glide }
++
  /// Standalone closed-form scalar driven by any `Curve` and sampled at `now_ns`.
  @derive(Copy)
 -pub struct Track { priv state: TrackState = .Rest(0.0) }
-+pub struct Track { priv state: TrackState = .Rest(0.0), priv ease: bool = false }
++pub struct Track { priv state: TrackState = .Rest(0.0), priv easing: Easing = .Linear }
 +
 +/// The curve of a movement: a Bézier from (0, 0) to (1, 1), as in CSS.
 +pub fn curve(part: f64, x1: f64, y1: f64, x2: f64, y2: f64) -> f64 {
@@ -84,23 +147,24 @@
 +pub fn ease(part: f32) -> f32 { curve(part.to_f64(), 0.25, 0.1, 0.25, 1.0).to_f32() }
 +
 +/// A fixed duration, starting at the current value even if reversed in flight.
-+fn Track.tween(mut t: Track, target: f32, ms: u64, ease: bool, now_ns: u64) {
++fn Track.tween(mut t: Track, target: f32, ms: u64, easing: Easing, now_ns: u64) {
 +    if ms == 0 { t.snap(target); return }
 +    if t.target() == target { return }
 +    let from = t.sample(now_ns).x
-+    t.ease = ease
++    t.easing = easing
 +    t.state = .Linear { from, to: target, rate: 1000.0 * (target - from).abs() / ms.to_f32(), start_ns: now_ns, end_ns: ui.sat_add_u64(now_ns, ms * 1_000_000) }
 +}
 
  /// Builds a closed-form spring segment and settle time (seconds) bounded below `MAX_SETTLE`.
  /// Falls back to progressively shorter critically damped segments when the initial envelope does
-@@ -425,6 +450,10 @@
+@@ -425,6 +453,11 @@
              else if now_ns <= start_ns { Pose { x: from, v: 0.0 } }
              else if end_ns < std.u64.MAX && now_ns >= end_ns { Pose { x: to, v: 0.0 } }
              else {
-+                if t.ease {
++                if t.easing != .Linear {
 +                    let part = (now_ns - start_ns).to_f32() / (end_ns - start_ns).to_f32()
-+                    return Pose { x: from + (to - from) * ease(part), v: 0.0 }
++                    let amount = if t.easing == .Glide { curve(part.to_f64(), 0.22, 0.61, 0.36, 1.0).to_f32() } else { ease(part) }
++                    return Pose { x: from + (to - from) * amount, v: 0.0 }
 +                }
                  let elapsed_s: f64 = (now_ns - start_ns).to_f64() / NS_PER_S_F64
                  let diff: f64 = to.to_f64() - from.to_f64()
@@ -115,16 +179,21 @@
      let fade_icon_ix: u64 = 0u64
      let fade_slide_ix: u64 = 0u64
      let hover_ix: u64 = std.u64.MAX
-@@ -466,6 +467,8 @@
+@@ -466,6 +467,13 @@
              r.h = ui.nonneg_f32(l.h + motion.at(id, .OffsetH, t_ns).x)
          }
          push_style_reserved(decl, i, mut shown.style)
++        let anchor = resolve_id_ix(decl, shown.style[i].follow_x, i)
++        if anchor < i {
++            r.x = shown.presented[anchor].x
++            if p_clip.w > 0.0 { r.x = std.num.clamp(r.x, p_clip.x, p_clip.x + std.num.max(0.0, p_clip.w - r.w)) }
++        }
 +        r.x += shown.style[i].offset_x
 +        r.y += shown.style[i].offset_y
          // Transform local offsets (including scroll) around the parent's laid origin.
          // Descendants inherit the composed scale, but their layout remains untouched.
          let parent_scale = if p_node == ui.NO_NODE { 1.0f32 } else { shown.scale_at(p_node.to_u64()) }
-@@ -514,8 +517,8 @@
+@@ -514,8 +522,8 @@
          let snap_fade = shown.style[i].transition is .Snap
          let inherit_ov = false
          let next_fade = if snap_fade { false } else { cur_fade }
@@ -135,7 +204,7 @@
          if p_node != ui.NO_NODE {
              let p_ix = p_node.to_u64()
              if any_overlay && !shown.style[i].overlay && shown.style[p_ix].overlay {
-@@ -551,7 +554,6 @@
+@@ -551,7 +559,6 @@
              }
              if inherit_ov {
                  st[0u64].overlay = true
@@ -143,7 +212,7 @@
              }
              if next_fade != cur_fade { st[0u64].fade_exit = next_fade }
          }
-@@ -562,7 +564,23 @@
+@@ -562,7 +569,23 @@
          if show_focus && alpha > 0.0 && shown.style[i].focus_for == eph.focus {
              shown.focus_anchor = i.to_u32()
          }
@@ -228,7 +297,25 @@
          if track_payload {
              shown.ghost_payload.push(copy_ghost_payload(prev, dst, src_text, src_icon, use_preedit, fslide, mut shown))
          }
-@@ -1093,7 +1115,8 @@
+@@ -1056,7 +1078,7 @@
+     shown.ghost_texts_from = shown.fade_texts.len().to_u32()
+     shown.ghost_icons_from = shown.fade_icons.len().to_u32()
+     shown.ghost_bytes_from = shown.fade_bytes.len().to_u32()
+-    if t.pref is .Instant {
++    if decl.instant || t.pref is .Instant {
+         if t.items.len() > 0 { t.now.fill(decl.id); prune_dead_tracks(decl, shown, live_now, mut t) }
+         return
+     }
+@@ -1076,6 +1098,8 @@
+     let track_payload = has_prev_ghost_payload
+         || (animate && (prev.fade_texts.len() > 0u64 || prev.fade_icons.len() > 0u64 || prev_preedit_live))
+     for j in prev_live..prev.id.len() {
++        // The root may be back with different children (e.g. another dialog).
++        if prev.style[j].exit_ms > 0 && t.now.find(decl.id, prev.style[j].exit_root).is_some() { continue }
+         let back = t.now.find(decl.id, prev.id[j]) is .Some(_)
+         if !back && !t.morph.pending {
+             let slot = j - prev_live
+@@ -1093,7 +1117,8 @@
          for j in 0..prev_live {
              if !prev.style[j].fade_exit { continue }
              let k = prev.kind[j]
@@ -238,7 +325,7 @@
              let id = prev.id[j]
              if t.now.find(decl.id, id) is .Some(_) { continue }
              if ghost_alive(shown, live_now, id) { continue }
-@@ -1119,6 +1142,10 @@
+@@ -1119,6 +1144,10 @@
                  } else { cur_v }
                  let start_v = std.num.min<f32>(std.num.max<f32>(scaled_v, -64.0), 0.0)
                  t.transition(id, ui.Prop.Alpha, ui.motion.Pose { x: start_a, v: start_v }, 0.0, t_ns, exit_transition)
@@ -251,10 +338,12 @@
          }
 --- a/slab/slab.blood
 +++ b/slab/slab.blood
-@@ -433,6 +433,14 @@
+@@ -433,6 +433,16 @@
      fade_enter: bool = false
      /// Opt this node into leaving a fading exit ghost when unmounted. Propagates to descendants unless suppressed by `snap_children` or `transition: .Snap`.
      fade_exit: bool = false
++    /// Align this overlay with an earlier control after its motion is applied.
++    follow_x: ui.Id = ui.NO_KEY
 +    offset_x: f32 = 0.0
 +    offset_y: f32 = 0.0
 +    /// Timed departure of the whole subtree, independent of changes inside it.
@@ -266,17 +355,39 @@
      /// Place direct children at their new positions on the same frame and skip child exit ghosts.
      snap_children: bool = false
      /// Draw keyboard focus around this shape instead of the larger action box.
+@@ -989,6 +999,7 @@
+     surfaces: Vec<ui.engine.SurfaceAt> = []
+     tris: Vec<ui.engine.TriAt> = []
+     keys: Vec<ui.engine.KeyBind>
++    instant: bool = false
+     has_routes: bool = false
+     /// Conservative latch: `true` once any `Style` with `overlay == true` is interned since `clear`.
+     /// Private-tail truncation never clears it; `Decl.clear` resets it to `false`.
+@@ -1171,6 +1182,7 @@
+     d.surfaces.clear()
+     d.tris.clear()
+     d.keys.clear()
++    d.instant = false
+     d.has_routes = false
+     d.has_overlay = false
+     d.sprung.clear()
 --- a/view.blood
 +++ b/view.blood
-@@ -2665,6 +2665,13 @@
+@@ -2665,6 +2665,19 @@
      v.springs.at(scope_id(v).child(name), target, token, v.now_ns)
  }
 
++/// Snap this draw's tracks to their targets and discard outgoing layers.
++pub fn View.instant<Msg>(mut v: ui.View<Msg>) {
++    v.springs.pref = .Instant
++    v.decl.instant = true
++}
++
 +/// As for spring, but with a duration and an explicit first value.
-+pub fn View.tween<Msg>(mut v: ui.View<Msg>, id: ui.Id, initial: f32, target: f32, ms: u64, ease: bool = false) -> f32 {
++pub fn View.tween<Msg>(mut v: ui.View<Msg>, id: ui.Id, initial: f32, target: f32, ms: u64, easing: ui.motion.Easing = .Linear, exit_ms: u64 = 0) -> f32 {
 +    v.memo.recording = .None
 +    v.memo_poisoned = true
-+    v.springs.at(id, target, ui.motion.SWIFT, v.now_ns, .Some((initial, ms, ease)))
++    v.springs.at(id, target, ui.motion.SWIFT, v.now_ns, .Some(ui.engine.Tween { initial, ms, easing, exit_ms }))
 +}
 +
  /// Interpolate the fixed width and/or height of the target node (open container, just-closed

@@ -175,11 +175,11 @@ pub fn button(mut v: ui.View<Msg>, s: State, key: str, label: str, spec: ButtonS
     let (over, lit) = button_frame(spec.look, true, spec.enabled)
     let quiet = spec.look == .Plain && !spec.docked
     let width: f32 = if quiet { 1.0 } else { frame.width }
-    let click = if s.clicked == id { enter(mut v, s, "click-${s.clicks}", 400) } else { 1.0 }
+    let click = if s.clicked == id { enter(mut v, "click-${s.clicks}", 400) } else { 1.0 }
     let scale = 0.94 + 0.06 * std.num.min(click * 400.0 / 130.0, 1.0)
     v.stack(key, ui.Box { w: spec.w, h: .Fixed { pt: spec.h }, style: v.style(ui.Style { scale, clip_children: click < 1.0 }) }, |mut v| {
-        let part = highlight(mut v, s, "hover", hovered, 160)
-        let lit_for = if hovered { enter(mut v, s, "glow", 600) } else { 1.0 }
+        let part = highlight(mut v, "hover", hovered, 160)
+        let lit_for = if hovered { enter(mut v, "glow", 600) } else { 1.0 }
         let glow = if click < 1.0 { 1.0 - click } else { 1.0 - light_curve(lit_for) }
         let edge = v.style(ui.Style { gradient: button_gradient(frame.top, frame.bottom, over.top, over.bottom, part), pad: ui.Insets.all(width) })
         let fill = v.style(ui.Style { gradient: button_gradient(frame.fill_top, frame.fill_bottom, over.fill_top, over.fill_bottom, part), border_w: 1.0, border: .Some(rgb(VOID)) })
@@ -221,7 +221,7 @@ pub fn quiet_icon_button(mut v: ui.View<Msg>, s: State, key: str, name: str, siz
     let id = v.scope_id().child(key)
     let hovered = v.hover_within(id)
     v.stack(key, ui.Box.fixed(w, h), |mut v| {
-        let part = highlight(mut v, s, "hover", hovered, 140)
+        let part = highlight(mut v, "hover", hovered, 140)
         v.col("art", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }, |mut v| changing_icon(mut v, s, "icon", name, size, inks, part))
         hit(mut v, label, move msg)
     })

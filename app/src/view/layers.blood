@@ -82,13 +82,14 @@ fn eased(part: f32) -> f32 {
 
 /// `fit` lines from `first` on, in a frame `h` tall that hides the rest while the list unfolds. The
 /// mouse wheel moves a list that is longer.
-fn option_rows(mut v: ui.View<Msg>, s: State, names: [str], chosen: Option<u64>, w: f32, h: f32, lit_key: Option<u64>, first: u64, fit: u64) {
-    let edge = v.style(ui.Style { gradient: vertical(UMBER, 0x695625), pad: ui.Insets.all(1.0) })
+fn option_rows(mut v: ui.View<Msg>, s: State, names: [str], chosen: Option<u64>, p: Popup, h: f32, first: u64, fit: u64) {
+    let w = p.at.w
+    let edge = v.style(ui.Style { follow_x: p.from, gradient: vertical(UMBER, 0x695625), pad: ui.Insets.all(1.0) })
     v.col("edge", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: edge }, |mut v| {
         v.col("list", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(VOID)), clip_children: true }) }, |mut v| {
             for i in first..first + fit {
                 let id = v.id_at("option", i)
-                let lit = v.hover_within(id) || lit_key == .Some(i)
+                let lit = v.hover_within(id) || p.lit == .Some(i)
                 let row = v.style(ui.Style { bg: .Some(rgb(if lit { SLATE } else { VOID })) })
                 v.stack_at("option", i, ui.Box { w: .Fill, h: .Fixed { pt: OPTION }, style: row }, |mut v| {
                     rule(mut v, "line", rgb(0x1F2123))
@@ -125,7 +126,7 @@ fn options(mut v: ui.View<Msg>, s: State, names: [str], chosen: Option<u64>, p: 
     let h = if p.grown < 1.0 { whole * eased(p.grown) } else { whole }
     let y = if down { from.y + from.h } else { from.y - h }
     list_keys(mut v, p, names.len(), chosen ?? 0, first, fit)
-    at(mut v, "place", from.x, y, |mut v| option_rows(mut v, s, names, chosen, from.w, h, p.lit, first, fit))
+    at(mut v, "place", from.x, y, |mut v| option_rows(mut v, s, names, chosen, p, h, first, fit))
 }
 
 /// The style of a button that shows nothing itself, not even its name.
@@ -203,7 +204,7 @@ fn tip(mut v: ui.View<Msg>, s: State, t: Tip, size: ui.Size) {
     let middle = t.at.x + t.at.w / 2.0
     let x = std.num.clamp(middle - w / 2.0, 8.0, std.num.max(size.w - w - 8.0, 8.0))
     let over = t.at.y >= rows * 18.0 + 44.0
-    let layer = v.style(ui.Style { overlay: true, blocks_input: false, opacity: enter(mut v, s, "tip-fade", 160) })
+    let layer = v.style(ui.Style { overlay: true, blocks_input: false, opacity: enter(mut v, "tip-fade", 160) })
     let place = if over { ui.Insets { left: x, top: 0.0, right: 0.0, bottom: size.h - t.at.y + 12.0 } } else { ui.Insets { left: x, top: t.at.y + t.at.h + 12.0, right: 0.0, bottom: 0.0 } }
     v.stack("tip", ui.Box { w: .Fill, h: .Fill, style: layer }, |mut v| {
         v.col("place", ui.Box { w: .Fill, h: .Fill, justify: if over { .End } else { .Start }, pad: place }, |mut v| {
@@ -252,7 +253,7 @@ pub fn rail(mut v: ui.View<Msg>, s: State, key: str, top: bool) {
 
 /// The messages and the update banner, in a corner.
 fn notices(mut v: ui.View<Msg>, s: State, size: ui.Size, left: bool) {
-    let banner = !s.update.key().is_empty() && !s.update_closed.contains(s.update.key())
+    let banner = !s.update.key().is_empty()
     if s.toasts.is_empty() && !banner { return }
     let w = std.num.min(400.0, size.w - 40.0)
     let layer = v.style(ui.Style { overlay: true, blocks_input: false })
@@ -288,7 +289,8 @@ fn toast_box(mut v: ui.View<Msg>, s: State, t: Toast, most: f32) {
     let body_w = v.measure_text(t.body, ui.Font.sized(12.0, BODY))
     let count_w: f32 = if t.count > 1 { 34.0 } else { 0.0 }
     let w = std.num.min(std.num.max(title_w, body_w) + 91.0 + count_w, most)
-    framed(mut v, s, "toast-${t.id}", w, fade(mut v, s, "notice-${t.id}", 200), |mut v| toast_body(mut v, s, t))
+    notice(mut v, s, "toast-${t.id}", w, t.closing, |mut v| toast_body(mut v, s, t))
+    if t.closing { return }
     // Read at leisure: it stays while the pointer is on it.
     let (id, held) = (t.id, t.held)
     v.on_input({ move e => match e.kind {
@@ -304,7 +306,17 @@ fn megabytes(words: la.Words, bytes: u64) -> str {
     "${tenths / 10}${if words.lang == .En || words.lang.chinese() { "." } else { "," }}${tenths % 10}"
 }
 
-fn update_banner(mut v: ui.View<Msg>, s: State, w: f32) { framed(mut v, s, "update", w, fade(mut v, s, "banner", 200), |mut v| update_body(mut v, s, w)) }
+/// Keep a closing notice in the stack, without input, until it is invisible.
+fn notice(mut v: ui.View<Msg>, s: State, key: str, w: f32, closing: bool, body: |mut ui.View<Msg>| -> ()) {
+    let opacity = v.tween(v.scope_id().child(key), 0.0, if closing { 0.0 } else { 1.0 }, NOTICE_MS)
+    if closing && opacity == 0.0 { return }
+    framed(mut v, s, key, w, ui.Style { opacity: interactive(opacity) }, body)
+    if closing { v.describe(ui.DISABLED, "") }
+}
+
+fn update_banner(mut v: ui.View<Msg>, s: State, w: f32) {
+    notice(mut v, s, "update", w, s.update_closed.contains(s.update.key()), |mut v| update_body(mut v, s, w))
+}
 
 fn update_body(mut v: ui.View<Msg>, s: State, w: f32) {
     let u = s.update.clone()
