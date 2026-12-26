@@ -1,0 +1,466 @@
+--- a/win/d3d12_win.c
++++ b/win/d3d12_win.c
+@@ -32,6 +32,8 @@
+ #include <d3d12.h>
+ #include "blur_vs.h"
+ #include "blur_ps.h"
++#include "glyph_vs.h"
++#include "glyph_fs.h"
+ #include <dxgi1_6.h>
+ #include <math.h>
+ #include <stdio.h>
+@@ -145,7 +147,7 @@ static ID3D12PipelineState *make_pso(
+     ID3D12Device *dev, ID3D12RootSignature *rs,
+     const uint8_t *vs, size_t vs_len,
+     const uint8_t *ps, size_t ps_len,
+-    bool vibrancy_blend
++    bool vibrancy_blend, bool second_source
+ ) {
+     D3D12_GRAPHICS_PIPELINE_STATE_DESC d;
+     memset(&d, 0, sizeof(d));
+@@ -158,10 +160,10 @@ static ID3D12PipelineState *make_pso(
+     rt->BlendEnable = TRUE;
+     rt->LogicOpEnable = FALSE;
+     rt->SrcBlend = vibrancy_blend ? D3D12_BLEND_ZERO : D3D12_BLEND_ONE;
+-    rt->DestBlend = D3D12_BLEND_INV_SRC_ALPHA;
++    rt->DestBlend = second_source ? D3D12_BLEND_INV_SRC1_COLOR : D3D12_BLEND_INV_SRC_ALPHA;
+     rt->BlendOp = D3D12_BLEND_OP_ADD;
+     rt->SrcBlendAlpha = vibrancy_blend ? D3D12_BLEND_ZERO : D3D12_BLEND_ONE;
+-    rt->DestBlendAlpha = D3D12_BLEND_INV_SRC_ALPHA;
++    rt->DestBlendAlpha = second_source ? D3D12_BLEND_INV_SRC1_ALPHA : D3D12_BLEND_INV_SRC_ALPHA;
+     rt->BlendOpAlpha = D3D12_BLEND_OP_ADD;
+     rt->LogicOp = D3D12_LOGIC_OP_NOOP;
+     rt->RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
+@@ -284,13 +286,13 @@ static bool shared_create_pipelines(UiWinShared *s) {
+     COM_RELEASE(blob);
+     if (FAILED(hr) || !s->root_sig) return false;
+ 
+-    s->quad_pso     = make_pso(s->device, s->root_sig, ui_dxil_quad_vs, sizeof(ui_dxil_quad_vs), ui_dxil_quad_fs, sizeof(ui_dxil_quad_fs), false);
+-    s->vibrancy_pso = make_pso(s->device, s->root_sig, ui_dxil_quad_vs, sizeof(ui_dxil_quad_vs), ui_dxil_vibrancy_fs, sizeof(ui_dxil_vibrancy_fs), true);
+-    s->tri_pso      = make_pso(s->device, s->root_sig, ui_dxil_tri_vs, sizeof(ui_dxil_tri_vs), ui_dxil_tri_fs, sizeof(ui_dxil_tri_fs), false);
+-    s->glyph_pso    = make_pso(s->device, s->root_sig, ui_dxil_glyph_vs, sizeof(ui_dxil_glyph_vs), ui_dxil_glyph_fs, sizeof(ui_dxil_glyph_fs), false);
+-    s->stroke_pso   = make_pso(s->device, s->root_sig, ui_dxil_stroke_vs, sizeof(ui_dxil_stroke_vs), ui_dxil_stroke_fs, sizeof(ui_dxil_stroke_fs), false);
+-    s->image_pso    = make_pso(s->device, s->root_sig, ui_dxil_image_vs, sizeof(ui_dxil_image_vs), ui_dxil_image_fs, sizeof(ui_dxil_image_fs), false);
+-    s->blur_pso = make_pso(s->device, s->root_sig, blur_vs, sizeof(blur_vs), blur_ps, sizeof(blur_ps), false);
++    s->quad_pso     = make_pso(s->device, s->root_sig, ui_dxil_quad_vs, sizeof(ui_dxil_quad_vs), ui_dxil_quad_fs, sizeof(ui_dxil_quad_fs), false, false);
++    s->vibrancy_pso = make_pso(s->device, s->root_sig, ui_dxil_quad_vs, sizeof(ui_dxil_quad_vs), ui_dxil_vibrancy_fs, sizeof(ui_dxil_vibrancy_fs), true, false);
++    s->tri_pso      = make_pso(s->device, s->root_sig, ui_dxil_tri_vs, sizeof(ui_dxil_tri_vs), ui_dxil_tri_fs, sizeof(ui_dxil_tri_fs), false, false);
++    s->glyph_pso    = make_pso(s->device, s->root_sig, glyph_vs, sizeof(glyph_vs), glyph_fs, sizeof(glyph_fs), false, true);
++    s->stroke_pso   = make_pso(s->device, s->root_sig, ui_dxil_stroke_vs, sizeof(ui_dxil_stroke_vs), ui_dxil_stroke_fs, sizeof(ui_dxil_stroke_fs), false, false);
++    s->image_pso    = make_pso(s->device, s->root_sig, ui_dxil_image_vs, sizeof(ui_dxil_image_vs), ui_dxil_image_fs, sizeof(ui_dxil_image_fs), false, false);
++    s->blur_pso = make_pso(s->device, s->root_sig, blur_vs, sizeof(blur_vs), blur_ps, sizeof(blur_ps), false, false);
+     return s->blur_pso && s->quad_pso && s->vibrancy_pso && s->tri_pso && s->glyph_pso && s->stroke_pso && s->image_pso;
+ }
+ 
+@@ -1616,6 +1618,28 @@ static bool find_changes(
+     return known;
+ }
+ 
++static bool covers_page(const UiGpu *g, blood_f32x4 r) {
++    return r[0] <= 0.0f && r[1] <= 0.0f && r[0] + r[2] >= (float)g->width_pt && r[1] + r[3] >= (float)g->height_pt;
++}
++
++// Whether the page's own background, among its first quads, hides what is behind the window.
++static bool opaque_page(const UiGpu *g, uint32_t base_q, uint32_t quad_count) {
++    bool opaque = g->surf.kind != UI_WIN_SURFACE_DCOMP;
++    for (uint32_t i = 0u; i < quad_count; i++) {
++        const QuadInst *q = &g->quads[i];
++        if (q->kind == 1u) return false; // a hole for the blurred desktop
++        if (opaque || i >= base_q || q->kind != 0u || ui_draw_band(q->flags) != 0u || !covers_page(g, q->rect)) continue;
++        blood_f32x4 clip = q->clip;
++        if ((q->flags & 32u) != 0u) clip = g->clips[q->flags >> 16u].rect;
++        bool clipped = clip[0] != 0.0f || clip[1] != 0.0f || clip[2] != 0.0f || clip[3] != 0.0f;
++        uint16_t radii[4], fill[4];
++        memcpy(radii, &q->radii, sizeof(radii));
++        memcpy(fill, &q->fill, sizeof(fill));
++        opaque = fill[3] == 0x3C00u && (radii[0] | radii[1] | radii[2] | radii[3]) == 0u && (!clipped || covers_page(g, clip));
++    }
++    return opaque;
++}
++
+ // Only the shade requests frost. Sample the finished page before drawing any
+ // overlays, so the controls and text in the dialog itself stay sharp.
+ static bool prepare_blur(UiGpu *g) {
+@@ -1799,6 +1823,8 @@ uint64_t ui_gpu_render(
+     if (ov_s_max > ov_max_band) ov_max_band = ov_s_max;
+     if (ov_r_max > ov_max_band) ov_max_band = ov_r_max;
+ 
++    ui_text_use_cleartype(g->text, g->surf.hwnd, opaque_page(g, base_q, qn));
++
+     // 6. Shape DirectWrite text runs into base + overlay glyphs (ascending by band when banded).
+     uint32_t cn = fb_cn;
+     UiGlyphBand base_g_bands[UI_MAX_DRAW_BAND + 1u];
+@@ -1976,8 +2002,13 @@ uint64_t ui_gpu_render(
+     ID3D12GraphicsCommandList_OMSetRenderTargets(g->cmd, 1u, &rtv, FALSE, NULL);
+     ID3D12GraphicsCommandList_ClearRenderTargetView(g->cmd, rtv, clear_rgba, 1u, &scissor);
+ 
++    // The target is a whole number of pixels, the page not always (810 points at 125%). Stretching one
++    // to the other would draw glyphs off the pixel grid. The margin covers a last half pixel.
+     D3D12_VIEWPORT vp = { 0.0f, 0.0f, (float)g->px_w, (float)g->px_h, 0.0f, 1.0f };
+-    ID3D12GraphicsCommandList_RSSetViewports(g->cmd, 1u, &vp);
++    D3D12_VIEWPORT page = vp;
++    page.Width = (float)g->width_pt * g->scale + 0.01f;
++    page.Height = (float)g->height_pt * g->scale + 0.01f;
++    ID3D12GraphicsCommandList_RSSetViewports(g->cmd, 1u, &page);
+     ID3D12GraphicsCommandList_RSSetScissorRects(g->cmd, 1u, &scissor);
+     ID3D12GraphicsCommandList_IASetPrimitiveTopology(g->cmd, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+ 
+@@ -1996,7 +2027,10 @@ uint64_t ui_gpu_render(
+         base_g + ov_g, base_ig, base_ig_bands, base_ig_band_n,
+         0u, base_g, base_g_bands, base_g_band_n, cn
+     );
+-    if (frost > 0 && prepare_blur(g)) blur_page(g, rt_res, rtv, vp, frost, top);
++    if (frost > 0 && prepare_blur(g)) {
++        blur_page(g, rt_res, rtv, vp, frost, top);
++        ID3D12GraphicsCommandList_RSSetViewports(g->cmd, 1u, &page);
++    }
+     draw_layer(
+         g, g->cmd, ov_max_band, ov_mask,
+         base_q, ov_q, base_t, ov_t, base_i, ov_i, s_src, base_s, ov_s,
+--- a/win/dwrite_c.h
++++ b/win/dwrite_c.h
+@@ -365,6 +365,17 @@ typedef struct IDWriteFontFallbackVtbl {
+ } IDWriteFontFallbackVtbl;
+ struct IDWriteFontFallback { const IDWriteFontFallbackVtbl *lpVtbl; };
+ 
++// IDWriteRenderingParams (GetPixelGeometry = slot 6): 0 flat, 1 RGB, 2 BGR.
++typedef struct IDWriteRenderingParams IDWriteRenderingParams;
++typedef struct IDWriteRenderingParamsVtbl {
++    DW_IUNKNOWN_VTBL(IDWriteRenderingParams);
++    FLOAT (STDMETHODCALLTYPE *GetGamma)(IDWriteRenderingParams *This);                                 // 3
++    FLOAT (STDMETHODCALLTYPE *GetEnhancedContrast)(IDWriteRenderingParams *This);                      // 4
++    FLOAT (STDMETHODCALLTYPE *GetClearTypeLevel)(IDWriteRenderingParams *This);                        // 5
++    INT32 (STDMETHODCALLTYPE *GetPixelGeometry)(IDWriteRenderingParams *This);                         // 6
++} IDWriteRenderingParamsVtbl;
++struct IDWriteRenderingParams { const IDWriteRenderingParamsVtbl *lpVtbl; };
++
+ // IDWriteFactory3 (all called slots empirically verified against Windows SDK 10.0.26100.0).
+ typedef struct IDWriteFactory3Vtbl {
+     DW_IUNKNOWN_VTBL(IDWriteFactory3);
+@@ -376,7 +387,7 @@ typedef struct IDWriteFactory3Vtbl {
+     void   *slot08_CreateCustomFontFileReference;                                                      // 8
+     void   *slot09_CreateFontFace;                                                                     // 9
+     void   *slot10_CreateRenderingParams;                                                              // 10
+-    void   *slot11_CreateMonitorRenderingParams;                                                       // 11
++    HRESULT (STDMETHODCALLTYPE *CreateMonitorRenderingParams)(IDWriteFactory3 *This, HMONITOR monitor, IDWriteRenderingParams **out); // 11
+     void   *slot12_CreateCustomRenderingParams;                                                        // 12
+     void   *slot13_RegisterFontFileLoader;                                                             // 13
+     void   *slot14_UnregisterFontFileLoader;                                                           // 14
+--- a/win/shaders.hlsl
++++ b/win/shaders.hlsl
+@@ -5,8 +5,9 @@
+ //   2-stop linear gradient, vibrancy hole-punch, Jimenez dither.
+ // - Instanced 64-byte TriInst: analytical edge-AA Gouraud-shaded triangles with
+ //   optional sharp shared edges and per-instance clip rects.
+-// - Instanced 32-byte GlyphInst: DirectWrite grayscale R8 4-subpixel-bin atlas with
+-//   fractional TextRun.shift coverage interpolation and linear-premultiplied blend.
++// - Instanced 32-byte GlyphInst: DirectWrite R8 4-subpixel-bin atlas, grayscale with
++//   fractional TextRun.shift coverage interpolation or ClearType with three texels a pixel,
++//   and dual-source linear-premultiplied blend.
+ // - Instanced 64-byte StrokeInst: quadratic Bezier and circle-arc distance fields,
+ //   arc-length window with feathered tail, dashes, and round caps.
+ // - Instanced 64-byte ImageInst: uploaded RGBA8 sRGB or external texture stretched
+@@ -514,6 +515,12 @@ struct GlyphVOut {
+     float2 cell : TEXCOORD4;
+     nointerpolation float2 frac_px : TEXCOORD5;
+     nointerpolation float2 size    : TEXCOORD6;
++    nointerpolation uint   lcd     : TEXCOORD7;
++};
++
++struct GlyphOut {
++    float4 color : SV_Target0;
++    float4 cover : SV_Target1; // How much of each channel below is hidden.
+ };
+ 
+ GlyphVOut glyph_vs(uint vid : SV_VertexID, uint inst_id : SV_InstanceID) {
+@@ -526,6 +533,8 @@ GlyphVOut glyph_vs(uint vid : SV_VertexID, uint inst_id : SV_InstanceID) {
+     float2 sz = unpack_f16x2(g.size);
+     float2 uvs = unpack_f16x2(g.uv_size);
+     GlyphVOut outv;
++    outv.lcd = uvs.x < 0.0 ? 1u : 0u;
++    uvs.x = abs(uvs.x);
+     outv.cell = o * sz + o * grow;
+     outv.pt = (px0 + outv.cell) / max(scale, 1e-4);
+     outv.pos = to_ndc(outv.pt);
+@@ -565,7 +574,7 @@ float txb_text_coverage(float cov, float luminance, uint pol) {
+     return lerp(txb_srgb_cov(a, ink_lin, ink_srgb, 0.94), txb_srgb_cov(a, ink_lin, ink_srgb, 0.06), t);
+ }
+ 
+-float4 glyph_fs(GlyphVOut inp) : SV_Target0 {
++GlyphOut glyph_fs(GlyphVOut inp) {
+     float coverage_scale = 1.0;
+     uint pol = inp.clip_ix >> 30u;
+     uint slot = inp.clip_ix & 0xFFFFu;
+@@ -582,6 +591,26 @@ float4 glyph_fs(GlyphVOut inp) : SV_Target0 {
+         }
+     }
+     float cov = atlas.SampleLevel(atlas_samp, inp.uv, 0.0).r;
++    GlyphOut outp;
++    if (inp.lcd != 0u) {
++        uint tw, th;
++        atlas.GetDimensions(tw, th);
++        float2 next = float2(1.0 / max((float)tw, 1.0), 0.0);
++        float3 cov3 = float3(
++            atlas.SampleLevel(atlas_samp, inp.uv - next, 0.0).r, cov,
++            atlas.SampleLevel(atlas_samp, inp.uv + next, 0.0).r
++        );
++        float3 ink = inp.color.rgb / max(inp.color.a, 1e-6);
++        cov3 = float3(
++            txb_text_coverage(cov3.r, ink.r, pol), txb_text_coverage(cov3.g, ink.g, pol),
++            txb_text_coverage(cov3.b, ink.b, pol)
++        ) * coverage_scale;
++        float most = max(cov3.r, max(cov3.g, cov3.b));
++        if (most <= 0.002) { discard; }
++        outp.color = inp.color * float4(cov3, most);
++        outp.cover = inp.color.a * float4(cov3, most);
++        return outp;
++    }
+     if (inp.frac_px.x > 0.0 || inp.frac_px.y > 0.0) {
+         uint aw, ah;
+         atlas.GetDimensions(aw, ah);
+@@ -601,7 +630,9 @@ float4 glyph_fs(GlyphVOut inp) : SV_Target0 {
+     float luminance = saturate(dot(lin.rgb / alpha, float3(0.2126, 0.7152, 0.0722)));
+     float boosted = txb_text_coverage(cov, luminance, pol) * coverage_scale;
+     if (boosted <= 0.002) { discard; }
+-    return lin * boosted;
++    outp.color = lin * boosted;
++    outp.cover = outp.color.aaaa;
++    return outp;
+ }
+ 
+ // -----------------------------------------------------------------------------
+--- a/win/text_win.c
++++ b/win/text_win.c
+@@ -2,7 +2,8 @@
+ // - IDWriteFactory3::CreateGlyphRunAnalysis with DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC,
+ //   DWRITE_GRID_FIT_MODE_ENABLED, DWRITE_TEXT_ANTIALIAS_MODE_GRAYSCALE, and
+ //   CreateAlphaTexture(DWRITE_TEXTURE_ALIASED_1x1) feeding a 2048x2048 R8 shelf atlas
+-//   with 4 quarter-pixel horizontal subbins (subbin * 0.25f).
++//   with 4 quarter-pixel horizontal subbins (subbin * 0.25f). Where Windows uses ClearType, text
++//   resting on the pixel grid takes DWRITE_TEXTURE_CLEARTYPE_3x1 instead: three texels a pixel.
+ // - 1:1 logical pixel sizing: fontEmSize = (size_milli / 16.0f) * scale, pixelsPerDip = 1.0f
+ //   (never scaled by 96/72).
+ // - UTF-16 IDWriteFontFallback::MapCharacters (Segoe UI / Cascadia Mono / Consolas + custom
+@@ -129,7 +130,10 @@ struct UiText {
+     uint16_t               next_face_id;
+     GlyphEntry             glyphs[GLYPH_CAP];
+     uint8_t               *atlas;
+-    uint8_t               *scratch; // GLYPH_MAX_PX * GLYPH_MAX_PX
++    uint8_t               *scratch; // GLYPH_MAX_PX * GLYPH_MAX_PX * 3
++    HMONITOR               lcd_monitor;
++    uint32_t               lcd_geometry; // of lcd_monitor
++    uint32_t               lcd; // 0 grey, 1 red first, 2 blue first
+     uint32_t               shelf_x, shelf_y, shelf_h;
+     uint32_t               dirty_y0, dirty_y1;
+     bool                   atlas_full;
+@@ -684,7 +688,7 @@ UiText *ui_text_create(float scale) {
+     UiText *t = calloc(1, sizeof(UiText));
+     if (!t) return NULL;
+     t->atlas = calloc((size_t)UI_ATLAS_DIM * UI_ATLAS_DIM, 1u);
+-    t->scratch = calloc((size_t)GLYPH_MAX_PX * GLYPH_MAX_PX, 1u);
++    t->scratch = calloc((size_t)GLYPH_MAX_PX * GLYPH_MAX_PX * 3u, 1u);
+     t->sc_entries = calloc(SHAPE_CACHE_SLOTS, sizeof(ShapeCacheEntry));
+     t->sc_glyphs = malloc((size_t)SHAPE_CACHE_GLYPH_CAP * sizeof(ShapedGlyph));
+     t->sc_text = malloc(SHAPE_CACHE_TEXT_CAP);
+@@ -792,6 +796,28 @@ void ui_text_destroy(UiText *t) {
+     free(t);
+ }
+ 
++void ui_text_use_cleartype(UiText *t, void *hwnd, bool opaque) {
++    if (!t) return;
++    t->lcd = 0u;
++    BOOL smooth = FALSE;
++    UINT kind = 0u;
++    if (!opaque || !SystemParametersInfoW(SPI_GETFONTSMOOTHING, 0u, &smooth, 0u) || !smooth
++        || !SystemParametersInfoW(SPI_GETFONTSMOOTHINGTYPE, 0u, &kind, 0u) || kind != FE_FONTSMOOTHINGCLEARTYPE) return;
++    HMONITOR monitor = hwnd ? MonitorFromWindow((HWND)hwnd, MONITOR_DEFAULTTONEAREST) : MonitorFromPoint((POINT){ 0, 0 }, MONITOR_DEFAULTTOPRIMARY);
++    MONITORINFO info = { .cbSize = sizeof(info) };
++    // The stripes of a screen turned on its side lie across the text.
++    if (!GetMonitorInfoW(monitor, &info)
++        || info.rcMonitor.bottom - info.rcMonitor.top > info.rcMonitor.right - info.rcMonitor.left) return;
++    if (monitor != t->lcd_monitor) {
++        IDWriteRenderingParams *params = NULL;
++        if (FAILED(t->factory->lpVtbl->CreateMonitorRenderingParams(t->factory, monitor, &params)) || !params) return;
++        t->lcd_geometry = params->lpVtbl->GetClearTypeLevel(params) > 0.0f ? (uint32_t)params->lpVtbl->GetPixelGeometry(params) : 0u;
++        t->lcd_monitor = monitor;
++        DW_RELEASE(params);
++    }
++    t->lcd = t->lcd_geometry;
++}
++
+ void ui_text_set_scale(UiText *t, float scale) {
+     if (!t || !isfinite(scale) || scale < 0.5f || scale == t->scale) return;
+     t->scale = scale;
+@@ -869,12 +895,12 @@ bool ui_text_register_face(UiText *t, uint32_t face, const uint8_t *spec, uint64
+ }
+ 
+ // -----------------------------------------------------------------------------
+-// DirectWrite Grayscale 1x1 R8 glyph rasterization (4 horizontal subbins)
++// DirectWrite R8 glyph rasterization, grey 1x1 or ClearType 3x1 (4 horizontal subbins)
+ // -----------------------------------------------------------------------------
+-static const GlyphEntry *raster_glyph(UiText *t, IDWriteFontFace *face, uint16_t face_id, uint32_t em_q4, uint16_t gid, uint32_t subbin) {
++static const GlyphEntry *raster_glyph(UiText *t, IDWriteFontFace *face, uint16_t face_id, uint32_t em_q4, uint16_t gid, uint32_t subbin, uint32_t lcd) {
+     if (!t || !face || face_id == 0u) return NULL;
+-    // Key layout (64 bits): face_id (14) | em_q4 (16) | gid (16) | subbin (2) = 48 bits unique.
+-    uint64_t key = ((uint64_t)face_id << 34) | ((uint64_t)(em_q4 & 0xFFFFu) << 18) |
++    // Key layout (64 bits): lcd (2) | face_id (14) | em_q4 (16) | gid (16) | subbin (2) = 50 bits unique.
++    uint64_t key = ((uint64_t)lcd << 48) | ((uint64_t)face_id << 34) | ((uint64_t)(em_q4 & 0xFFFFu) << 18) |
+                    ((uint64_t)gid << 2) | (uint64_t)(subbin & 3u);
+     uint32_t home = (uint32_t)((key * 0x9E3779B97F4A7C15uLL) >> (64u - GLYPH_BITS));
+     uint32_t ix = GLYPH_CAP;
+@@ -912,7 +938,7 @@ static const GlyphEntry *raster_glyph(UiText *t, IDWriteFontFace *face, uint16_t
+         DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC,
+         DWRITE_MEASURING_MODE_NATURAL,
+         DWRITE_GRID_FIT_MODE_ENABLED,
+-        DWRITE_TEXT_ANTIALIAS_MODE_GRAYSCALE,
++        lcd ? DWRITE_TEXT_ANTIALIAS_MODE_CLEARTYPE : DWRITE_TEXT_ANTIALIAS_MODE_GRAYSCALE,
+         (FLOAT)(subbin & 3u) * 0.25f,
+         0.0f,
+         &analysis
+@@ -923,7 +949,8 @@ static const GlyphEntry *raster_glyph(UiText *t, IDWriteFontFace *face, uint16_t
+     }
+ 
+     RECT bounds = { 0, 0, 0, 0 };
+-    hr = analysis->lpVtbl->GetAlphaTextureBounds(analysis, DWRITE_TEXTURE_ALIASED_1x1, &bounds);
++    DWRITE_TEXTURE_TYPE texels = lcd ? DWRITE_TEXTURE_CLEARTYPE_3x1 : DWRITE_TEXTURE_ALIASED_1x1;
++    hr = analysis->lpVtbl->GetAlphaTextureBounds(analysis, texels, &bounds);
+     int32_t bw = bounds.right - bounds.left;
+     int32_t bh = bounds.bottom - bounds.top;
+     if (FAILED(hr) || bw <= 0 || bh <= 0 || (uint32_t)bw > GLYPH_MAX_PX || (uint32_t)bh > GLYPH_MAX_PX) {
+@@ -933,14 +960,23 @@ static const GlyphEntry *raster_glyph(UiText *t, IDWriteFontFace *face, uint16_t
+     }
+     uint32_t gw = (uint32_t)bw;
+     uint32_t gh = (uint32_t)bh;
+-    hr = analysis->lpVtbl->CreateAlphaTexture(analysis, DWRITE_TEXTURE_ALIASED_1x1, &bounds, t->scratch, gw * gh);
++    uint32_t tw = lcd ? gw * 3u : gw; // in the atlas
++    hr = analysis->lpVtbl->CreateAlphaTexture(analysis, texels, &bounds, t->scratch, tw * gh);
+     DW_RELEASE(analysis);
+     if (FAILED(hr)) {
+         *e = (GlyphEntry){ .key = key, .used = true };
+         return e;
+     }
+ 
+-    if (t->shelf_x + gw + 1u >= UI_ATLAS_DIM) {
++    if (lcd == 2u) {
++        for (uint32_t i = 0u; i < tw * gh; i += 3u) {
++            uint8_t red = t->scratch[i];
++            t->scratch[i] = t->scratch[i + 2u];
++            t->scratch[i + 2u] = red;
++        }
++    }
++
++    if (t->shelf_x + tw + 1u >= UI_ATLAS_DIM) {
+         t->shelf_x = 1u;
+         t->shelf_y += t->shelf_h + 1u;
+         t->shelf_h = 0u;
+@@ -951,9 +987,9 @@ static const GlyphEntry *raster_glyph(UiText *t, IDWriteFontFace *face, uint16_t
+     }
+     uint32_t ax = t->shelf_x, ay = t->shelf_y;
+     for (uint32_t r = 0u; r < gh; r++) {
+-        memcpy(t->atlas + (size_t)(ay + r) * UI_ATLAS_DIM + ax, t->scratch + (size_t)r * gw, gw);
++        memcpy(t->atlas + (size_t)(ay + r) * UI_ATLAS_DIM + ax, t->scratch + (size_t)r * tw, tw);
+     }
+-    t->shelf_x += gw + 1u;
++    t->shelf_x += tw + 1u;
+     if (gh > t->shelf_h) t->shelf_h = gh;
+     if (ay < t->dirty_y0) t->dirty_y0 = ay;
+     if (ay + gh > t->dirty_y1) t->dirty_y1 = ay + gh;
+@@ -1407,13 +1443,14 @@ typedef struct EmitCtx {
+     uint32_t    n;
+     uint32_t    cap;
+     float       shift_x, shift_y, loose, zoom, zoom_y;
++    uint32_t    lcd;
+ } EmitCtx;
+ 
+ static void emit_glyph(UiText *t, EmitCtx *em, IDWriteFontFace *face, uint16_t face_id, uint32_t em_q4, uint16_t gid, float gx, float base_px, float dy) {
+     if (em->n >= em->cap || !isfinite(gx) || !isfinite(base_px) || !isfinite(dy)) return;
+     float fl = floorf(gx);
+     uint32_t subbin = (uint32_t)floorf((gx - fl) * 4.0f) & 3u;
+-    const GlyphEntry *e = raster_glyph(t, face, face_id, em_q4, gid, subbin);
++    const GlyphEntry *e = raster_glyph(t, face, face_id, em_q4, gid, subbin, em->lcd);
+     if (!e || e->w == 0u || e->h == 0u) return;
+     float inv = 1.0f / (float)UI_ATLAS_DIM;
+     GlyphInst *g = &em->out[em->n++];
+@@ -1431,7 +1468,8 @@ static void emit_glyph(UiText *t, EmitCtx *em, IDWriteFontFace *face, uint16_t f
+     g->color = em->color;
+     g->size = ui_f16x2(e->w * em->zoom, e->h * em->zoom_y);
+     g->uv_pos = ui_f16x2((float)e->x * inv, (float)e->y * inv);
+-    g->uv_size = ui_f16x2((float)e->w * inv, (float)e->h * inv);
++    // A negative width tells the shader that the glyph has three texels a pixel.
++    g->uv_size = ui_f16x2((float)e->w * (em->lcd ? -3.0f : 1.0f) * inv, (float)e->h * inv);
+     g->clip_ix = em->clip_ix;
+ }
+ 
+@@ -1728,6 +1766,8 @@ static uint32_t text_shape_impl(
+             em.shift_x /= em.zoom;
+             em.shift_y /= em.zoom_y;
+         }
++        // Between two pixels, or at another size, a glyph is resampled: its colours would smear.
++        em.lcd = em.loose == 0.0f && em.shift_x == floorf(em.shift_x) && em.shift_y == floorf(em.shift_y) ? t->lcd : 0u;
+         float size_pt = (float)tr->size_milli / 16.0f;
+         if (!(size_pt > 0.0f) || !isfinite(size_pt)) continue;
+         if (size_pt < 6.0f) size_pt = 6.0f;
+--- a/win/ui_win.h
++++ b/win/ui_win.h
+@@ -92,6 +92,9 @@ UiText        *ui_text_create(float scale);
+ void           ui_text_destroy(UiText *t);
+ void           ui_text_set_scale(UiText *t, float scale);
+ void           ui_text_begin_frame(UiText *t);
++// ClearType for the coming frame, where Windows uses it on this window's screen. Colour fringes
++// need an opaque page below: text over a transparent window stays grey.
++void           ui_text_use_cleartype(UiText *t, void *hwnd, bool opaque);
+ bool           ui_text_register_face(UiText *t, uint32_t face, const uint8_t *spec, uint64_t spec_len, uint32_t weight);
+ bool           ui_text_has_icon_face(const UiText *t);
+ // Returns DWRITE_FONT_STYLE (0 normal, 1 oblique, 2 italic) for a registered slot, or UINT32_MAX if unset.
+--- a/window/core.blood
++++ b/window/core.blood
+@@ -148,6 +148,7 @@ pub struct PendingSubmit {
+ priv struct RunMotion {
+     x: f32 = 0.0
+     y: f32 = 0.0
++    byte_off: u32 = 0u32
+     byte_len: u32 = 0u32
+     size_milli: u16 = 0u16
+     face: u8 = 0u8
+@@ -181,6 +182,8 @@ pub struct ShellCore {
+     last_surfaces: Vec<ui.engine.SurfacePlacement> = []
+     /// Previous onscreen `TextRun` positions used to auto-loosen moving runs during active frames.
+     priv last_runs: Vec<RunMotion> = []
++    /// `last_runs` as it was, while a frame with more or fewer runs is compared with it.
++    priv old_runs: Vec<RunMotion> = []
+     /// True after `encode` rebuilds `fb.runs` and before the next onscreen `sync_moving_run_loose`.
+     priv runs_fresh: bool = false
+     /// True when at least one entry in `last_runs` is remembered as auto-loosened for re-presents.
+@@ -415,13 +418,21 @@ pub fn ShellCore.sync_moving_run_loose(mut c: ui.engine.ShellCore, active: bool)
+     if n > prev_len {
+         ui.engine.grow_vec(mut c.last_runs, n)
+     }
++    // Runs that enter or leave the window move the others along this list, but not in the page's text.
++    c.old_runs.clear()
++    if !same_count { for i in 0u64..prev_len { c.old_runs.push(c.last_runs[i]) } }
++    let old: u64 = 0u64
+     let any_auto = false
+     for i in 0u64..n {
+         let r = c.fb.runs[i]
+         let (ax, ay) = run_anchor(r)
+         let sh = std.simd.f32x2.to_array(r.shift)
+-        let prev = if i < prev_len { c.last_runs[i] } else { RunMotion {} }
+-        let same_slot = same_count && prev.byte_len == r.byte_len && prev.size_milli == r.size_milli && prev.face == r.face
++        let prev = RunMotion {}
++        if same_count { prev = c.last_runs[i] } else {
++            while old < prev_len && c.old_runs[old].byte_off < r.byte_off { old += 1u64 }
++            if old < prev_len && c.old_runs[old].byte_off == r.byte_off { prev = c.old_runs[old] }
++        }
++        let same_slot = prev.byte_len == r.byte_len && prev.size_milli == r.size_milli && prev.face == r.face
+         let was_ours = !fresh && same_slot && prev.auto_loose && ax == prev.x && ay == prev.y
+         let moved = same_slot && std.f32.is_finite(ax) && std.f32.is_finite(ay)
+             && std.f32.is_finite(prev.x) && std.f32.is_finite(prev.y)
+@@ -432,7 +443,7 @@ pub fn ShellCore.sync_moving_run_loose(mut c: ui.engine.ShellCore, active: bool)
+             next_auto = true
+         }
+         if next_auto { any_auto = true }
+-        let rec = RunMotion { x: ax, y: ay, byte_len: r.byte_len, size_milli: r.size_milli, face: r.face, auto_loose: next_auto }
++        let rec = RunMotion { x: ax, y: ay, byte_off: r.byte_off, byte_len: r.byte_len, size_milli: r.size_milli, face: r.face, auto_loose: next_auto }
+         if i < prev_len {
+             c.last_runs[i] = rec
+         } else {

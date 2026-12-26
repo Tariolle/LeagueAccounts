@@ -1,0 +1,31 @@
+/// Timed transitions belong to the view. A layer keeps its track through its exit.
+namespace la.view
+
+fn enter(mut v: ui.View<Msg>, key: str, ms: u64) -> f32 {
+    v.tween(v.scope_id().child(key), 0.0, 1.0, ms)
+}
+
+fn change(mut v: ui.View<Msg>, key: str, target: f32, ms: u64) -> f32 {
+    v.tween(v.scope_id().child(key), target, target, ms, .Ease)
+}
+
+fn highlight(mut v: ui.View<Msg>, key: str, on: bool, ms: u64) -> f32 {
+    change(mut v, key, if on { 1.0 } else { 0.0 }, ms)
+}
+
+/// Blood skips fully transparent nodes for focus and hit testing. Keep the
+/// first frame of an interactive fade below one display level but reachable.
+fn interactive(alpha: f32) -> f32 { std.num.max(0.00001, alpha) }
+
+/// The last frame stays visible, without its input handlers, while it leaves.
+fn fade(mut v: ui.View<Msg>, s: State, key: str, ms: u64, ease: bool = false) -> ui.Style {
+    let part = v.tween(v.scope_id().child(key), 0.0, 1.0, ms, if ease { .Ease } else { .Linear }, ms)
+    ui.Style { opacity: interactive(part), fade_exit: !s.still, exit_ms: ms, exit_ease: ease }
+}
+
+fn shake(part: f32) -> f32 {
+    let stops: [f32; 6] = [0.0, -6.0, 6.0, -6.0, 6.0, 0.0]
+    if part >= 1.0 { return 0.0 }
+    let at = (part * 5.0).to_u64()
+    stops[at] + (stops[at + 1] - stops[at]) * ui.motion.ease(part * 5.0 - at.to_f32())
+}

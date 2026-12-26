@@ -32,7 +32,18 @@ pub struct Tip { pub id: ui.Id, pub text: str, pub at: ui.Rect, pub since: u64, 
 @derive(Copy, Eq)
 pub enum ToastKind { Success, Error, Info }
 
-pub struct Toast { pub id: u64, pub kind: ToastKind, pub title: str, pub body: str, pub ends: u64, pub count: u64 = 1, pub held: bool = false }
+const NOTICE_MS: u64 = 200
+
+pub struct Toast {
+    pub id: u64
+    pub kind: ToastKind
+    pub title: str
+    pub body: str
+    pub ends: u64
+    pub count: u64 = 1
+    pub held: bool = false
+    pub closing: bool = false
+}
 
 @derive(Eq)
 pub enum Dialog {
@@ -74,6 +85,7 @@ pub struct Form {
     pub many: str = ""
     pub error: str = ""
     pub missing: bool = false
+    pub attempts: u64 = 0
     pub busy: bool = false
 }
 
@@ -177,6 +189,7 @@ pub enum Work {
 }
 
 pub enum Msg {
+    Clicked { id: ui.Id, action: Msg }
     Nothing
     Tick
     Resized
@@ -235,6 +248,8 @@ pub struct State {
     pub words: la.Words = la.Words.new()
     pub art: Art = Art.new()
     pub accounts: Vec<la.Account> = []
+    /// A deleted account keeps its place on screen only, until its fade ends.
+    pub departing: Vec<(la.Account, u64, u64)> = []
     pub load_failed: bool = false
     pub load_retried: bool = false
     pub save_failed: bool = false
@@ -282,6 +297,9 @@ pub struct State {
     pub last_server: str = "EUW"
     pub last_locale: str = ""
     pub work: Vec<Work> = []
+    pub clicked: ui.Id = ui.NO_KEY
+    pub clicks: u64 = 0
+    pub clicked_at: u64 = 0
 }
 
 pub fn State.say(s: State, key: str) -> str { s.words.say(key) }
@@ -352,6 +370,14 @@ pub fn State.visible(s: State) -> Vec<la.Account> {
     shown
 }
 
+fn State.cards(s: State) -> Vec<la.Account> {
+    let shown = s.visible()
+    for (a, at, _) in s.departing {
+        if s.account(a.key()).is_none() { let _ = try shown.insert(std.num.min(at, shown.len()), a.clone()) }
+    }
+    shown
+}
+
 /// The regions that have accounts, in the usual order.
 pub fn State.servers(s: State) -> Vec<str> {
     let out: Vec<str> = []
@@ -372,16 +398,18 @@ pub fn State.toast(mut s: State, kind: ToastKind, title: str, body: str) {
     let lasts: u64 = if kind == .Error { 5000 } else { 3200 }
     for i in 0..s.toasts.len() {
         if s.toasts[i].kind == kind && s.toasts[i].title == title && s.toasts[i].body == body {
+            s.toasts[i].closing = false
             s.toasts[i].count += 1
             s.toasts[i].ends = s.now + lasts
             return
         }
     }
     s.toast_ids += 1
-    // Two at most: an error replaces routine news first.
+    // Reuse a closing slot first, then replace routine news before an error.
     if s.toasts.len() >= 2 {
         let at: u64 = 0
         for i in 0..s.toasts.len() { if s.toasts[i].kind != .Error { at = i; break } }
+        for i in 0..s.toasts.len() { if s.toasts[i].closing { at = i; break } }
         let _ = try s.toasts.remove(at)
     }
     s.toasts.push(Toast { id: s.toast_ids, kind, title: title.clone(), body: body.clone(), ends: s.now + lasts })
@@ -636,12 +664,12 @@ fn State.submit(mut s: State) {
         if s.adding is .Some(many) && !s.form.busy {
             s.form.error = ""
             if many {
-                if s.form.many.trim().is_empty() { return }
+                if s.form.many.trim().is_empty() { s.form.attempts += 1; return }
                 s.form.busy = true
                 s.work.push(.AddMany)
             } else {
                 s.form.missing = s.form.account_id.trim().is_empty() || s.form.password.trim().is_empty()
-                if s.form.missing { return }
+                if s.form.missing { s.form.attempts += 1; return }
                 s.form.busy = true
                 s.last_server = s.form.server.clone()
                 s.last_locale = s.form.locale.clone()
@@ -724,22 +752,43 @@ fn State.move_selection(mut s: State, by: i64, rows: bool) {
 /// Whether a list or a menu is still opening.
 pub fn State.opening(s: State) -> bool { if s.popup is .Some(p) { p.grown < 1.0 } else { false } }
 
-pub fn State.tick(mut s: State) {
+/// Returns whether a timed change needs the view to be rebuilt.
+pub fn State.tick(mut s: State) -> bool {
+    let count = s.departing.len() + s.toasts.len()
+    let changed = false
     let now = s.now
+    let still = s.still
+    s.departing.retain { entry => !still && entry.2 > now }
+    if s.clicked != ui.NO_KEY {
+        if s.clicked_at == 0 { s.clicked_at = now }
+        if now >= s.clicked_at + 400 || s.still { s.clicked = ui.NO_KEY }
+    }
     if s.popup is .Some(p) && p.grown < 1.0 {
         let since = if p.since == 0 || p.since > now { now } else { p.since }
         let lasts = if p.what is .Menu { .. } { FADES_MS } else { UNFOLDS_MS }
-        s.popup = .Some(Popup { since, grown: std.num.min((now - since).to_f32() / lasts, 1.0), ..p.clone() })
+        s.popup = .Some(Popup { since, grown: if s.still { 1.0 } else { std.num.min((now - since).to_f32() / lasts, 1.0) }, ..p.clone() })
     }
-    let kept: Vec<Toast> = []
-    for t in s.toasts { if t.ends > now || t.held { kept.push(t.clone()) } }
-    if kept.len() != s.toasts.len() { s.toasts = kept }
-    if s.tip is .Some(t) && !t.shown && now >= t.since + 450 { s.tip = .Some(Tip { shown: true, ..t.clone() }) }
+    for t in mut s.toasts {
+        // Start the deadline on a fresh tick, including after a click while idle.
+        if t.held || t.ends > now || (t.closing && t.ends != 0) { continue }
+        t.closing = true
+        t.ends = now + NOTICE_MS
+        changed = true
+    }
+    s.toasts.retain { t => !t.closing || (!still && t.ends > now) }
+    if s.tip is .Some(t) && !t.shown && now >= t.since + 450 { s.tip = .Some(Tip { shown: true, ..t.clone() }); changed = true }
+    changed || count != s.departing.len() + s.toasts.len()
 }
 
 pub fn State.update(mut s: State, move msg: Msg) {
     match move msg {
         .Nothing | .Tick | .Resized | .FocusSearch => {}
+        .Clicked { id, action } => {
+            s.clicked = id
+            s.clicks += 1
+            s.clicked_at = 0
+            s.update(move action)
+        }
         .SetMode { mode } => if s.mode != mode { s.mode = mode; s.tier = .None; s.popup = .None; s.work.push(.SavePrefs) }
         .SetList { list } => { s.list = list; s.work.push(.SavePrefs) }
         .Type { field, text } => s.write(field, text)
@@ -779,7 +828,7 @@ pub fn State.update(mut s: State, move msg: Msg) {
             s.form = Form { server: s.last_server.clone(), locale: s.last_locale.clone() }
             s.adding = .Some(false)
         }
-        .AddTab { many } => { s.adding = .Some(many); s.form.error = "" }
+        .AddTab { many } => { s.adding = .Some(many); s.form.error = ""; s.form.attempts = 0 }
         .Flip { flag } => s.flip(flag)
         .Method { method } => { s.draft.settings.login_method = method }
         .Minutes { minutes } => { s.draft.minutes = "$minutes" }
@@ -792,10 +841,18 @@ pub fn State.update(mut s: State, move msg: Msg) {
         .Do { work } => s.work.push(move work)
         .OpenDialog { dialog } => s.dialogs.push(move dialog)
         .CloseToast { id } => {
-            for i in 0..s.toasts.len() { if s.toasts[i].id == id { let _ = try s.toasts.remove(i); break } }
+            if s.still { s.toasts.retain { t => t.id != id } }
+            else {
+                for t in mut s.toasts {
+                    if t.id == id { t.held = false; t.closing = true; t.ends = 0; break }
+                }
+            }
         }
         .HoldToast { id, on } => {
-            for i in 0..s.toasts.len() { if s.toasts[i].id == id { s.toasts[i].held = on; s.toasts[i].ends = std.num.max(s.toasts[i].ends, s.now + 2000) } }
+            let until = s.now + 2000
+            for t in mut s.toasts {
+                if t.id == id && !t.closing { t.held = on; t.ends = std.num.max(t.ends, until); break }
+            }
         }
         .CloseUpdate => { let _ = s.update_closed.insert(s.update.key()) }
         .Panel { act } => s.panel_act(act)

@@ -231,10 +231,10 @@
       "sha256": "442568c66aaa4abdba0159fc7868518e5668d48deb6f40fd1372f95a82c14576"
     },
     {
-      "file": "backgrounds/collection.jpg",
-      "url": "https://raw.communitydragon.org/16.20/plugins/rcp-fe-lol-static-assets/global/default/npe-rewards-background.jpg",
-      "bytes": 76549,
-      "sha256": "f1f2b43e50a306f8f4e1b9e4825e436f3eb92690ff3f92a15fa4d47b02e1d39a"
+      "file": "backgrounds/magic.jpg",
+      "url": "https://raw.communitydragon.org/16.20/plugins/rcp-fe-lol-static-assets/global/default/magic-bg.jpg",
+      "bytes": 449771,
+      "sha256": "7aa9d533d78db554d8c42e224b3354b0df8871486efc6c9f7a5cb54f24eb4ab5"
     },
     {
       "file": "icons/empty-poro.svg",

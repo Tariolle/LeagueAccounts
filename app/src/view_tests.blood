@@ -100,7 +100,7 @@ test "escape and enter work in the panel that adds accounts" {
     assert s.state.adding.is_none()
 }
 
-fn Screen.later(mut s: Screen, ms: u64) { s.state.now += ms; s.state.tick(); s.scene.invalidate(); s.settle() }
+fn Screen.later(mut s: Screen, ms: u64) { s.state.now += ms; let _ = s.state.tick(); s.scene.invalidate(); s.settle() }
 
 fn Screen.height(s: Screen, path: [str]) -> f32 { if s.scene.rect_of(id_of(path)) is .Some(r) { r.h } else { 0.0 } }
 
@@ -206,11 +206,14 @@ test "a message stays while the pointer is on it" {
     state.toast(.Info, "Saved", "")
     state.update(.HoldToast { id: 1, on: true })
     state.now += 60_000
-    state.tick()
+    let _ = state.tick()
     assert state.toasts.len() == 1
     state.update(.HoldToast { id: 1, on: false })
     state.now += 2_001
-    state.tick()
+    assert state.tick()
+    assert state.toasts.len() == 1 && state.toasts[0].closing
+    state.now += 200
+    assert state.tick()
     assert state.toasts.is_empty()
 }
 
@@ -223,4 +226,336 @@ test "without animations the wheel turns at once" {
     let state = la.view.State { still: true, now: 5 }
     state.panel_act(.Turn { by: 2.0 })
     assert !state.panel.moving()
+}
+
+/// Unlike rect_of, this also sees a closing layer after it has given up input.
+fn Screen.pose(s: Screen, path: [str]) -> (f32, f32) {
+    s.pose_id(id_of(path))
+}
+
+fn Screen.pose_id(s: Screen, id: ui.Id) -> (f32, f32) {
+    let shown = s.scene.slab.shown
+    for i in 0..shown.id.len() {
+        if shown.id[i] == id { return (shown.presented[i].x, shown.alpha[i]) }
+    }
+    (-1.0, -1.0)
+}
+
+fn Screen.frame(mut s: Screen, ms: u64) { s.does(.Tick { now_ns: ms * 1_000_000 }) }
+
+test "the wallpaper covers and centres on both tall and wide windows" {
+    let s = screen(two_accounts())
+    for (w, h) in [(1024.0f32, 800.0f32), (1800.0, 720.0)] {
+        s.does(.Resize { width: w, height: h })
+        let .Some(r) = s.scene.rect_of(id_of(["backdrop", "art"])) else { assert false; return }
+        assert r.w >= w && r.h >= h && (r.w == w || r.h == h)
+        assert (r.w / r.h - 4220.0 / 2880.0).abs() < 0.001
+        assert (r.x * 2.0 + r.w - w).abs() < 0.1 && (r.y * 2.0 + r.h - h).abs() < 0.1
+    }
+}
+
+test "drawer slides in and leaves without keeping input or moving the page" {
+    let s = screen(two_accounts())
+    s.frame(1000)
+    s.ctrl('n')
+    let panel = ["drawer", "side", "panel"]
+    assert s.pose(panel).0 >= 1440.0
+    s.frame(1125)
+    assert s.pose(panel).0 > 1002.0 && s.pose(panel).0 < 1220.0
+    assert (s.pose(["drawer", "shade"]).1 - 0.8024).abs() < 0.01
+    s.frame(1375)
+    assert s.pose(panel).0 == 1002.0
+    s.press(.Escape)
+    assert s.scene.rect_of(id_of(panel)).is_none()
+    s.frame(1500)
+    assert s.pose(panel).0 > 1300.0 && s.pose(panel).0 < 1440.0
+    assert (s.pose(["drawer", "shade"]).1 - 0.1976).abs() < 0.01
+    s.frame(1625)
+    assert s.pose(panel).1 < 0.0
+}
+
+test "a region list opened during the slide follows its field" {
+    let s = screen(two_accounts())
+    s.frame(1000)
+    s.ctrl('n')
+    s.frame(1125)
+    let hit = id_of(["drawer", "side", "panel", "body", "fields", "server", "list", "hit"])
+    let .Some(box) = s.scene.rect_of(hit) else { assert false; return }
+    let (x, y) = (box.x + 10.0, box.y + 10.0)
+    s.does(.Move { x, y })
+    s.does(.Down { x, y })
+    s.does(.Up { x, y })
+    s.later(1)
+    s.later(20)
+    s.frame(1145)
+    let .Some(opening) = s.scene.rect_of(id_of(["popup", "place", "edge"])) else { assert false; return }
+    assert opening.x + opening.w <= 1440.0
+    s.later(180)
+    for ms in [1325u64, 1500] {
+        s.frame(ms)
+        let .Some(list) = s.scene.rect_of(id_of(["popup", "place", "edge"])) else { assert false; return }
+        let .Some(field) = s.scene.rect_of(hit) else { assert false; return }
+        assert list.x == field.x && list.w == field.w
+        assert list.x + list.w <= 1440.0
+    }
+    s.press(.Escape)
+    assert s.focused() == hit
+}
+
+test "reopening the drawer reverses the slide and shade without a jump" {
+    let s = screen(two_accounts())
+    s.frame(1000)
+    s.ctrl('n')
+    s.frame(1500)
+    s.press(.Escape)
+    s.frame(1550)
+    let panel = ["drawer", "side", "panel"]
+    let shade = ["drawer", "shade"]
+    let x = s.pose(panel).0
+    let alpha = s.pose(shade).1
+    s.ctrl('n')
+    assert (s.pose(panel).0 - x).abs() < 0.01
+    assert (s.pose(shade).1 - alpha).abs() < 0.001
+    s.frame(1650)
+    assert s.pose(panel).0 < x && s.pose(shade).1 > alpha
+    s.frame(2050)
+    assert s.pose(panel).0 == 1002.0 && s.pose(shade).1 == 1.0
+}
+
+test "a new dialog retires the previous dialog's remaining children" {
+    let s = screen(two_accounts())
+    s.frame(1000)
+    s.with(.Delete { key: s.state.accounts[0].key() })
+    s.frame(1400)
+    let name = id_of(["dialog-0", "middle", "box", "frame-place", "frame", "panel", "edge", "fill", "inside", "body", "content", "who", "text", "name"])
+    s.press(.Escape)
+    s.frame(1450)
+    assert s.pose_id(name).1 > 0.0
+    s.with(.Settings)
+    assert s.pose_id(name).1 < 0.0
+    assert (s.pose(["dialog-0", "middle", "box"]).1 - 0.75).abs() < 0.001
+}
+
+test "changing motion preferences keeps mounted controls settled and cancels exits" {
+    let state = two_accounts()
+    state.still = true
+    let s = screen(move state)
+    s.frame(1000)
+    s.ctrl('n')
+    let panel = ["drawer", "side", "panel"]
+    let one = id_of(["page", "body", "inner", "accounts"]).index(0).child("euw:one")
+    s.state.still = false
+    s.scene.invalidate()
+    s.settle()
+    assert s.pose(panel).0 == 1002.0 && s.pose_id(one).1 == 1.0
+    s.press(.Escape)
+    s.frame(1050)
+    assert s.pose(panel).0 > 1002.0
+    s.state.still = true
+    s.scene.invalidate()
+    s.settle()
+    assert s.pose(panel).1 < 0.0 && s.pose(["drawer", "shade"]).1 < 0.0
+}
+
+test "a closing notice keeps its space until its fade ends" {
+    let state = two_accounts()
+    state.toast(.Info, "First", "")
+    state.toast(.Info, "Other", "")
+    let s = screen(move state)
+    s.frame(1000)
+    let first = id_of(["notices", "toast-1"])
+    let second = id_of(["notices", "toast-2"])
+    let .Some(upper) = s.scene.rect_of(first) else { assert false; return }
+    let .Some(lower) = s.scene.rect_of(second) else { assert false; return }
+    s.state.update(.CloseToast { id: 2 })
+    s.later(0)
+    s.frame(1100)
+    assert (s.pose_id(second).1 - 0.5).abs() < 0.001
+    assert s.scene.rect_of(first) == .Some(upper)
+    s.frame(1200)
+    assert s.pose_id(second).1 < 0.0
+    let .Some(after) = s.scene.rect_of(first) else { assert false; return }
+    assert after.y == lower.y && after.y > upper.y
+    s.later(200)
+    assert s.state.toasts.len() == 1
+}
+
+test "new notifications reuse a closing slot and cannot be held during dismissal" {
+    let state = two_accounts()
+    state.toast(.Info, "First", "")
+    state.toast(.Error, "Other", "")
+    state.update(.CloseToast { id: 2 })
+    state.update(.HoldToast { id: 2, on: true })
+    assert !state.toasts[1].held
+    state.toast(.Error, "Other", "")
+    assert !state.toasts[1].closing && state.toasts[1].count == 2
+    state.update(.CloseToast { id: 2 })
+    state.toast(.Info, "New", "")
+    assert state.toasts.len() == 2 && state.toasts[0].id == 1 && state.toasts[1].id == 3
+}
+
+test "a closing update banner holds the notice above it in place" {
+    let state = two_accounts()
+    state.toast(.Info, "First", "")
+    state.update.phase = .Available
+    let s = screen(move state)
+    s.frame(1000)
+    let toast = id_of(["notices", "toast-1"])
+    let before = s.scene.rect_of(toast)
+    s.state.update(.CloseUpdate)
+    s.scene.invalidate()
+    s.settle()
+    s.frame(1100)
+    assert s.pose(["notices", "update"]).1 == 0.5 && s.scene.rect_of(toast) == before
+    s.frame(1200)
+    assert s.pose(["notices", "update"]).1 < 0.0 && s.scene.rect_of(toast) != before
+}
+
+test "dialogs and notices fade linearly and reduced motion skips both directions" {
+    for still in [false, true] {
+        let state = two_accounts()
+        state.still = still
+        let s = screen(move state)
+        s.frame(1000)
+        s.with(.Settings)
+        let box = ["dialog-0", "middle", "box"]
+        s.frame(1100)
+        assert (s.pose(box).1 - if still { 1.0 } else { 0.5 }).abs() < 0.001
+        s.frame(1250)
+        s.press(.Escape)
+        s.state.toast(.Info, "Saved", "")
+        s.scene.invalidate()
+        s.settle()
+        s.frame(1350)
+        let toast = ["notices", "toast-1"]
+        assert (s.pose(toast).1 - if still { 1.0 } else { 0.5 }).abs() < 0.001
+        assert (s.pose(box).1 - if still { -1.0 } else { 0.5 }).abs() < 0.001
+        s.frame(1450)
+        assert s.pose(box).1 < 0.0
+        assert (s.pose(["dialog-0", "shade"]).1 > 0.0) == !still
+        s.state.update(.CloseToast { id: 1 })
+        s.scene.invalidate()
+        s.settle()
+        s.frame(1550)
+        assert (s.pose(toast).1 - if still { -1.0 } else { 0.5 }).abs() < 0.001
+    }
+}
+
+test "a deletion leaves a disabled card for 200 ms without keeping the account" {
+    provide { std.sys.Host, Assets.Folder("la/assets") } {
+        let desk = la.app.Desk { window: 0, prefs: "" }
+        let s = two_accounts()
+        let key = s.accounts[0].key()
+        desk.hear(mut s, .Deleted { key: key.clone() })
+        assert s.account(key).is_none() && s.visible().len() == 1
+        assert s.cards().len() == 2 && s.cards()[0].key() == key
+        s.now += 199
+        let _ = s.tick()
+        assert s.cards().len() == 2
+        s.now += 1
+        let _ = s.tick()
+        assert s.cards().len() == 1
+    }
+}
+
+test "cards and ranks fade once, and LP bars grow for one second" {
+    let state = two_accounts()
+    state.accounts[0].tier = "Gold"
+    state.accounts[0].lp = "50"
+    let s = screen(move state)
+    let row = id_of(["page", "body", "inner", "accounts"]).index(0)
+    let one = row.child("euw:one")
+    let two = row.child("kr:two")
+    let rank = one.child("edge").child("face").child("lines").child("rank").child("block").child("standing")
+    let bar = rank.child("bar").child("part")
+    s.frame(100)
+    assert (s.pose_id(one).1 - 0.5).abs() < 0.001
+    assert (s.pose_id(rank).1 - 0.5).abs() < 0.001
+    s.frame(500)
+    let .Some(mid) = s.scene.rect_of(bar) else { assert false; return }
+    s.frame(1000)
+    let .Some(end) = s.scene.rect_of(bar) else { assert false; return }
+    assert mid.w > end.w * 0.8 && mid.w < end.w
+    s.state.accounts[0].lp = "55"
+    s.scene.invalidate()
+    s.settle()
+    s.frame(1100)
+    assert s.pose_id(one).1 == 1.0 && (s.pose_id(rank).1 - 0.5).abs() < 0.001
+    s.state.update(.SetMode { mode: .Tft })
+    s.scene.invalidate()
+    s.settle()
+    s.frame(1200)
+    assert s.pose_id(one).1 == 1.0 && (s.pose_id(rank).1 - 0.5).abs() < 0.001
+    s.state.search = "two"
+    s.scene.invalidate()
+    s.settle()
+    assert s.pose_id(one).1 < 0.0 && (s.pose_id(two).1 - 0.4).abs() < 0.001
+    s.frame(1400)
+    s.state.search = ""
+    s.scene.invalidate()
+    s.settle()
+    s.frame(1500)
+    assert (s.pose_id(one).1 - 0.5).abs() < 0.001 && (s.pose_id(two).1 - 0.7).abs() < 0.001
+}
+
+test "clicking an empty form shrinks the button and shakes the fields" {
+    let s = screen(two_accounts())
+    s.ctrl('n')
+    s.frame(1000)
+    let fields = id_of(["drawer", "side", "panel", "body", "fields"])
+    let add = fields.child("add")
+    let .Some(box) = s.scene.rect_of(add) else { assert false; return }
+    let (x, y) = (box.x + box.w / 2.0, box.y + box.h / 2.0)
+    let start = s.pose_id(fields).0
+    s.does(.Move { x, y })
+    s.does(.Down { x, y })
+    s.does(.Up { x, y })
+    assert s.state.form.missing && s.state.clicked == add
+    let .Some(pressed) = s.scene.rect_of(add) else { assert false; return }
+    assert (pressed.w / box.w - 0.94).abs() < 0.001
+    s.frame(1080)
+    assert (s.pose_id(fields).0 - start + 6.0).abs() < 0.01
+    s.frame(1130)
+    let .Some(released) = s.scene.rect_of(add) else { assert false; return }
+    assert released.w == box.w && s.pose_id(add.child("sheen")).1 > 0.0
+    s.frame(1330)
+    assert s.pose_id(add.child("sheen")).1 < 0.0
+    s.frame(1400)
+    assert s.pose_id(fields).0 == start
+}
+
+test "the sign-in result settles and the screen fades away" {
+    let s = screen(two_accounts())
+    s.frame(1000)
+    let login = la.view.Login { key: s.state.accounts[0].key(), via_riot: true, steps: [(.SignIn, .Active)], title: "Signing in" }
+    s.state.login = .Some(login.clone())
+    s.scene.invalidate()
+    s.settle()
+    s.frame(1100)
+    let stage = id_of(["login", "stage-place", "stage"])
+    assert (s.pose_id(stage).1 / s.pose(["login"]).1 - 0.5).abs() < 0.001
+    s.frame(1350)
+    assert s.pose(["backdrop", "art"]).1 == 1.0
+    assert s.pose(["page", "body"]).1 <= 0.0
+    login.end(.Success, "Done", "", false)
+    s.state.login = .Some(move login)
+    s.scene.invalidate()
+    s.settle()
+    let crest = stage.child("who").child("orbit").child("crest")
+    let check = stage.child("details").child("steps").child("nodes").child("step-0").child("node").child("check")
+    let .Some(start) = s.scene.rect_of(crest) else { assert false; return }
+    assert s.pose_id(crest).1 == 0.5
+    s.frame(1450)
+    assert (s.pose_id(check).1 - 0.5).abs() < 0.001
+    s.frame(1850)
+    let .Some(end) = s.scene.rect_of(crest) else { assert false; return }
+    assert start.y == end.y + 5.0 && s.pose_id(crest).1 == 1.0
+    s.state.update(.CloseLogin)
+    s.scene.invalidate()
+    s.settle()
+    s.frame(2025)
+    assert (s.pose(["login"]).1 - 0.1976).abs() < 0.01
+    s.frame(2200)
+    assert s.pose(["login"]).1 < 0.0
+    assert s.pose(["page", "body"]).1 == 1.0
 }

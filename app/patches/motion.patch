@@ -1,0 +1,593 @@
+--- a/gpu/encode.blood
++++ b/gpu/encode.blood
+@@ -311,4 +311,5 @@
+         }
++        if i < shown.style.len() && shown.style[i].gradient_frame { grad_borders += 3 }
+         if i < shown.style.len() && has_gradient_border(shown.style[i]) { grad_borders += 1 }
+         if i < shown.style.len() && has_gradient_shadow(shown.style[i]) { grad_shadows += 1 }
+     }
+@@ -328,7 +329,7 @@
+     }
+     ui.engine.grow_vec(mut fb.icons, decl.icons.len() + ghost_icons)
+     ui.engine.grow_vec(mut fb.tris, std.num.max<u64>(decl.tris.len(), shown.tris.len()))
+-    ui.engine.grow_vec(mut fb.images, decl.images.len())
++    ui.engine.grow_vec(mut fb.images, decl.images.len() + shown.id.len() - shown.exiting_from.to_u64())
+     ui.engine.grow_vec(mut fb.strokes, std.num.max<u64>(decl.strokes.len(), shown.live.len()))
+     let ml_fields: u64 = 0
+     for mk in decl.marks { if mk.multiline_field { ml_fields += 1 } }
+@@ -907,6 +908,11 @@
+     let fill = clear
+     if !vibrancy && shown.style[i].gradient is .None {
+         fill = resolve_quad_fill(shown.style[i], is_btn, state, theme)
++        // The shade is drawn over the blur. Compensate for its changing transparency
++        // so the blurred contribution after both passes is alpha * (1 - fill.a).
++        if frost > 0.0 && alpha < 1.0 {
++            frost = frost * (1.0 - fill.a) / (1.0 - fill.a * alpha)
++        }
+         if !(frost > 0.0) && !keep_clear && !is_glass && !(fill.a > 0.0) && !(border_w > 0.0) && !(shadow_alpha > 0.0) {
+             has_body = false
+             if !draw_focus { return false }
+@@ -953,5 +959,19 @@
+             fb.quads.push(apply_quad_clip(sq2, clip, clip_r, mut fb))
+         }
+-        fb.quads.push(apply_quad_clip(q3, clip, clip_r, mut fb))
++        // A filled rectangle behind a fading control shines through its centre.
++        // Paint just the four edges, preserving the vertical gradient on the sides.
++        if shown.style[i].gradient_frame {
++            let dx = std.num.min(at.w * 0.5, shown.style[i].pad.left * shown.scale_at(i))
++            let dy = std.num.min(at.h * 0.5, shown.style[i].pad.top * shown.scale_y_at(i))
++            for far in [false, true] {
++                let side = ui.Rect.new(if far { at.x + at.w - dx } else { at.x }, at.y, dx, at.h)
++                let bar = ui.Rect.new(at.x + dx, if far { at.y + at.h - dy } else { at.y }, at.w - dx * 2.0, dy)
++                let ink = if far { g.to } else { g.from }
++                let vertical = ui.engine.gradient_quad(side, clip, flags, 0.0, g.from, g.to, true, 0.0, 0.0, alpha)
++                let horizontal = ui.engine.quad(bar, clip, ui.engine.QUAD_RECT, flags, 0.0, 0.0, ink, clear, 0.0, 0.0, 0.0, alpha)
++                fb.quads.push(apply_quad_clip(vertical, clip, clip_r, mut fb))
++                fb.quads.push(apply_quad_clip(horizontal, clip, clip_r, mut fb))
++            }
++        } else { fb.quads.push(apply_quad_clip(q3, clip, clip_r, mut fb)) }
+         if grad_border is .Some(bc) {
+             // `QUAD_GRADIENT` already consumes `second_ink` for its second stop across all backends.
+@@ -1253,6 +1273,16 @@
+             }
+         }
+         let is_run = (live && (k is ui.engine.Kind.Text || is_btn) && (decl.text_len[i] > 0u32 || has_preedit)) || has_ghost_run
++        if !live && shown.style[i].exit_image != 0 {
++            emit_sidecars_before(decl, shown, theme, gctx, i, mut bands, mut fb)
++            let at = shown.presented[i]
++            let clip = safe_clip(shown.clip[i])
++            let overlay = shown.style[i].overlay
++            let band = band_place_rect(mut bands, overlay, RANK_IMAGE, at, clip)
++            let flags = (if overlay { QUAD_OVERLAY } else { 0u32 }) | (band << IMAGE_DRAW_BAND_SHIFT)
++            let inst = image_inst(at, clip, ui.ImageId { raw: shown.style[i].exit_image }, flags, shown.alpha[i])
++            fb.images.push(apply_image_clip(inst, clip, shown.clip_radii_at(i), mut fb))
++        }
+         if !has_surface && !is_run { continue }
+         let state: u8 = if live { paint_state(shown.state[i], shown.focus_visible) } else { 0u8 }
+         emit_sidecars_before(decl, shown, theme, gctx, i, mut bands, mut fb)
+--- a/motion/book.blood
++++ b/motion/book.blood
+@@ -4,7 +4,17 @@
+ /// is undone when the next draw takes the book.
+ namespace ui.engine
+
++@derive(Copy)
++struct Tween {
++    initial: f32
++    ms: u64
++    easing: ui.motion.Easing
++    exit_ms: u64
++}
++
+ struct NamedSpring {
++    exit_ms: u64 = 0
++    exit_ease: bool = false
+     id: ui.Id
+     track: ui.motion.Track
+     /// `track` before the last draw that asked, or `.None` if that draw made the spring.
+@@ -31,6 +41,7 @@
+
+ pub struct SpringBook {
+     items: Vec<ui.engine.NamedSpring> = []
++    last_ns: u64 = 0
+     pref: ui.MotionPref = ui.MotionPref.Full
+     /// This draw only looks for who answers an input: it retargets nothing, and nothing it adds stays.
+     probing: bool = false
+@@ -62,11 +73,20 @@
+
+ /// The spring `id` at `now_ns`, on its way to `target`. A new one starts there. The first ask of
+ /// a draw sets the target; a second one with the same name only reads it.
+-fn SpringBook.at(mut b: ui.engine.SpringBook, id: ui.Id, target: f32, token: ui.motion.Token, now_ns: u64) -> f32 {
++fn SpringBook.at(mut b: ui.engine.SpringBook, id: ui.Id, target: f32, token: ui.motion.Token, now_ns: u64, timed: Option<Tween> = .None) -> f32 {
+     let i = match b.find(id) {
+         .Some(i) => i
+         .None => {
+-            b.items.push(ui.engine.NamedSpring { id, track: ui.motion.Track.rest(target), seen: b.draw })
++            let item = NamedSpring { id, track: ui.motion.Track.rest(target), seen: b.draw }
++            if timed is .Some(spec) {
++                item.exit_ms = spec.exit_ms
++                item.exit_ease = spec.easing != .Linear
++                if b.pref != .Instant {
++                    item.track.snap(spec.initial)
++                    item.track.tween(target, spec.ms, spec.easing, now_ns)
++                }
++            }
++            b.items.push(move item)
+             b.items.len() - 1
+         }
+     }
+@@ -82,18 +102,35 @@
+         }
+         b.items[i].seen = b.draw
+         b.items[i].before = .Some(b.items[i].track)
+-        b.items[i].track.aim(target, token, b.pref, now_ns)
++        if timed is .Some(spec) {
++            b.items[i].track.tween(target, if b.pref == .Instant { 0 } else { spec.ms }, spec.easing, now_ns)
++        } else { b.items[i].track.aim(target, token, b.pref, now_ns) }
+     }
+     b.items[i].track.sample(now_ns).x
+ }
+
+-/// Keeps what the draw at `now_ns` asked for and drops the springs it left out.
++/// Keep mounted controls and layers still on their way out.
+ fn SpringBook.commit(mut b: ui.engine.SpringBook, now_ns: u64) {
+     let draw = b.draw
+-    b.items.retain { s => s.seen == draw }
++    // Mirror a departing layer from the last presented value. A quick return
++    // can then reverse the same track instead of restarting from zero.
++    let instant = b.pref == .Instant
++    let last = b.last_ns
++    b.last_ns = now_ns
++    if !instant {
++        for s in mut b.items {
++            if s.seen == draw || s.exit_ms == 0 || s.track.target() == 0.0 { continue }
++            let start = s.track.sample(last).x
++            s.track.snap(start)
++            s.track.tween(0.0, s.exit_ms, if s.exit_ease { .Ease } else { .Linear }, now_ns)
++        }
++    }
++    b.items.retain { s => s.seen == draw || (!instant && s.exit_ms > 0 && s.track.is_active(now_ns)) }
+     b.moved = b.moved || b.moving
+     b.moving = false
+     for s in b.items {
++        // Exit ghosts already schedule paint. Only live controls need a rebuild.
++        if s.seen != draw { continue }
+         if s.track.is_active(now_ns) {
+             b.moving = true
+         } else if !b.moved && s.before is .Some(track) && track.sample(now_ns).x != s.track.sample(now_ns).x {
+--- a/motion/track.blood
++++ b/motion/track.blood
+@@ -308,9 +308,37 @@
+     Linear { from: f32, to: f32, rate: f32, start_ns: u64, end_ns: u64 }
+ }
+
++@derive(Copy, Eq)
++pub enum Easing { Linear, Ease, Glide }
++
+ /// Standalone closed-form scalar driven by any `Curve` and sampled at `now_ns`.
+ @derive(Copy)
+-pub struct Track { priv state: TrackState = .Rest(0.0) }
++pub struct Track { priv state: TrackState = .Rest(0.0), priv easing: Easing = .Linear }
++
++/// The curve of a movement: a Bézier from (0, 0) to (1, 1), as in CSS.
++pub fn curve(part: f64, x1: f64, y1: f64, x2: f64, y2: f64) -> f64 {
++    if part <= 0.0 { return 0.0 }
++    if part >= 1.0 { return 1.0 }
++    let (low, high): (f64, f64) = (0.0, 1.0)
++    for _step in 0..24 {
++        let t = (low + high) / 2.0
++        if between(t, x1, x2) < part { low = t } else { high = t }
++    }
++    between((low + high) / 2.0, y1, y2)
++}
++
++fn between(t: f64, a: f64, b: f64) -> f64 { let r = 1.0 - t; 3.0 * r * r * t * a + 3.0 * r * t * t * b + t * t * t }
++
++pub fn ease(part: f32) -> f32 { curve(part.to_f64(), 0.25, 0.1, 0.25, 1.0).to_f32() }
++
++/// A fixed duration, starting at the current value even if reversed in flight.
++fn Track.tween(mut t: Track, target: f32, ms: u64, easing: Easing, now_ns: u64) {
++    if ms == 0 { t.snap(target); return }
++    if t.target() == target { return }
++    let from = t.sample(now_ns).x
++    t.easing = easing
++    t.state = .Linear { from, to: target, rate: 1000.0 * (target - from).abs() / ms.to_f32(), start_ns: now_ns, end_ns: ui.sat_add_u64(now_ns, ms * 1_000_000) }
++}
+
+ /// Builds a closed-form spring segment and settle time (seconds) bounded below `MAX_SETTLE`.
+ /// Falls back to progressively shorter critically damped segments when the initial envelope does
+@@ -425,6 +453,11 @@
+             else if now_ns <= start_ns { Pose { x: from, v: 0.0 } }
+             else if end_ns < std.u64.MAX && now_ns >= end_ns { Pose { x: to, v: 0.0 } }
+             else {
++                if t.easing != .Linear {
++                    let part = (now_ns - start_ns).to_f32() / (end_ns - start_ns).to_f32()
++                    let amount = if t.easing == .Glide { curve(part.to_f64(), 0.22, 0.61, 0.36, 1.0).to_f32() } else { ease(part) }
++                    return Pose { x: from + (to - from) * amount, v: 0.0 }
++                }
+                 let elapsed_s: f64 = (now_ns - start_ns).to_f64() / NS_PER_S_F64
+                 let diff: f64 = to.to_f64() - from.to_f64()
+                 let step: f64 = rate.to_f64() * elapsed_s
+--- a/routing/projection.blood
++++ b/routing/projection.blood
+@@ -375,6 +375,7 @@
+     let any_overlay = decl.has_overlay
+     let p_stack: [ParentCache; 32] = [ParentCache {}; 32]
+     let p_sp: u64 = 0u64
++    let fade_image_ix: u64 = 0
+     let fade_icon_ix: u64 = 0u64
+     let fade_slide_ix: u64 = 0u64
+     let hover_ix: u64 = std.u64.MAX
+@@ -466,6 +467,13 @@
+             r.h = ui.nonneg_f32(l.h + motion.at(id, .OffsetH, t_ns).x)
+         }
+         push_style_reserved(decl, i, mut shown.style)
++        let anchor = resolve_id_ix(decl, shown.style[i].follow_x, i)
++        if anchor < i {
++            r.x = shown.presented[anchor].x
++            if p_clip.w > 0.0 { r.x = std.num.clamp(r.x, p_clip.x, p_clip.x + std.num.max(0.0, p_clip.w - r.w)) }
++        }
++        r.x += shown.style[i].offset_x
++        r.y += shown.style[i].offset_y
+         // Transform local offsets (including scroll) around the parent's laid origin.
+         // Descendants inherit the composed scale, but their layout remains untouched.
+         let parent_scale = if p_node == ui.NO_NODE { 1.0f32 } else { shown.scale_at(p_node.to_u64()) }
+@@ -514,8 +522,8 @@
+         let snap_fade = shown.style[i].transition is .Snap
+         let inherit_ov = false
+         let next_fade = if snap_fade { false } else { cur_fade }
+-        // Resolve the layer once, in tree order. Only a declared overlay
+-        // owns a backdrop or frosts the content underneath it.
++        // Resolve the layer once, in tree order. A shade can request frost
++        // inside a larger overlay without blurring the controls above it.
+         if p_node != ui.NO_NODE {
+             let p_ix = p_node.to_u64()
+             if any_overlay && !shown.style[i].overlay && shown.style[p_ix].overlay {
+@@ -551,7 +559,6 @@
+             }
+             if inherit_ov {
+                 st[0u64].overlay = true
+-                st[0u64].frost = 0.0
+             }
+             if next_fade != cur_fade { st[0u64].fade_exit = next_fade }
+         }
+@@ -562,7 +569,23 @@
+         if show_focus && alpha > 0.0 && shown.style[i].focus_for == eph.focus {
+             shown.focus_anchor = i.to_u32()
+         }
+-        if next_fade && is_ghostable_kind(decl.kind[i]) {
++        if next_fade {
++            if cur_fade { shown.style[i].exit_root = id }
++            else if p_node != ui.NO_NODE {
++                let parent = shown.style[p_node.to_u64()]
++                shown.style[i].exit_ms = parent.exit_ms
++                shown.style[i].exit_ease = parent.exit_ease
++                shown.style[i].exit_dx = parent.exit_dx
++                shown.style[i].exit_root = parent.exit_root
++            }
++            if decl.kind[i] is .Spacer {
++                while fade_image_ix < decl.images.len() && decl.images[fade_image_ix].node.to_u64() < i { fade_image_ix += 1 }
++                if fade_image_ix < decl.images.len() && decl.images[fade_image_ix].node.to_u64() == i {
++                    shown.style[i].exit_image = decl.images[fade_image_ix].image.raw
++                }
++            }
++        }
++        if next_fade && (is_ghostable_kind(decl.kind[i]) || shown.style[i].exit_image != 0) {
+             shown.fade_exit_count = shown.fade_exit_count + 1u64
+             snapshot_fade_content(decl, i, mut fade_icon_ix, mut fade_slide_ix, mut shown)
+         }
+--- a/slab/motion.blood
++++ b/slab/motion.blood
+@@ -724,6 +724,10 @@
+         let prev_p = if p_node != ui.NO_NODE { t.was.find(prev.id, decl.id[p_node.to_u64()]) } else { Option<u64>.None }
+         match t.was.find(prev.id, id) {
+             .Some(value) => {
++                if value >= ghosts && prev.style[value].exit_ms > 0 {
++                    t.drop(id, .Alpha)
++                    continue
++                }
+                 let was = prev.laid[value]
+                 let physical_dx = match prev_p {
+                     .Some(pp) => (was.x - prev.laid[pp].x) - (l.x - laid.target[p_node.to_u64()].x)
+@@ -950,8 +954,26 @@
+ priv fn ghost(prev: ui.engine.Shown, j: u64, src_text: u32, src_icon: u32, use_preedit: bool, fslide: Option<ui.engine.TextSlide>, track_payload: bool, mut t: ui.engine.Tracks, t_ns: u64, live_now: u64, ghost_limit: u64, mut shown: ui.engine.Shown) {
+     let id = prev.id[j]
+     if ghost_alive(shown, live_now, id) { return }
+-    let a = t.at(id, ui.Prop.Alpha, t_ns)
+-    let alpha = ui.clamp01(a.x)
++    let st = prev.style[j]
++    let alpha = ui.clamp01(t.at(id, ui.Prop.Alpha, t_ns).x)
++    let rect = prev.presented[j]
++    let clip = prev.clip[j]
++    let shift: f32 = 0.0
++    if st.exit_ms > 0 {
++        let index = slot(t, id, .Alpha)
++        if index >= t.items.len() { return }
++        let timing = t.items[index].s
++        if t_ns >= timing.end_ns { t.drop(id, .Alpha); return }
++        let part = (std.num.max(t_ns, timing.start_ns) - timing.start_ns).to_f32() / (timing.end_ns - timing.start_ns).to_f32()
++        let progress = if st.exit_ease { ui.motion.ease(part) } else { part }
++        if st.exit_dx != 0.0 {
++            shift = st.exit_dx * progress
++            let dx = if j < prev.exiting_from.to_u64() { shift } else { shift - st.offset_x }
++            rect.x += dx
++            if clip.x > 0.0 { clip.x += dx }
++            alpha = timing.seg.x0
++        } else { alpha = timing.seg.x0 * (1.0 - progress) }
++    }
+     if !(alpha > 0.0) {
+         t.drop(id, ui.Prop.Alpha)
+         return
+@@ -962,14 +984,14 @@
+         shown.id.push(id)
+         shown.kind.push(prev.kind[j])
+         shown.laid.push(prev.laid[j])
+-        shown.presented.push(prev.presented[j])
++        shown.presented.push(rect)
+         shown.scales.push(prev.scale_at(j))
+         shown.scales_y.push(prev.scale_y_at(j))
+-        shown.clip.push(prev.clip[j])
++        shown.clip.push(clip)
+         shown.clip_radii.push(prev.clip_radii_at(j))
+         shown.alpha.push(alpha)
+         shown.state.push(0u8)
+-        shown.style.push(prev.style[j])
++        shown.style.push(ui.Style { offset_x: shift, ..st })
+         if track_payload {
+             shown.ghost_payload.push(copy_ghost_payload(prev, dst, src_text, src_icon, use_preedit, fslide, mut shown))
+         }
+@@ -1056,7 +1078,7 @@
+     shown.ghost_texts_from = shown.fade_texts.len().to_u32()
+     shown.ghost_icons_from = shown.fade_icons.len().to_u32()
+     shown.ghost_bytes_from = shown.fade_bytes.len().to_u32()
+-    if t.pref is .Instant {
++    if decl.instant || t.pref is .Instant {
+         if t.items.len() > 0 { t.now.fill(decl.id); prune_dead_tracks(decl, shown, live_now, mut t) }
+         return
+     }
+@@ -1076,6 +1098,8 @@
+     let track_payload = has_prev_ghost_payload
+         || (animate && (prev.fade_texts.len() > 0u64 || prev.fade_icons.len() > 0u64 || prev_preedit_live))
+     for j in prev_live..prev.id.len() {
++        // The root may be back with different children (e.g. another dialog).
++        if prev.style[j].exit_ms > 0 && t.now.find(decl.id, prev.style[j].exit_root).is_some() { continue }
+         let back = t.now.find(decl.id, prev.id[j]) is .Some(_)
+         if !back && !t.morph.pending {
+             let slot = j - prev_live
+@@ -1093,7 +1117,8 @@
+         for j in 0..prev_live {
+             if !prev.style[j].fade_exit { continue }
+             let k = prev.kind[j]
+-            if !is_ghostable_kind(k) { continue }
++            if !is_ghostable_kind(k) && prev.style[j].exit_image == 0 { continue }
++            if prev.style[j].exit_ms > 0 && t.now.find(decl.id, prev.style[j].exit_root).is_some() { continue }
+             let id = prev.id[j]
+             if t.now.find(decl.id, id) is .Some(_) { continue }
+             if ghost_alive(shown, live_now, id) { continue }
+@@ -1119,6 +1144,10 @@
+                 } else { cur_v }
+                 let start_v = std.num.min<f32>(std.num.max<f32>(scaled_v, -64.0), 0.0)
+                 t.transition(id, ui.Prop.Alpha, ui.motion.Pose { x: start_a, v: start_v }, 0.0, t_ns, exit_transition)
++                if prev.style[j].exit_ms > 0 {
++                    let at = slot(t, id, .Alpha)
++                    if at < t.items.len() { t.items[at].s.end_ns = ui.sat_add_u64(t_ns, prev.style[j].exit_ms * 1_000_000) }
++                }
+                 ghost(prev, j, src_text, src_icon, use_preedit, fslide, track_payload, mut t, t_ns, live_now, ghost_limit, mut shown)
+             }
+         }
+--- a/slab/slab.blood
++++ b/slab/slab.blood
+@@ -433,6 +433,18 @@
+     fade_enter: bool = false
+     /// Opt this node into leaving a fading exit ghost when unmounted. Propagates to descendants unless suppressed by `snap_children` or `transition: .Snap`.
+     fade_exit: bool = false
++    /// Paint a vertical gradient only inside the uniform padding around the content.
++    gradient_frame: bool = false
++    /// Align this overlay with an earlier control after its motion is applied.
++    follow_x: ui.Id = ui.NO_KEY
++    offset_x: f32 = 0.0
++    offset_y: f32 = 0.0
++    /// Timed departure of the whole subtree, independent of changes inside it.
++    exit_ms: u64 = 0
++    exit_ease: bool = false
++    exit_dx: f32 = 0.0
++    exit_root: ui.Id = ui.NO_KEY
++    exit_image: u32 = 0
+     /// Place direct children at their new positions on the same frame and skip child exit ghosts.
+     snap_children: bool = false
+     /// Draw keyboard focus around this shape instead of the larger action box.
+@@ -989,6 +1001,7 @@
+     surfaces: Vec<ui.engine.SurfaceAt> = []
+     tris: Vec<ui.engine.TriAt> = []
+     keys: Vec<ui.engine.KeyBind>
++    instant: bool = false
+     has_routes: bool = false
+     /// Conservative latch: `true` once any `Style` with `overlay == true` is interned since `clear`.
+     /// Private-tail truncation never clears it; `Decl.clear` resets it to `false`.
+@@ -1171,6 +1182,7 @@
+     d.surfaces.clear()
+     d.tris.clear()
+     d.keys.clear()
++    d.instant = false
+     d.has_routes = false
+     d.has_overlay = false
+     d.sprung.clear()
+--- a/view.blood
++++ b/view.blood
+@@ -2665,6 +2665,19 @@
+     v.springs.at(scope_id(v).child(name), target, token, v.now_ns)
+ }
+
++/// Snap this draw's tracks to their targets and discard outgoing layers.
++pub fn View.instant<Msg>(mut v: ui.View<Msg>) {
++    v.springs.pref = .Instant
++    v.decl.instant = true
++}
++
++/// As for spring, but with a duration and an explicit first value.
++pub fn View.tween<Msg>(mut v: ui.View<Msg>, id: ui.Id, initial: f32, target: f32, ms: u64, easing: ui.motion.Easing = .Linear, exit_ms: u64 = 0) -> f32 {
++    v.memo.recording = .None
++    v.memo_poisoned = true
++    v.springs.at(id, target, ui.motion.SWIFT, v.now_ns, .Some(ui.engine.Tween { initial, ms, easing, exit_ms }))
++}
++
+ /// Interpolate the fixed width and/or height of the target node (open container, just-closed
+ /// container, or leaf) before placement. Fill and Hug remain constraints. Use the style's
+ /// transition, or REFLOW by default.
+--- a/win/d3d12_win.c
++++ b/win/d3d12_win.c
+@@ -30,6 +30,8 @@
+
+ #include <windows.h>
+ #include <d3d12.h>
++#include "blur_vs.h"
++#include "blur_ps.h"
+ #include <dxgi1_6.h>
+ #include <math.h>
+ #include <stdio.h>
+@@ -66,7 +68,10 @@
+ #define SRV_SLOT_DUMMY     (SRV_SLOT_ATLAS + 1u)
+ #define SRV_SLOT_IMAGES    (SRV_SLOT_DUMMY + 1u)
+ #define SRV_SLOT_EXTERNALS (SRV_SLOT_IMAGES + MAX_IMAGES)
+-#define SRV_HEAP_CAP       (SRV_SLOT_EXTERNALS + UI_MAX_EXTERNAL)
++#define SRV_PAGE           (SRV_SLOT_EXTERNALS + UI_MAX_EXTERNAL)
++#define SRV_BLUR           (SRV_PAGE + 1u)
++#define SRV_HEAP_CAP       (SRV_BLUR + 1u)
++#define RTV_BLUR           4u
+ #define RTV_HEAP_CAP       8u
+ #define RTV_SLOT_HEADLESS  3u
+
+@@ -108,6 +113,7 @@
+     ID3D12PipelineState *glyph_pso;
+     ID3D12PipelineState *stroke_pso;
+     ID3D12PipelineState *image_pso;
++    ID3D12PipelineState *blur_pso;
+     bool                 is_warp;
+     uint32_t             ref_count;  // Live UiGpu owners; guarded by g_dev_lock
+     uint64_t             generation; // Monotonic generation ID (> 0)
+@@ -121,6 +127,7 @@
+
+ static void shared_destroy(UiWinShared *s) {
+     if (!s) return;
++    COM_RELEASE(s->blur_pso);
+     COM_RELEASE(s->image_pso);
+     COM_RELEASE(s->stroke_pso);
+     COM_RELEASE(s->glyph_pso);
+@@ -283,7 +290,8 @@
+     s->glyph_pso    = make_pso(s->device, s->root_sig, ui_dxil_glyph_vs, sizeof(ui_dxil_glyph_vs), ui_dxil_glyph_fs, sizeof(ui_dxil_glyph_fs), false);
+     s->stroke_pso   = make_pso(s->device, s->root_sig, ui_dxil_stroke_vs, sizeof(ui_dxil_stroke_vs), ui_dxil_stroke_fs, sizeof(ui_dxil_stroke_fs), false);
+     s->image_pso    = make_pso(s->device, s->root_sig, ui_dxil_image_vs, sizeof(ui_dxil_image_vs), ui_dxil_image_fs, sizeof(ui_dxil_image_fs), false);
+-    return s->quad_pso && s->vibrancy_pso && s->tri_pso && s->glyph_pso && s->stroke_pso && s->image_pso;
++    s->blur_pso = make_pso(s->device, s->root_sig, blur_vs, sizeof(blur_vs), blur_ps, sizeof(blur_ps), false);
++    return s->blur_pso && s->quad_pso && s->vibrancy_pso && s->tri_pso && s->glyph_pso && s->stroke_pso && s->image_pso;
+ }
+
+ static bool env_is_one(const char *name) {
+@@ -517,6 +525,7 @@
+
+     // Render targets: headless offscreen target OR swapchain backbuffers.
+     ID3D12Resource             *target_tex;
++    ID3D12Resource             *page_tex, *blur_tex;
+     D3D12_RESOURCE_STATES       target_state;
+     ID3D12Resource             *readback_buf;
+     uint64_t                    readback_cap;
+@@ -731,6 +740,8 @@
+ static void drop_targets(UiGpu *g) {
+     g->redraw_all = true;
+     for (uint32_t i = 0u; i < SWAPCHAIN_BUFFERS; i++) COM_RELEASE(g->sc_bufs[i]);
++    COM_RELEASE(g->page_tex);
++    COM_RELEASE(g->blur_tex);
+     COM_RELEASE(g->target_tex);
+     COM_RELEASE(g->readback_buf);
+     g->readback_cap = 0uLL;
+@@ -1605,6 +1616,58 @@
+     return known;
+ }
+
++// Only the shade requests frost. Sample the finished page before drawing any
++// overlays, so the controls and text in the dialog itself stay sharp.
++static bool prepare_blur(UiGpu *g) {
++    if (g->page_tex && g->blur_tex) return true;
++    ID3D12Device *dev = g->shared->device;
++    g->page_tex = create_tex2d(dev, g->px_w, g->px_h, DXGI_FORMAT_B8G8R8A8_TYPELESS,
++        D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, NULL);
++    g->blur_tex = create_tex2d(dev, (g->px_w + 1) / 2, (g->px_h + 1) / 2, DXGI_FORMAT_B8G8R8A8_TYPELESS,
++        D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, NULL);
++    if (!g->page_tex || !g->blur_tex) {
++        COM_RELEASE(g->page_tex);
++        COM_RELEASE(g->blur_tex);
++        return false;
++    }
++    D3D12_RENDER_TARGET_VIEW_DESC desc = {
++        .Format = DXGI_FORMAT_B8G8R8A8_UNORM_SRGB, .ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2D
++    };
++    ID3D12Device_CreateRenderTargetView(dev, g->blur_tex, &desc, rtv_cpu(g, RTV_BLUR));
++    write_tex_srv(dev, g->page_tex, desc.Format, srv_cpu(g, SRV_PAGE));
++    write_tex_srv(dev, g->blur_tex, desc.Format, srv_cpu(g, SRV_BLUR));
++    return true;
++}
++
++static void blur_page(UiGpu *g, ID3D12Resource *target, D3D12_CPU_DESCRIPTOR_HANDLE rtv,
++                      D3D12_VIEWPORT vp, float opacity, float top) {
++    ID3D12GraphicsCommandList *cmd = g->cmd;
++    barrier_transition(cmd, target, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE);
++    barrier_transition(cmd, g->page_tex, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_DEST);
++    ID3D12GraphicsCommandList_CopyResource(cmd, g->page_tex, target);
++    barrier_transition(cmd, target, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
++    barrier_transition(cmd, g->page_tex, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
++    barrier_transition(cmd, g->blur_tex, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
++    ID3D12GraphicsCommandList_SetPipelineState(cmd, g->shared->blur_pso);
++    D3D12_CPU_DESCRIPTOR_HANDLE half_rtv = rtv_cpu(g, RTV_BLUR);
++    D3D12_VIEWPORT half = vp;
++    half.Width = (float)((g->px_w + 1) / 2);
++    half.Height = (float)((g->px_h + 1) / 2);
++    float horizontal[4] = { 2.5f * g->scale / vp.Width, 0, 1, 0 };
++    ID3D12GraphicsCommandList_OMSetRenderTargets(cmd, 1, &half_rtv, FALSE, NULL);
++    ID3D12GraphicsCommandList_RSSetViewports(cmd, 1, &half);
++    ID3D12GraphicsCommandList_SetGraphicsRootDescriptorTable(cmd, 4, srv_gpu(g, SRV_PAGE));
++    ID3D12GraphicsCommandList_SetGraphicsRoot32BitConstants(cmd, 0, 4, horizontal, 0);
++    ID3D12GraphicsCommandList_DrawInstanced(cmd, 3, 1, 0, 0);
++    barrier_transition(cmd, g->blur_tex, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
++    float vertical[4] = { 0, 2.5f * g->scale / vp.Height, opacity, top * g->scale / vp.Height };
++    ID3D12GraphicsCommandList_OMSetRenderTargets(cmd, 1, &rtv, FALSE, NULL);
++    ID3D12GraphicsCommandList_RSSetViewports(cmd, 1, &vp);
++    ID3D12GraphicsCommandList_SetGraphicsRootDescriptorTable(cmd, 4, srv_gpu(g, SRV_BLUR));
++    ID3D12GraphicsCommandList_SetGraphicsRoot32BitConstants(cmd, 0, 4, vertical, 0);
++    ID3D12GraphicsCommandList_DrawInstanced(cmd, 3, 1, 0, 0);
++}
++
+ uint64_t ui_gpu_render(
+     UiGpu *g,
+     const QuadInst *quads, uint32_t quad_count,
+@@ -1651,6 +1714,14 @@
+     if (qn > 0u) ui_band_mask_set(base_mask, 0u);
+     uint32_t base_q = qn + part_base_q;
+     qn = base_q + ov_q;
++    float frost = 0.0f, top = 0.0f;
++    for (uint32_t i = base_q; i < qn; ++i) {
++        if (!(g->quads[i].flags & 16u)) continue; // ui.engine.QUAD_FROST
++        uint16_t border[4];
++        memcpy(border, &g->quads[i].border, sizeof(border));
++        frost = fmaxf(frost, half_to_float(border[3]));
++        top = g->quads[i].rect[1];
++    }
+
+     // 2. Partition images (base then overlay, band-sorted).
+     uint32_t base_i = 0u, base_i_max = 0u, ov_i = 0u, ov_i_max = 0u;
+@@ -1844,6 +1915,8 @@
+         const uint32_t counts[6] = { qn, gn, in_n, upload_cn, tn, sn };
+         D3D12_RECT changed = { 0, 0, 0, 0 };
+         bool part = find_changes(g, counts, s_src, &changed);
++        // The blur samples neighbouring pixels, including outside a dirty rect.
++        if (frost > 0) part = false;
+         g->redraw_all = false;
+         for (UINT i = 0u; i < SWAPCHAIN_BUFFERS; i++) {
+             if (!part) g->missed[i] = whole;
+@@ -1923,6 +1996,7 @@
+         base_g + ov_g, base_ig, base_ig_bands, base_ig_band_n,
+         0u, base_g, base_g_bands, base_g_band_n, cn
+     );
++    if (frost > 0 && prepare_blur(g)) blur_page(g, rt_res, rtv, vp, frost, top);
+     draw_layer(
+         g, g->cmd, ov_max_band, ov_mask,
+         base_q, ov_q, base_t, ov_t, base_i, ov_i, s_src, base_s, ov_s,

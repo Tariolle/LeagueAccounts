@@ -2,7 +2,7 @@
 
 ## Building from source
 
-The app is written in [Blood](https://github.com/anomalyco/blood), a language that is still in development, and follows its latest version. A new release of it can break the build: `app/src/` or the patches in `app/patches/` then need an update. You also need the Visual Studio C++ Build Tools, Python 3 and Git.
+The app is written in [Blood](https://github.com/anomalyco/blood), a language that is still in development, and follows its latest version. A new release of it can break the build: `app/src/` or the patches in `app/patches/` then need an update. You also need the Visual Studio C++ Build Tools with the Windows SDK (including `fxc.exe`), Python 3 and Git.
 
 ```powershell
 ./scripts/build.ps1         # builds LeagueAccounts.exe
@@ -23,9 +23,9 @@ Account data lives in `%APPDATA%\LeagueAccounts` and is untouched.
 | `app/src/win/` | Everything that calls Windows |
 | `app/src/tools/` | Packing files into the program, drawing screens to pictures, and the app with made-up accounts |
 | `app/assets/` | Texts, pictures, fonts, and the scripts that run inside Riot's clients |
-| `app/patches/` | A change to Blood's interface package |
+| `app/patches/` | Changes to Blood's interface package |
 
-`scripts/blood-workspace.py` lays the app and its packages out in one work folder, because Blood refuses the C files of a downloaded interface package on Windows. It also applies `app/patches/ui.patch`: without it the whole window is drawn again for each change, which takes about a quarter of a processor core on a computer without a graphics card while the refresh countdown shows. The patch also shows a hand over what can be clicked, passes on right clicks, and draws right-to-left text (such as Arabic and Hebrew) in the right order, which the package does not do on Windows. `app/patches/pictures.patch` lets the app notice that the graphics card was reset, so that it loads its pictures again. When Blood or that package is updated, check whether all of this is still needed.
+`scripts/blood-workspace.py` lays the app and its packages out in one work folder, because Blood refuses the C files of a downloaded interface package on Windows. It also applies `app/patches/ui.patch`: without it the whole window is drawn again for each change, which takes about a quarter of a processor core on a computer without a graphics card while the refresh countdown shows. The patch also shows a hand over what can be clicked, passes on right clicks, and draws right-to-left text (such as Arabic and Hebrew) in the right order, which the package does not do on Windows. `app/patches/pictures.patch` lets the app notice that the graphics card was reset, so that it loads its pictures again. `app/patches/motion.patch` adds timed transitions to the existing animation clock and keeps outgoing layers visible without accepting input. On Windows it blurs the page behind the drawer and dialogs. `app/patches/cleartype.patch` draws text with ClearType, as the web view of version 3 did, when it is on in Windows; text that is resampled, over a transparent window or on a screen turned upright stays grey. The build compiles `blur.hlsl` and the text shaders with the SDK and embeds them in the renderer. When Blood or that package is updated, check whether all of this is still needed.
 
 Version 3 was written in Rust and TypeScript; its last commit is `f9a6178`.
 
