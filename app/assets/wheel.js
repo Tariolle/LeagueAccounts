@@ -9,12 +9,12 @@ const RADIUS = 96;
 const STEP = Math.PI / 7.5;
 const ROW = 38;
 
-/** Turn `list`'s children, buttons of one row each, into a wheel. */
-export function wheel(list, { radius = RADIUS, row: height = ROW } = {}) {
+/** Turn `list`'s children, buttons of one row each, into a wheel. Answers what tells which one is in the middle. */
+export function wheel(list, { radius = RADIUS, row: height = ROW, start = 0 } = {}) {
   const rows = [...list.children];
   const still = matchMedia("(prefers-reduced-motion: reduce)");
-  let at = 0;
-  let target = 0;
+  let at = start;
+  let target = start;
   let frame = 0;
   let last = 0;
   let settle = 0;
@@ -109,4 +109,5 @@ export function wheel(list, { radius = RADIUS, row: height = ROW } = {}) {
   }, true);
 
   draw();
+  return () => ((Math.round(target) % rows.length) + rows.length) % rows.length;
 }

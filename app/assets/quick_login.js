@@ -52,6 +52,9 @@
 
   let view = "list";
   let data = null;
+  /** The rows by account, in the order they are in, and which one a wheel is at. */
+  let rows = new Map();
+  let middle = null;
   let picked = "";
 
   const form = () => document.querySelector(FORM);
@@ -71,7 +74,7 @@
   }
 
   function lock(locked) {
-    for (const row of list.children) row.disabled = locked;
+    for (const row of rows.values()) row.disabled = locked;
     other.disabled = locked;
   }
 
@@ -80,6 +83,38 @@
     picked = id;
     note.textContent = "";
     lock(true);
+  }
+
+  function fill(row, account) {
+    const [crest, name, rank] = row.children;
+    crest.src = data.crests[account.tier] ?? data.crests.unranked;
+    name.textContent = account.name;
+    rank.textContent = account.rank;
+  }
+
+  function build() {
+    const at = middle && [...rows.keys()][middle()];
+    const focused = [...rows].find(([, row]) => row === document.activeElement)?.[0];
+    rows = new Map(data.accounts.map(({ id }) => {
+      const row = element("button", "la-row");
+      row.type = "button";
+      const crest = element("img", "la-crest");
+      crest.alt = "";
+      row.append(crest, element("span", "la-name"), element("span", "la-rank"));
+      row.addEventListener("click", () => pick(id));
+      return [id, row];
+    }));
+    const old = list;
+    list = element("div", "la-list");
+    list.append(...rows.values());
+    middle = null;
+    if (rows.size > MANY) {
+      list.classList.add("la-wheel");
+      // Rows are this far apart in the middle: the one that is dragged stays under the pointer.
+      middle = wheel(list, { radius: 132, row: 54, start: Math.max([...rows.keys()].indexOf(at), 0) });
+    }
+    old.replaceWith(list);
+    rows.get(focused)?.focus({ preventScroll: true });
   }
 
   other.addEventListener("click", () => {
@@ -95,23 +130,9 @@
     show(next) {
       data = next;
       title.textContent = data.labels.title;
-      const old = list;
-      list = element("div", "la-list");
-      list.append(...data.accounts.map(account => {
-        const row = element("button", "la-row");
-        row.type = "button";
-        const crest = element("img", "la-crest");
-        crest.alt = "";
-        crest.src = data.crests[account.tier] ?? data.crests.unranked;
-        row.append(crest, element("span", "la-name", account.name), element("span", "la-rank", account.rank));
-        row.addEventListener("click", () => pick(account.id));
-        return row;
-      }));
-      if (data.accounts.length > MANY) {
-        list.classList.add("la-wheel");
-        wheel(list, { radius: 132, row: 44 });
-      }
-      old.replaceWith(list);
+      // With the same accounts every row stays where it is, under a pointer that is about to click.
+      if (data.accounts.length !== rows.size || data.accounts.some(({ id }) => !rows.has(id))) build();
+      for (const account of data.accounts) fill(rows.get(account.id), account);
       if (picked) lock(true);
       turn(view);
       return true;

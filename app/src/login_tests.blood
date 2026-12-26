@@ -68,8 +68,37 @@ struct World {
     cancel_on_retry: bool = false
     /// Riot's windows are out of sight.
     out_of_sight: bool = false
-    /// What the service was started with besides.
+    /// What the service was started with besides. `true_args`: with nothing else, and a new one
+    /// only with what it is given.
     service_args: Vec<str> = []
+    true_args: bool = false
+    /// The game Riot's service was asked for, and the one a shortcut asks for once the list shows.
+    context: str = ""
+    context_later: str = ""
+    /// Another game of Riot's is open.
+    other_game: bool = false
+    /// Riot's page can't be opened, and Riot's window takes this long to come.
+    no_page: bool = false
+    window_takes: u64 = 0
+    window_at: Option<u64> = .None
+    /// The window this app started takes this long to show, in milliseconds.
+    own_takes: u64 = 0
+    own_at: u64 = 0
+    /// The service ends by itself once the list shows, and how often it was asked after that.
+    service_dies: bool = false
+    strays: u64 = 0
+    /// From this second on, a launch is taken without an answer.
+    slow_from: u64 = 99_999
+    /// The next game started never says who plays, so often.
+    mute_times: u64 = 0
+    /// Until this second Riot's service answers nothing.
+    busy_until: u64 = 0
+    /// Another login takes the Riot Client's place from this moment on, for two seconds.
+    login_from: u64 = 0
+    /// Logins sent with the form.
+    sent: u64 = 0
+    /// How often the page was asked what was picked.
+    polls: u64 = 0
     /// Which rows of the list on the sign-in screen are clicked, one after the other.
     picks: Vec<u64> = []
     listed: Vec<str> = []
@@ -110,10 +139,12 @@ fn new_world(w: World) -> Shared<Mutex<World>> { Shared.new_mutex(w.clone()) }
 
 /// Lets what is due happen.
 fn World.settle(mut w: World) {
+    if w.window_at is .Some(at) && w.now >= at { w.window_at = .None; w.window = w.service }
     if w.game_at is .Some(at) && w.now >= at {
         w.game_at = .None
         w.game = true
         w.game_user = if w.game_answers_as.is_empty() { w.user.clone() } else { w.game_answers_as.clone() }
+        if w.mute_times > 0 { w.mute_times -= 1; w.game_user = "" }
         if w.closes_times > 0 { w.closes_times -= 1; w.game_until = .Some(w.now + w.closes_after * 1000); if w.hangs { w.game_user = "" } }
     }
     if w.game_until is .Some(until) && w.now >= until {
@@ -137,6 +168,7 @@ fn World.programs(w: World) -> Vec<la.win.Running> {
     if w.window { out.push(la.win.Running { name: "riot client.exe", process: 11, parent: 10 }) }
     if w.own { out.push(la.win.Running { name: "riot client.exe", process: 12, parent: 3 }) }
     if w.game { out.push(la.win.Running { name: "leagueclient.exe", process: 20, parent: 10 }) }
+    if w.other_game { out.push(la.win.Running { name: "valorant.exe", process: 30, parent: 10 }) }
     if w.in_match { out.push(la.win.Running { name: "league of legends.exe", process: 21, parent: 20 }) }
     out
 }
@@ -159,8 +191,10 @@ fn World.close(mut w: World, choice: [str]) {
 fn World.open(mut w: World, program: str, args: Vec<str>) {
     w.started.push("$program ${joined(args, " ")}")
     if program == RIOT_WINDOW { w.window = true; return }
+    if !w.service && w.true_args { w.service_args = args.clone() }
     w.service = true
-    if !args.contains("--headless") { w.window = true }
+    if args.contains("--headless") { return }
+    if w.window_takes > 0 { w.window_at = .Some(w.now + w.window_takes) } else { w.window = true }
 }
 
 fn quoted_json(text: str) -> str { std.json.encode(text) }
@@ -177,7 +211,9 @@ fn World.answer(mut w: World, method: str, url: str, body: str) -> (u64, str) {
         if url.contains("current-summoner") { return (200, "{\"gameName\":\"Player One\",\"tagLine\":\"euw\"}") }
         return (404, "{}")
     }
+    if !w.service { w.strays += 1 }
     if !url.starts_with("https://127.0.0.1:5001") || !w.service { return (0, "") }
+    if w.watch_from.is_some() && w.second() < w.busy_until { return (0, "") }
     let path = url[22..].clone()
     if !w.cancel_on.is_empty() && path.contains(w.cancel_on) { w.cancelled = true }
     if path == SESSION_PATH {
@@ -216,12 +252,19 @@ fn World.answer(mut w: World, method: str, url: str, body: str) -> (u64, str) {
         w.products.push(path.split("/")[4].clone())
         // It takes the request and never answers.
         if w.hung { w.now += 4_000; return (NO_ANSWER, "") }
+        if at >= w.slow_from {
+            w.now += 3_000
+            if w.game_at.is_none() { w.game_at = .Some(w.now + w.opens_after * 1000) }
+            return (NO_ANSWER, "")
+        }
         if w.launch_status != 200 { return (w.launch_status, "{}") }
         for p in w.patches { if at >= p.from && at < p.to { return (424, "{}") } }
         if at < w.blocked_until { return (424, "{}") }
         if w.game_at.is_none() { w.game_at = .Some(w.now + w.opens_after * 1000) }
         return (200, "{}")
     }
+    if path == "/riot-client-lifecycle/v1/product-context" { return if w.context.is_empty() { (404, "{}") } else { (200, "{\"productId\":\"${w.context}\",\"patchlineId\":\"live\"}") } }
+    if w.no_page && path == "/riotclient/machine-id" { return (404, "{}") }
     if path == "/riotclient/machine-id" || path == "/product-session/v1/host-session/id" { return (200, "\"id-1\"") }
     if path.contains("/authentication") { return (200, if w.checks > 0 && !w.form_user.is_empty() { "{\"type\":\"multifactor\"}" } else { "{\"type\":\"auth\"}" }) }
     (404, "{}")
@@ -242,6 +285,9 @@ fn World.page(mut w: World, text: str) {
         for a in json_items(json_read(script[at..script.len() - 1].clone()), ["accounts"]) { w.listed.push(json_text(a, ["id"])) }
     }
     if script.contains("Quick.picked()") {
+        w.polls += 1
+        if !w.context_later.is_empty() { w.context = w.context_later.clone() }
+        if w.service_dies { w.service_dies = false; w.service = false }
         if w.by_hand { w.user = "Someone" } else if w.closes_window { w.own = false }
         let row: Option<u64> = try w.picks.remove(0)
         value = if row is .Some(i) { quoted_json(w.listed[i]) } else { "\"\"" }
@@ -255,7 +301,7 @@ fn World.page(mut w: World, text: str) {
         w.form_password = parts[1].as_str() ?? ""
         value = "true"
     }
-    if script.contains(".submit()") { value = "true" }
+    if script.contains(".submit()") { value = "true"; w.sent += 1 }
     if script.contains(".status()") {
         if w.checks > 0 { w.checks -= 1; value = "\"verification\"" }
         else if w.refuses > 0 {
@@ -273,7 +319,7 @@ fn World.page(mut w: World, text: str) {
 }
 
 fn World.shown(w: World, programs: [u32]) -> la.win.Shown {
-    for p in programs { if p == 11 && w.window || p == 12 && w.own { return if w.out_of_sight { .Hidden } else { .Open } } }
+    for p in programs { if p == 11 && w.window || p == 12 && w.own { return if w.out_of_sight || p == 12 && w.now < w.own_at { .Hidden } else { .Open } } }
     .Hidden
 }
 
@@ -292,19 +338,19 @@ layer Computer(move start: World): Pc, Http, Attempt, Lab {
     fn folder(name: str) -> str { "C:\\$name" }
     fn running() -> Vec<la.win.Running> { Shared.with_mutex(state) { mut w => w.programs() } }
     fn path_of(process: u32) -> Option<str> {
-        match process { 10 => .Some(RIOT_SERVICE), 11 | 12 => .Some(RIOT_WINDOW), 20 => .Some(LEAGUE), _ => .None }
+        match process { 10 => if (Shared.with_mutex(state) { mut w => w.service }) { .Some(RIOT_SERVICE) } else { .None }, 30 => .Some("C:\\Riot Games\\VALORANT\\VALORANT.exe"), 11 | 12 => .Some(RIOT_WINDOW), 20 => .Some(LEAGUE), _ => .None }
     }
     fn args_of(process: u32) -> Option<Vec<str>> {
         let hidden = Shared.with_mutex(state) { mut w => let yes = process == 10 && w.args_hidden > 0; if yes { w.args_hidden -= 1 }; yes }
         if hidden { return .None }
-        if process == 10 { .Some(Shared.with_mutex(state) { mut w => let all: Vec<str> = [RIOT_SERVICE.clone(), "--client-config-url=http://127.0.0.1:9", "--other"]; for a in w.service_args { all.push(a.clone()) }; all }) } else { .Some([]) }
+        if process == 10 { .Some(Shared.with_mutex(state) { mut w => let all: Vec<str> = [RIOT_SERVICE.clone()]; if !w.true_args { all.push("--client-config-url=http://127.0.0.1:9"); all.push("--other") }; for a in w.service_args { all.push(a.clone()) }; all }) } else { .Some([]) }
     }
     fn has_exited(process: u32) -> bool { Shared.with_mutex(state) { mut w => process == 13 && w.exit_known } }
     fn protected(_process: u32) -> bool { Shared.with_mutex(state) { mut w => w.protected } }
     fn end_all(choice: Vec<str>, _force: bool) { Shared.with_mutex(state) { mut w => w.close(choice) } }
     fn start(program: str, args: Vec<str>) fails { la.win.WinError } { Shared.with_mutex(state) { mut w => w.open(program, args) } }
     fn start_owned(program: str, args: Vec<str>) -> la.win.Started fails { la.win.WinError } {
-        Shared.with_mutex(state) { mut w => w.started.push("own $program ${joined(args, " ")}"); w.own = true }
+        Shared.with_mutex(state) { mut w => w.started.push("own $program ${joined(args, " ")}"); w.own = true; w.own_at = w.now + w.own_takes }
         la.win.Started { handle: 1, job: 1 }
     }
     fn ended(_program: la.win.Started) -> bool { Shared.with_mutex(state) { mut w => !w.own } }
@@ -626,6 +672,33 @@ test "a Riot Client that starts nothing after the game closed is replaced soon" 
     let (result, w) = attempt(World { closes_after: 5, closes_times: 1, hangs: true, ..signed_in([]) }, as_player())
     assert result == .Ok(.SignedIn)
     assert w.steps.contains(.Retrying) && w.game && w.user == "Player"
+    assert w.now < 1_000_000 + 90_000
+}
+
+const PROXY: str = "--client-config-url=http://127.0.0.1:7"
+
+test "a new Riot Client after a failed start still goes through the chat proxy" {
+    let (result, w) = attempt(World { true_args: true, service_args: [PROXY.clone()], closes_after: 5, closes_times: 1, hangs: true, ..signed_in([]) }, as_player())
+    assert result == .Ok(.SignedIn)
+    assert w.steps.contains(.Retrying) && w.service_args.contains(PROXY)
+}
+
+test "a slow answer after an update doesn't end the login" {
+    let (result, w) = attempt(World { closes_after: 2, closes_times: 1, mute_times: 1, slow_from: 100, ..signed_in([PatchTime { from: 5, to: 100 }]) }, as_player())
+    assert result == .Ok(.AlreadySignedIn) && !w.steps.contains(.Retrying)
+    assert w.launches[w.launches.len() - 1] >= 100
+}
+
+test "a Riot service that is away for a moment before the game opens is waited for" {
+    let (result, w) = attempt(World { busy_until: 25, ..signed_in([]) }, as_player())
+    assert result == .Ok(.AlreadySignedIn)
+    assert !w.steps.contains(.Retrying) && w.ended.is_empty()
+}
+
+test "TFT goes straight to a fresh Riot Client when the old one starts nothing any more" {
+    let (result, w) = attempt(World { closes_after: 5, closes_times: 1, hangs: true, ..signed_in([]) }, LoginOptions { game: .Some(.Tft), ..as_player() })
+    assert result == .Ok(.SignedIn) && w.steps.contains(.Retrying)
+    assert !w.products.contains("league_of_legends")
     assert w.now < 1_000_000 + 90_000
 }
 

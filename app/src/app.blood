@@ -261,9 +261,16 @@ pub fn Desk.hear(mut d: Desk, mut s: la.view.State, news: la.News) needs { la.As
             s.login = .Some(next)
         }
         .LoginEnded { outcome, code, ban } => d.end_login(mut s, outcome, code, ban)
-        .QuickLoginFailed { key, code, ban } => if s.login.is_none() && s.account(key).is_some() {
-            s.login = .Some(la.view.Login { key: key.clone(), via_riot: true, steps: [], title: "" })
-            d.end_login(mut s, .None, code, ban)
+        .QuickLoginFailed { key, code, ban } => {
+            // One that ended may still be on screen, of another account.
+            let busy = for_panel(s) || (if s.login is .Some(l) { l.ending.is_none() } else { false })
+            if !busy && s.account(key).is_some() {
+                d.hide_at = 0
+                s.login = .Some(la.view.Login { key: key.clone(), via_riot: true, steps: [], title: "" })
+                d.end_login(mut s, .None, code, ban)
+                // Also when it only asks something.
+                if !d.shown { d.shown = true; d.raise = true }
+            }
         }
         .Failed { title, code } => {
             s.toast_error(title, code)

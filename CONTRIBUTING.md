@@ -43,7 +43,7 @@ Version 3 was written in Rust and TypeScript; its last commit is `f9a6178`.
 
 With **Quick login in the Riot Client** on, `app/src/quick.blood` looks for a Riot Client on screen that waits for a login. It replaces that window with the one the app starts for every login (`app/src/riot_window.blood`) and runs `app/assets/quick_login.js` in it, which draws the list and answers which account was picked. The page gets names, ranks and random-looking ids, never the list's passwords: the one of the picked account goes into Riot's own form, as for the other logins. `wheel.js` is copied into that script too.
 
-A Riot Client is left alone when it is hidden, runs as administrator, or was opened for a game other than League or TFT. When that window can't be opened, Riot's own comes back and is not replaced again until the client is closed or signed in.
+A Riot Client is left alone when it is hidden, runs as administrator, has a game open, or was asked for a game other than League or TFT, by its own arguments or by a shortcut (`/riot-client-lifecycle/v1/product-context`). When that window can't be opened, Riot's own comes back and is not replaced again until the client is closed or signed in.
 
 ## Translations
 

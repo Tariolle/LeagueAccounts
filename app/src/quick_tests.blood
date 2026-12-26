@@ -14,7 +14,12 @@ layer Hub.Quick(end_after: u64): Hub needs { Lab, std.sys.Clock } {
     fn window_is(_window: u64) { () }
     fn stop() { () }
     fn stopping() -> bool { rested_.load(.Acquire) >= end_after }
-    fn rest(ms: u64) -> bool { let _ = rested_.fetch_add(ms, .AcqRel); std.sys.Clock.sleep(std.time.millis(ms.to_i64())); Lab.pass(ms); rested_.load(.Acquire) < end_after }
+    fn rest(ms: u64) -> bool {
+        let from = Lab.look().login_from
+        let now = rested_.load(.Acquire)
+        if from > 0 && now >= from { if now < from + 2_000 { let _ = swap_login(login_, LOGIN_NONE, LOGIN_RUNS) } else { login_.store(LOGIN_NONE, .Release) } }
+        let _ = rested_.fetch_add(ms, .AcqRel); std.sys.Clock.sleep(std.time.millis(ms.to_i64())); Lab.pass(ms); rested_.load(.Acquire) < end_after
+    }
     fn begin_login() -> bool { swap_login(login_, LOGIN_NONE, LOGIN_RUNS) }
     fn end_login() { login_.store(LOGIN_NONE, .Release) }
     fn login_running() -> bool { login_.load(.Acquire) != LOGIN_NONE }
@@ -41,6 +46,9 @@ fn quick_run(settings: Settings) -> (World, Vec<News>) needs { Hub, Lab, Pc, Htt
 fn quick_on() -> Settings { Settings { quick_login: true, ui_language: "en" } }
 
 fn open_riot() -> World { World { service: true, window: true } }
+
+/// How often Riot's window was replaced.
+fn hidden_starts(w: World) -> u64 { let n: u64 = 0; for s in w.started { if s.contains("--headless") { n += 1 } }; n }
 
 fn quick_failed(news: [News]) -> bool { for n in news { if n is .QuickLoginFailed { .. } { return true } }; false }
 
@@ -124,7 +132,12 @@ test "a Riot Client that is signed in, out of sight, or not to be touched stays 
         (World { out_of_sight: true, ..open_riot() }, quick_on())
         // Opened for a game that this app doesn't start.
         (World { service_args: ["--launch-product=valorant"], ..open_riot() }, quick_on())
+        (World { context: "valorant", ..open_riot() }, quick_on())
         (World { protected: true, ..open_riot() }, quick_on())
+        // Closing the service would end these.
+        (World { game: true, ..open_riot() }, quick_on())
+        (World { in_match: true, ..open_riot() }, quick_on())
+        (World { other_game: true, ..open_riot() }, quick_on())
         (World {}, quick_on())
     ] {
         provide { std.sys.SystemFs } { provide { Assets.Folder("la/assets") } { provide { std.sys.MemFs, Log.Null, Vault.Memory, std.sys.Random.Live, std.sys.Clock.Test, Renewals.Live, std.tasks.PoolTasks, Computer(world.clone()) } { provide { Hub.Quick(15_000) } {
@@ -132,6 +145,81 @@ test "a Riot Client that is signed in, out of sight, or not to be touched stays 
             assert w.started.is_empty() && w.ended.is_empty() && w.listed.is_empty()
         } } } }
     }
+}
+
+test "a list that can't be shown is tried once, however long Riot's window takes to come back" {
+    let world = World { no_page: true, window_takes: 5_000, ..open_riot() }
+    provide { std.sys.SystemFs } { provide { Assets.Folder("la/assets") } { provide { std.sys.MemFs, Log.Null, Vault.Memory, std.sys.Random.Live, std.sys.Clock.Test, Renewals.Live, std.tasks.PoolTasks, Computer(world) } { provide { Hub.Quick(60_000) } {
+        let (w, _) = quick_run(quick_on())
+        assert hidden_starts(w) == 1 && w.window && !w.own
+    } } } }
+}
+
+test "a window that is slow to show isn't taken for a closed one" {
+    let world = World { own_takes: 12_000, ..open_riot() }
+    provide { std.sys.SystemFs } { provide { Assets.Folder("la/assets") } { provide { std.sys.MemFs, Log.Null, Vault.Memory, std.sys.Random.Live, std.sys.Clock.Test, Renewals.Live, std.tasks.PoolTasks, Computer(world) } { provide { Hub.Quick(30_000) } {
+        let (w, _) = quick_run(quick_on())
+        // Only Riot's own window was closed, and it came back with the app's end.
+        assert w.ended.len() == 1 && hidden_starts(w) == 1 && w.window
+    } } } }
+}
+
+test "a game asked for while the list shows gets Riot's own window back" {
+    let world = World { context_later: "valorant", ..open_riot() }
+    provide { std.sys.SystemFs } { provide { Assets.Folder("la/assets") } { provide { std.sys.MemFs, Log.Null, Vault.Memory, std.sys.Random.Live, std.sys.Clock.Test, Renewals.Live, std.tasks.PoolTasks, Computer(world) } { provide { Hub.Quick(30_000) } {
+        let (w, _) = quick_run(quick_on())
+        assert w.listed.len() == 2 && w.window && !w.own
+        assert hidden_starts(w) == 1 && w.launches.is_empty() && w.polls < 10
+    } } } }
+}
+
+test "TFT is started when Riot was asked for it" {
+    let world = World { picks: [0], context: "teamfighttactics", ..open_riot() }
+    provide { std.sys.SystemFs } { provide { Assets.Folder("la/assets") } { provide { std.sys.MemFs, Log.Null, Vault.Memory, std.sys.Random.Live, std.sys.Clock.Test, Renewals.Live, std.tasks.PoolTasks, Computer(world) } { provide { Hub.Quick(60_000) } {
+        let (w, _) = quick_run(quick_on())
+        assert w.products == ["teamfighttactics"]
+    } } } }
+}
+
+test "a service that ends under the list is replaced, and its port isn't asked again" {
+    let world = World { service_dies: true, ..open_riot() }
+    provide { std.sys.SystemFs } { provide { Assets.Folder("la/assets") } { provide { std.sys.MemFs, Log.Null, Vault.Memory, std.sys.Random.Live, std.sys.Clock.Test, Renewals.Live, std.tasks.PoolTasks, Computer(world) } { provide { Hub.Quick(30_000) } {
+        let (w, _) = quick_run(quick_on())
+        assert w.service && w.window && !w.own && w.strays == 0
+    } } } }
+}
+
+test "a login elsewhere that ends early leaves Riot's window" {
+    let world = World { login_from: 10_000, ..open_riot() }
+    provide { std.sys.SystemFs } { provide { Assets.Folder("la/assets") } { provide { std.sys.MemFs, Log.Null, Vault.Memory, std.sys.Random.Live, std.sys.Clock.Test, Renewals.Live, std.tasks.PoolTasks, Computer(world) } { provide { Hub.Quick(30_000) } {
+        let (w, _) = quick_run(quick_on())
+        assert w.service && w.window && !w.own
+    } } } }
+}
+
+test "a refused sign-in is sent three times in all" {
+    let world = World { picks: [0], refuses: 9, ..open_riot() }
+    provide { std.sys.SystemFs } { provide { Assets.Folder("la/assets") } { provide { std.sys.MemFs, Log.Null, Vault.Memory, std.sys.Random.Live, std.sys.Clock.Test, Renewals.Live, std.tasks.PoolTasks, Computer(world) } { provide { Hub.Quick(120_000) } {
+        let (w, news) = quick_run(quick_on())
+        assert w.sent == 3 && quick_failed(news) && w.window && !w.own
+    } } } }
+}
+
+test "a game that never says who plays is closed for the next try" {
+    let world = World { picks: [0], mute_times: 1, ..open_riot() }
+    provide { std.sys.SystemFs } { provide { Assets.Folder("la/assets") } { provide { std.sys.MemFs, Log.Null, Vault.Memory, std.sys.Random.Live, std.sys.Clock.Test, Renewals.Live, std.tasks.PoolTasks, Computer(world) } { provide { Hub.Quick(180_000) } {
+        let (w, news) = quick_run(quick_on())
+        assert w.game && w.game_user == "Player" && !quick_failed(news)
+    } } } }
+}
+
+test "the window hears only of a quick login that failed, with its account" {
+    let world = World { picks: [0], info: "{\"lol\":{\"cpid\":\"EUW1\",\"active\":true},\"ban\":{\"restrictions\":[{\"type\":\"PERMANENT_BAN\",\"scope\":\"lol\",\"dat\":{}}]}}", ..open_riot() }
+    provide { std.sys.SystemFs } { provide { Assets.Folder("la/assets") } { provide { std.sys.MemFs, Log.Null, Vault.Memory, std.sys.Random.Live, std.sys.Clock.Test, Renewals.Live, std.tasks.PoolTasks, Computer(world) } { provide { Hub.Quick(60_000) } {
+        let (_, news) = quick_run(quick_on())
+        assert news.len() == 1
+        if news[0] is .QuickLoginFailed { key, .. } { assert key.account_id == "Player" } else { assert false }
+    } } } }
 }
 
 test "the page is told names and ranks, and no login or password" {

@@ -106,7 +106,7 @@ fn RiotWindow.restore(mut w: RiotWindow) needs { Attempt, Pc, Http, std.sys.Fs }
     let closed: Option<LoginError> = try { w.close_own()?; .None } catch { Stopped { why } => .Some(why) }
     if closed is .Some(why) { fail stop(why) }
     let back = false
-    if w.usual is .Some((args, port)) && riot_api() is .Some(api) && api.port == port && !(api.session() is .Unknown { why: .AuthUnavailable }) {
+    if w.usual is .Some((args, port)) && running_riot_api() is .Some(api) && api.port == port && !(api.session() is .Unknown { why: .AuthUnavailable }) {
         back = try { Pc.start(window_program(w.service), args.clone())?; true } catch { la.win.WinError { .. } => false }
     }
     if !back { w.start_service(false)? }

@@ -353,6 +353,32 @@ pub fn game_client_open() -> bool needs { Pc } {
     runs(programs, "leagueclient.exe") || runs(programs, "tftclient.exe") || runs(programs, "tftclient-win64-shipping.exe")
 }
 
+/// Whether a game was started by this Riot Client, which ends with it. Any other program than the
+/// Riot Client's own and those of Windows counts, also one that can't be read.
+fn riot_game_open(service: str) -> bool needs { Pc } {
+    let programs = Pc.running()
+    if league_open(programs) { return true }
+    for p in programs {
+        if p.name.starts_with("riotclient") || p.name.starts_with("riot client") || !started_by_riot(programs, p) { continue }
+        let .Some(path) = Pc.path_of(p.process) else { if still_runs(p.process) { return true }; continue }
+        if !is_inside(path, parent_of(service)) && !is_inside(path, Pc.folder("SystemRoot")) { return true }
+    }
+    false
+}
+
+fn started_by_riot(programs: [la.win.Running], program: la.win.Running) -> bool {
+    let parent = program.parent
+    // The numbers of programs that ended are used again, so this could go around in circles.
+    for _ in 0..16 {
+        let next: Option<la.win.Running> = .None
+        for p in programs { if p.process == parent { next = .Some(p.clone()) } }
+        let .Some(p) = next else { return false }
+        if p.name == "riotclientservices.exe" { return true }
+        parent = p.parent
+    }
+    false
+}
+
 const PHASE_PATH: str = "/lol-gameflow/v1/gameflow-phase"
 
 /// Whether leaving now could count as abandoning: a match, or what comes just before it.
