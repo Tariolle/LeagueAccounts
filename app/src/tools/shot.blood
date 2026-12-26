@@ -29,6 +29,20 @@ fn scene(name: str, mut s: la.view.State) {
     if name == "home" { s.dialogs.push(.HomeFix { previous: "" }) }
     if name == "welcome" { s.dialogs.push(.Welcome) }
     if name == "add" { s.update(.OpenAdd) }
+    if name == "locale-list" { s.update(.OpenAdd); s.popup = .Some(la.view.Popup { what: .FormLocale, at: ui.Rect { x: 490.0, y: 250.0, w: 300.0, h: 42.0 } }) }
+    if name.starts_with("bidi") {
+        s.list = name == "bidi-list"
+        s.accounts[0].name = "العربية#EUW"
+        s.accounts[0].description = "العربية"
+        s.accounts[1].name = "Hello العربية 123"
+        s.accounts[1].description = "שלום"
+        s.accounts[2].name = "العربية طويلة جدا لا تتسع داخل هذا المربع الصغير أبدا#EUW"
+        s.accounts[2].description = "وصف عربي طويل جدا لا يتسع داخل هذا المربع الصغير"
+        s.accounts[3].name = "שלום#EUW"
+        s.accounts[3].description = "Hello שלום 123"
+        s.toast(.Info, "العربية#EUW", "Hello العربية 123 · שלום")
+        s.toast(.Info, "السَّلَامُ عَلَيْكُمْ (مُحَمَّد)", "هٰذَا نَصٌّ عَرَبِيٌّ طَوِيلٌ (بَيْنَ قَوْسَيْنِ) يَمْتَدُّ عَلَى سَطْرَيْنِ أَوْ أَكْثَرَ")
+    }
     if name == "many" { s.update(.OpenAdd); s.update(.AddTab { many: true }) }
     if name.starts_with("panel") {
         s.panel.near = true

@@ -9,8 +9,9 @@ again for each frame otherwise, which costs a lot of processor time without a gr
 copies pictures to the graphics card in groups and into memory made once, since a wait for each one
 delays the window. It wakes on time for each frame of a 144 Hz screen (Windows' ordinary waits end on
 steps of 15.6 ms), glides to where the mouse wheel scrolls instead of jumping there, shows a hand
-over what can be clicked, and passes on right clicks. app/patches/pictures.patch lets the app notice
-that the graphics card was reset, to load its pictures again.
+over what can be clicked, passes on right clicks, and draws right-to-left text (such as Arabic) in
+the right order. app/patches/pictures.patch lets the app notice that the graphics card was reset, to
+load its pictures again.
 """
 
 import json
