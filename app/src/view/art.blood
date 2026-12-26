@@ -13,6 +13,7 @@ pub struct Art {
 pub fn Art.new() -> Art { Art {} }
 pub fn Art.find(a: Art, name: str) -> ui.ImageId { a.images.lookup(name) ?? ui.ImageId.none() }
 pub fn Art.is_empty(a: Art) -> bool { a.images.is_empty() }
+pub fn Art.register(mut a: Art, name: str, id: ui.ImageId) { a.images.insert(name.clone(), id) }
 
 /// The colours icons take.
 @derive(Copy, Eq)

@@ -1,6 +1,7 @@
 # Built program
 /LeagueAccounts.exe
 /LeagueAccounts-dev.exe
+/target/
 
 # Local build logs
 *.log

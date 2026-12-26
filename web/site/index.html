@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>League Accounts — Interactive Blood/WASM Demo</title>
+  <link rel="icon" href="assets/icons/app.png" />
+  <style>
+    @font-face { font-family: 'LA-Title';   font-weight: 700; font-style: normal; src: url('assets/fonts/title.otf') format('opentype'); font-display: block; }
+    @font-face { font-family: 'LA-Caps';    font-weight: 700; font-style: normal; src: url('assets/fonts/caps.otf') format('opentype'); font-display: block; }
+    @font-face { font-family: 'LA-Heading'; font-weight: 500; font-style: normal; src: url('assets/fonts/heading.otf') format('opentype'); font-display: block; }
+    @font-face { font-family: 'LA-Body';    font-weight: 400; font-style: normal; src: url('assets/fonts/body.otf') format('opentype'); font-display: block; }
+    @font-face { font-family: 'LA-Prose';   font-weight: 400; font-style: normal; src: url('assets/fonts/prose.otf') format('opentype'); font-display: block; }
+    @font-face { font-family: 'LA-Strong';  font-weight: 500; font-style: normal; src: url('assets/fonts/strong.otf') format('opentype'); font-display: block; }
+    @font-face { font-family: 'LA-Mask';    font-weight: 500; font-style: normal; src: url('assets/fonts/mask.otf') format('opentype'); font-display: block; }
+    @font-face { font-family: 'LA-ZhTitle'; font-weight: 500; font-style: normal; src: url('assets/fonts/lxgw-wenkai-medium.ttf') format('truetype'); font-display: swap; }
+    @font-face { font-family: 'LA-ZhBody';  font-weight: 400; font-style: normal; src: url('assets/fonts/noto-sans-sc-regular.otf') format('opentype'); font-display: swap; }
+    @font-face { font-family: 'LA-ZhBold';  font-weight: 700; font-style: normal; src: url('assets/fonts/noto-sans-sc-bold.otf') format('opentype'); font-display: swap; }
+
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      min-height: 100%;
+      background: #02080f;
+      color: #c8aa6e;
+      font-family: 'LA-Body', system-ui, sans-serif;
+      font-synthesis: none;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+    header.demo-bar {
+      width: 100%;
+      max-width: 1440px;
+      padding: 10px 18px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 12px;
+      font-size: 13px;
+      color: #a09b8c;
+    }
+    header.demo-bar .brand {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      color: #f0e6d2;
+      font-weight: 500;
+      font-family: 'LA-Strong', system-ui, sans-serif;
+    }
+    header.demo-bar .brand img { width: 20px; height: 20px; }
+    header.demo-bar .spacer { flex: 1; }
+    header.demo-bar .pill {
+      padding: 4px 10px;
+      border: 1px solid rgba(200, 170, 110, 0.3);
+      background: rgba(1, 10, 19, 0.8);
+      color: #cdbe91;
+      cursor: pointer;
+      font: inherit;
+    }
+    header.demo-bar .pill.active {
+      border-color: #c8aa6e;
+      color: #f0e6d2;
+      background: rgba(200, 170, 110, 0.14);
+    }
+    header.demo-bar a.dl {
+      padding: 5px 12px;
+      border: 1px solid #c8aa6e;
+      background: linear-gradient(180deg, #1e282d, #141b21);
+      color: #f0e6d2;
+      text-decoration: none;
+      font-weight: 500;
+      font-family: 'LA-Strong', system-ui, sans-serif;
+    }
+    .stage {
+      width: 100%;
+      flex: 1;
+      display: flex;
+      justify-content: safe center;
+      align-items: flex-start;
+      padding: 0 12px 20px;
+      overflow: auto;
+    }
+    #surface {
+      position: relative;
+      flex: 0 0 auto;
+      width: max(980px, min(1440px, calc(100vw - 24px)));
+      height: max(640px, min(810px, calc(100vh - 68px)));
+      border: 1px solid rgba(200, 170, 110, 0.25);
+      box-shadow: 0 24px 80px rgba(0, 0, 0, 0.75);
+      background: #010a13;
+      overflow: hidden;
+      outline: none;
+      user-select: none;
+    }
+    #surface.panel-mode {
+      width: 354px;
+      height: 290px;
+      margin-top: 60px;
+    }
+    #surface > canvas,
+    #surface > #access,
+    #surface > #access-overlay {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+    }
+    #surface > canvas { pointer-events: none; }
+    #access, #access-overlay { pointer-events: none; overflow: hidden; }
+    #access input, #access-overlay input {
+      position: absolute;
+      margin: 0;
+      pointer-events: auto;
+      user-select: text;
+      background: transparent;
+      border: 0;
+      padding: 0;
+      font: 400 13px 'LA-Body', system-ui, sans-serif;
+      color: #f0e6d2;
+      caret-color: #c8aa6e;
+      outline: none;
+      min-width: 0;
+      box-sizing: border-box;
+    }
+    #access-overlay textarea.bulk-input {
+      position: absolute;
+      margin: 0;
+      padding: 11px 13px;
+      pointer-events: auto;
+      user-select: text;
+      resize: none;
+      background: transparent;
+      border: 0;
+      outline: none;
+      color: transparent;
+      caret-color: transparent;
+      font: 400 12.5px/1.42 'LA-Prose', system-ui, sans-serif;
+      box-sizing: border-box;
+    }
+    #access button, #access-overlay button {
+      position: absolute;
+      margin: 0;
+      padding: 0;
+      background: none;
+      border: 0;
+      color: transparent;
+      pointer-events: none;
+    }
+    #status { font-size: 12px; color: #8c8778; }
+  </style>
+</head>
+<body>
+  <header class="demo-bar">
+    <span class="brand"><img src="assets/icons/app.png" alt="" /> League Accounts</span>
+    <span>Live Blood + WebAssembly demo (sample accounts)</span>
+    <span id="status">Loading…</span>
+    <span class="spacer"></span>
+    <button class="pill active" id="mode-main" type="button">Main app</button>
+    <button class="pill" id="mode-panel" type="button">Switch panel</button>
+    <a class="dl" href="https://github.com/Tariolle/LeagueAccounts/releases/latest" target="_blank" rel="noopener">Download for Windows</a>
+  </header>
+  <div class="stage">
+    <div id="surface" tabindex="0">
+      <canvas id="canvas"></canvas>
+      <div id="access"></div>
+      <div id="access-overlay"></div>
+    </div>
+  </div>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

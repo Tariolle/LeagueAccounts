@@ -1,0 +1,853 @@
+/// Interactive browser demo binding `la.view` to `ui.web.Surface` (zero-import WebAssembly).
+namespace la.web
+
+/// Anchor epoch matching `la.tools.shot` so relative timestamps (freshness, ban countdowns,
+/// last full refresh) look realistic on load.
+const BASE_NOW: u64 = 1_798_203_900_000
+const NEW_VERSION: str = "4.1.0"
+const NEW_SIZE: u64 = 14_680_064
+const PASSWORD_LASTS_SECS: u64 = 30
+
+@derive(Copy, Eq)
+enum UpdateSim {
+    None
+    Checking
+    Downloading
+}
+
+struct DemoModel {
+    state: la.view.State
+    panel_mode: bool = false
+    last_mode: la.Mode = .Lol
+    last_countdown_sec: u64 = 0
+
+    // Independent refresh simulation
+    refresh_active: bool = false
+    refresh_full: bool = false
+    refresh_keys: Vec<la.AccountKey> = []
+    refresh_idx: u64 = 0
+    refresh_next_ms: u64 = 0
+
+    // Independent main-window login simulation
+    login_active: bool = false
+    login_step: u64 = 0
+    login_next_ms: u64 = 0
+
+    // Independent switch-panel login simulation
+    panel_login_active: bool = false
+    panel_login_step: u64 = 0
+    panel_login_next_ms: u64 = 0
+
+    // Independent update check / download simulation
+    update_sim: UpdateSim = .None
+    update_step: u64 = 0
+    update_next_ms: u64 = 0
+}
+
+struct Handle {
+    model: DemoModel
+    surface: ui.web.Surface<la.view.Msg>
+}
+
+fn load_words(lang: la.Lang) -> la.Words {
+    la.Words.read(lang, lang_json("en"), lang_json(lang.code()))
+}
+
+fn init_model(width: f32, reduced: bool) -> DemoModel {
+    let state = la.tools.demo.state(BASE_NOW)
+    state.settings.hide_after_login = false
+    state.settings.switch_on_quit = false
+    state.words = load_words(.En)
+    state.width = width
+    state.still = reduced
+    register_web_art(mut state.art)
+    register_web_art(mut state.panel.art)
+    register_panel_mode_art(mut state.panel.art, state.mode == .Tft)
+    state.panel.ready = true
+    state.panel.player = "mainacc01"
+    let cd = countdown_sec(state)
+    DemoModel { state: move state, last_mode: .Lol, last_countdown_sec: cd }
+}
+
+fn draw_demo(m: DemoModel, mut v: ui.View<la.view.Msg>) {
+    if m.panel_mode {
+        la.view.draw_panel(m.state, mut v)
+    } else {
+        la.view.draw(m.state, mut v)
+    }
+}
+
+fn countdown_sec(s: la.view.State) -> u64 {
+    if s.refreshing { return 0 }
+    let .Some(at) = s.settings.next_refresh_at() else { return 0 }
+    if at > s.now { (at - s.now + 999) / 1000 } else { 0 }
+}
+
+fn login_in_progress(s: la.view.State) -> bool {
+    if s.login is .Some(l) { l.ending.is_none() } else { false }
+}
+
+fn sync_panel_mode_art(mut m: DemoModel) {
+    if m.state.mode != m.last_mode {
+        m.last_mode = m.state.mode
+        register_panel_mode_art(mut m.state.panel.art, m.state.mode == .Tft)
+    }
+}
+
+fn sync_fontset_rev(mut h: Handle) {
+    let want_odd: u64 = if h.model.state.words.lang.chinese() { 1u64 } else { 0u64 }
+    if (h.surface.shell.fontset_rev & 1u64) != want_odd {
+        h.surface.shell.fontset_rev = h.surface.shell.fontset_rev + 1u64
+        h.surface.win.invalidate()
+    }
+}
+
+fn start_refresh(mut m: DemoModel, keys: [la.AccountKey], full: bool) {
+    if full {
+        if !m.state.refreshing {
+            m.state.refreshing = true
+            m.state.refresh_done = 0
+        }
+        m.refresh_full = true
+    }
+    if !m.refresh_active {
+        m.refresh_keys = []
+        m.refresh_idx = 0
+    }
+    for k in keys {
+        let _ = m.state.pending.insert(k.clone())
+        let seen = false
+        for i in m.refresh_idx..m.refresh_keys.len() {
+            if m.refresh_keys[i] == k { seen = true; break }
+        }
+        if !seen { m.refresh_keys.push(k.clone()) }
+    }
+    if m.state.refreshing {
+        m.state.refresh_total = m.refresh_keys.len()
+    }
+    if !m.refresh_active && !m.refresh_keys.is_empty() {
+        m.refresh_active = true
+        m.refresh_next_ms = m.state.now + 380
+    } else if full && m.refresh_keys.is_empty() {
+        m.state.refreshing = false
+        m.refresh_full = false
+        m.state.settings.last_full_refresh = m.state.now
+    }
+}
+
+fn advance_refresh(mut m: DemoModel) -> bool {
+    if !m.refresh_active || m.state.now < m.refresh_next_ms { return false }
+    if m.refresh_idx < m.refresh_keys.len() {
+        let key = m.refresh_keys[m.refresh_idx].clone()
+        let _ = m.state.pending.remove(key.clone())
+        for i in 0..m.state.accounts.len() {
+            if m.state.accounts[i].key() != key { continue }
+            if m.state.accounts[i].level.is_empty() && !m.state.accounts[i].name.is_empty() {
+                m.state.accounts[i] = la.Account {
+                    level: "30", tier: "Silver", division: "II", lp: "45"
+                    reached_last_season: "Bronze I", ..m.state.accounts[i].clone()
+                }
+            }
+            break
+        }
+        if m.state.refreshing {
+            m.state.refresh_done = std.num.min(m.state.refresh_total, m.state.refresh_done + 1)
+        }
+        m.refresh_idx += 1
+        m.refresh_next_ms = m.state.now + 180
+    } else {
+        if m.refresh_full {
+            m.state.refreshing = false
+            m.state.pending = Set.new()
+            m.state.settings.last_full_refresh = m.state.now
+        }
+        m.refresh_keys = []
+        m.refresh_idx = 0
+        m.refresh_full = false
+        m.refresh_active = false
+    }
+    true
+}
+
+fn advance_login(mut m: DemoModel) -> bool {
+    if !m.login_active || m.state.now < m.login_next_ms { return false }
+    let .Some(l) = m.state.login else { m.login_active = false; return false }
+    let l = l.clone()
+    let step = m.login_step
+    m.login_step += 1
+    if !l.via_riot {
+        if step == 0 {
+            l.reach(.Focus, m.state.words)
+            m.state.login = .Some(l)
+            m.login_next_ms = m.state.now + 550
+        } else if step == 1 {
+            l.reach(.Type, m.state.words)
+            m.state.login = .Some(l)
+            m.login_next_ms = m.state.now + 750
+        } else {
+            l.reach(.Done, m.state.words)
+            l.end(.Success, m.state.say("toast.loggedIn"), "", false)
+            m.state.login = .Some(l)
+            m.login_active = false
+        }
+        return true
+    }
+    let launches = m.state.settings.launch_game
+    if step == 0 {
+        l.reach(.OpenClient, m.state.words)
+        m.state.login = .Some(l)
+        m.login_next_ms = m.state.now + 550
+    } else if step == 1 {
+        l.reach(.SignOut, m.state.words)
+        m.state.login = .Some(l)
+        m.login_next_ms = m.state.now + 600
+    } else if step == 2 {
+        l.reach(.SignIn, m.state.words)
+        m.state.login = .Some(l)
+        m.login_next_ms = m.state.now + 950
+    } else if launches && step == 3 {
+        l.reach(.LaunchGame, m.state.words)
+        m.state.login = .Some(l)
+        m.login_next_ms = m.state.now + 550
+    } else if launches && step >= 4 && step <= 7 {
+        if step == 4 { l.reach(.Updating, m.state.words) }
+        let percents: [u64; 4] = [18, 46, 74, 94]
+        let p = percents[step - 4]
+        l.updating = true
+        l.percent = .Some(p)
+        l.remaining_ms = (100 - p) * 1000
+        m.state.login = .Some(l)
+        m.login_next_ms = m.state.now + 350
+    } else if launches && step == 8 {
+        l.updating = false
+        l.percent = .None
+        l.reach(.LaunchGame, m.state.words)
+        m.state.login = .Some(l)
+        m.login_next_ms = m.state.now + 500
+    } else {
+        l.reach(.Done, m.state.words)
+        l.end(.Success, m.state.say("login.success"), "", false)
+        m.state.login = .Some(l)
+        m.login_active = false
+    }
+    true
+}
+
+fn advance_panel_login(mut m: DemoModel) -> bool {
+    if !m.panel_login_active || m.state.now < m.panel_login_next_ms { return false }
+    if !m.state.panel.busy() { m.panel_login_active = false; return false }
+    let step = m.panel_login_step
+    m.panel_login_step += 1
+    if step == 0 {
+        m.state.panel_step(.SignOut)
+        m.panel_login_next_ms = m.state.now + 600
+    } else if step == 1 {
+        m.state.panel_step(.SignIn)
+        m.panel_login_next_ms = m.state.now + 950
+    } else if step == 2 {
+        m.state.panel_step(.LaunchGame)
+        m.panel_login_next_ms = m.state.now + 600
+    } else {
+        m.state.panel_end("", .None, false)
+        m.panel_login_active = false
+    }
+    true
+}
+
+fn advance_update(mut m: DemoModel) -> bool {
+    if m.update_sim == .None || m.state.now < m.update_next_ms { return false }
+    match m.update_sim {
+        .None => false
+        .Checking => {
+            let status = la.view.UpdateView {
+                phase: .Available, version: NEW_VERSION
+                url: "https://github.com/Tariolle/LeagueAccounts/releases", installable: true
+            }
+            let _ = m.state.update_closed.remove(status.key())
+            m.state.update = status
+            m.update_sim = .None
+            true
+        }
+        .Downloading => {
+            if m.update_step <= 15 {
+                m.state.update = la.view.UpdateView {
+                    phase: .Downloading, version: NEW_VERSION
+                    received: NEW_SIZE * m.update_step / 15, total: NEW_SIZE, installable: true
+                }
+                m.update_step += 1
+                m.update_next_ms = m.state.now + 120
+            } else {
+                m.state.update = la.view.UpdateView { phase: .Ready, version: NEW_VERSION, installable: true }
+                m.update_sim = .None
+            }
+            true
+        }
+    }
+}
+
+fn advance_all(mut m: DemoModel) -> bool {
+    let changed = m.state.tick()
+    if m.panel_mode {
+        let was_moving = m.state.panel.moving()
+        let was_leaving = m.state.panel.leaves_at != 0 && m.state.now >= m.state.panel.leaves_at
+        m.state.panel.tick(m.state.now)
+        if was_moving || was_leaving { changed = true }
+    }
+    if advance_refresh(mut m) { changed = true }
+    if advance_login(mut m) { changed = true }
+    if advance_panel_login(mut m) { changed = true }
+    if advance_update(mut m) { changed = true }
+    let cd = countdown_sec(m.state)
+    if cd != m.last_countdown_sec {
+        m.last_countdown_sec = cd
+        if !m.panel_mode { changed = true }
+    }
+    changed
+}
+
+fn close_edit_dialog(mut s: la.view.State) {
+    s.form = la.view.Form {}
+    if !s.dialogs.is_empty() && s.dialogs[s.dialogs.len() - 1] is .Edit { .. } {
+        let _ = try s.dialogs.remove(s.dialogs.len() - 1)
+    }
+}
+
+fn run_work(mut m: DemoModel, move work: la.view.Work) {
+    match move work {
+        .Window { act } => match act {
+            .Maximize => m.state.maximized = !m.state.maximized
+            .Minimize | .Close => m.state.toast(.Info, "Browser demo", "Window controls are simulated here.")
+        }
+        .ShowApp => {
+            m.panel_mode = false
+            m.state.panel.near = false
+        }
+        .HideWindow | .SavePrefs | .RetryLoad => {}
+        .Refresh { .. } => {
+            let keys: Vec<la.AccountKey> = []
+            for a in m.state.accounts { keys.push(a.key()) }
+            start_refresh(mut m, keys, true)
+        }
+        .Copy { note, .. } => m.state.toast(.Success, m.state.say(note), "")
+        .CopyAccountId { .. } => m.state.toast(.Success, m.state.say("toast.idCopied"), "")
+        .CopyPassword { .. } => m.state.toast(
+            .Success,
+            m.state.say("toast.passCopied"),
+            m.state.words.say_with("toast.passCopiedText", [la.slot("seconds", "$PASSWORD_LASTS_SECS")]),
+        )
+        .OpenProfile { .. } | .OpenUrl { .. } | .OpenLogs => {
+            m.state.toast(.Info, "Browser demo", "External links and folders are disabled in the web demo.")
+        }
+        .Add => {
+            match la.new_account(
+                m.state.form.account_id, m.state.form.name, m.state.form.server,
+                m.state.form.password, m.state.form.description, m.state.form.locale,
+                m.state.form.skip_profile,
+            ) {
+                .Some(account) => {
+                    let dup = false
+                    for a in m.state.accounts { if a.key() == account.key() { dup = true } }
+                    if dup {
+                        m.state.form.busy = false
+                        m.state.form.error = m.state.words.error("duplicate")
+                    } else {
+                        let key = account.key()
+                        m.state.put(account)
+                        m.state.selected = .Some(key.clone())
+                        m.state.form = la.view.Form { server: m.state.last_server.clone(), locale: m.state.last_locale.clone() }
+                        m.state.toast(.Success, m.state.say("toast.added"), "")
+                        start_refresh(mut m, [key], false)
+                    }
+                }
+                .None => {
+                    m.state.form.busy = false
+                    m.state.form.error = m.state.words.error("invalid_region")
+                }
+            }
+        }
+        .AddMany => {
+            let (left, added, skipped): (str, u64, u64) = ("", 0, 0)
+            let keys: Vec<la.AccountKey> = []
+            let server = m.state.form.server.clone()
+            let locale = m.state.form.locale.clone()
+            for line in m.state.form.many.replace("\r\n", "\n").split("\n") {
+                if line.trim().is_empty() { continue }
+                if la.parse_account_line(line) is .Some(l)
+                    && la.new_account(l.account_id, l.name, server, l.password, "", locale, false) is .Some(a) {
+                    let dup = false
+                    for existing in m.state.accounts { if existing.key() == a.key() { dup = true } }
+                    if !dup {
+                        let k = a.key()
+                        m.state.put(a)
+                        keys.push(k)
+                        added += 1
+                        continue
+                    }
+                }
+                if skipped > 0 { left.push("\n") }
+                left.push(line)
+                skipped += 1
+            }
+            m.state.form.busy = false
+            m.state.form.many = left
+            let text = if skipped > 0 { m.state.words.say_with("toast.multiSkipped", [la.slot("count", "$skipped")]) } else { "" }
+            m.state.toast(if added > 0 { .Success } else { .Info }, m.state.words.say_with("toast.multiAdded", [la.slot("count", "$added")]), text)
+            if added > 0 && skipped == 0 { m.state.adding = .None; m.state.form = la.view.Form {} }
+            if !keys.is_empty() { start_refresh(mut m, keys, false) }
+        }
+        .SaveEdit { key } => {
+            let renamed = false
+            for i in 0..m.state.accounts.len() {
+                if m.state.accounts[i].key() != key { continue }
+                let new_name = m.state.form.name.trim().clone()
+                renamed = m.state.accounts[i].name != new_name
+                let next = la.Account {
+                    name: new_name, description: m.state.form.description.trim().clone()
+                    locale: la.normalize_locale(m.state.form.locale)
+                    skip_profile_update: m.state.form.skip_profile, ..m.state.accounts[i].clone()
+                }
+                if renamed { next.level = ""; next.tier = "Unranked"; next.division = ""; next.lp = ""; next.reached_last_season = "N/A" }
+                m.state.accounts[i] = next
+                break
+            }
+            close_edit_dialog(mut m.state)
+            m.state.toast(.Success, m.state.say("toast.updated"), "")
+            if renamed { start_refresh(mut m, [key], false) }
+        }
+        .Delete { key } => {
+            if !m.state.still {
+                let shown = m.state.cards()
+                for i in 0..shown.len() {
+                    if shown[i].key() == key { m.state.departing.push((shown[i].to_file(), i, m.state.now + 200)); break }
+                }
+            }
+            let kept: Vec<la.Account> = []
+            for a in m.state.accounts { if a.key() != key { kept.push(a.clone()) } }
+            m.state.accounts = kept
+            if m.state.selected == .Some(key) { m.state.selected = .None }
+            m.state.toast(.Success, m.state.say("toast.deleted"), "")
+        }
+        // `.CheckLeague` opens the login screen (which enqueues `.Login` once).
+        .CheckLeague { key, launch_banned } => {
+            if m.state.login.is_none() {
+                m.state.show_login(key, false, launch_banned)
+            }
+        }
+        // `.Login` starts only the main login simulation; `show_login` has already run.
+        .Login { .. } => {
+            if m.panel_login_active {
+                if m.state.login is .Some(l) {
+                    let l = l.clone()
+                    l.end(.Error, m.state.say("login.failed"), m.state.words.error("login_busy"), false)
+                    m.state.login = .Some(l)
+                }
+            } else {
+                m.login_active = true
+                m.login_step = 0
+                m.login_next_ms = m.state.now + 450
+            }
+        }
+        .PanelLogin { .. } => {
+            if m.login_active {
+                m.state.panel_end("login_busy", .None, false)
+            } else {
+                m.panel_login_active = true
+                m.panel_login_step = 0
+                m.state.panel_step(.OpenClient)
+                m.panel_login_next_ms = m.state.now + 550
+            }
+        }
+        .CancelLogin => {
+            if m.panel_mode && (m.panel_login_active || m.state.panel.busy()) {
+                m.panel_login_active = false
+                m.state.panel_end("login_cancelled", .None, false)
+            } else if m.login_active || m.state.login.is_some() {
+                m.login_active = false
+                m.state.login = .None
+            } else if m.panel_login_active || m.state.panel.busy() {
+                m.panel_login_active = false
+                m.state.panel_end("login_cancelled", .None, false)
+            }
+        }
+        .LoadSettings => {
+            m.state.draft = la.view.Draft {
+                settings: m.state.settings.clone()
+                startup: m.state.startup
+                language: m.state.words.lang
+                minutes: "${m.state.settings.interval_minutes}"
+            }
+            m.state.dialogs.push(.Settings)
+        }
+        .SaveSettings => {
+            let lang = m.state.draft.language
+            m.state.settings = la.Settings { ui_language: lang.code(), ..m.state.draft.settings.clone() }
+            m.state.startup = m.state.draft.startup
+            m.state.words = load_words(lang)
+            m.state.draft.busy = false
+            m.state.update_shown = false
+            if !m.state.dialogs.is_empty() && m.state.dialogs[m.state.dialogs.len() - 1] is .Settings {
+                let _ = try m.state.dialogs.remove(m.state.dialogs.len() - 1)
+            }
+            m.state.toast(.Success, m.state.say("settings.saved"), "")
+        }
+        .SaveLanguage { lang } => {
+            m.state.settings.ui_language = lang.code()
+            m.state.words = load_words(lang)
+            if !m.state.dialogs.is_empty() && m.state.dialogs[m.state.dialogs.len() - 1] is .Welcome {
+                let _ = try m.state.dialogs.remove(m.state.dialogs.len() - 1)
+            }
+        }
+        .Import | .Export => {
+            m.state.toast(.Info, "Browser demo", "File import/export is available in the Windows app.")
+        }
+        .PasteMany => {
+            // Native paste is handled directly by the browser `<textarea>` / `paste` event.
+        }
+        .EnablePlugin => {
+            m.state.plugin = .On
+            m.state.settings.client_button = true
+            m.state.draft.settings.client_button = true
+            m.state.toast(.Success, m.state.say("plugin.installed"), "")
+        }
+        .RemovePlugin => {
+            m.state.plugin = .Off
+            m.state.toast(.Info, m.state.say("plugin.removed"), "")
+        }
+        .PluginDeclined => { m.state.settings.client_button_declined = true }
+        .CheckUpdate => {
+            m.state.update_shown = true
+            m.state.update = la.view.UpdateView { phase: .Checking }
+            m.update_sim = .Checking
+            m.update_next_ms = m.state.now + 400
+        }
+        .InstallUpdate => {
+            m.update_sim = .Downloading
+            m.update_step = 0
+            m.update_next_ms = m.state.now + 100
+        }
+        .RestartUpdate => {
+            m.state.update = la.view.UpdateView {}
+            m.update_sim = .None
+            m.state.toast(.Success, "Browser demo", "Update simulated.")
+        }
+    }
+}
+
+fn on_demo(mut m: DemoModel, move msg: la.view.Msg, move cmds: ui.Cmds<la.view.Msg>) -> ui.Cmds<la.view.Msg> {
+    let c = move cmds
+    m.state.answer(move msg, mut c)
+    while !m.state.work.is_empty() {
+        let next: Option<la.view.Work> = try m.state.work.remove(0)
+        if move next is .Some(work) { run_work(mut m, move work) }
+    }
+    sync_panel_mode_art(mut m)
+    let _ = advance_all(mut m)
+    move c
+}
+
+fn path_id(parts: [str]) -> ui.Id {
+    let id = ui.key("root")
+    for part in parts { id = id.child(part) }
+    id
+}
+
+fn field_exists(surface: ui.web.Surface<la.view.Msg>, id: ui.Id) -> bool {
+    for f in surface.win.slab.v.fields {
+        if f.id == id { return true }
+    }
+    false
+}
+
+fn sooner(best: u64, now: u64, due: u64) -> u64 {
+    let wait = if due > now { due - now } else { 16u64 }
+    let clamped = if wait < 16u64 { 16u64 } else { wait }
+    if best == 0u64 || clamped < best { clamped } else { best }
+}
+
+/// Computes the next wakeup delay in milliseconds for JS scheduling without multiplying `Cmds.after`.
+/// Returns `0` when idle, `1` when animating (rAF), or `>= 16` for a timed wakeup.
+fn compute_wakeup_ms(m: DemoModel) -> u32 {
+    let s = m.state
+    let now = s.now
+    // Continuous animations (ring spinner, panel progress bar, wheel momentum, departing cards).
+    let animating_main = !m.panel_mode && !s.still
+        && (s.refreshing || !s.pending.is_empty() || login_in_progress(s) || s.opening() || !s.departing.is_empty())
+    let animating_panel = m.panel_mode && !s.still && (s.panel.busy() || s.panel.moving())
+    if animating_main || animating_panel { return 1u32 }
+
+    let best: u64 = 0u64
+    if m.refresh_active { best = sooner(best, now, m.refresh_next_ms) }
+    if m.login_active { best = sooner(best, now, m.login_next_ms) }
+    if m.panel_login_active { best = sooner(best, now, m.panel_login_next_ms) }
+    if m.update_sim != .None { best = sooner(best, now, m.update_next_ms) }
+    if s.still && (!s.departing.is_empty() || s.opening()) { best = sooner(best, now, now + 100u64) }
+    if !s.toasts.is_empty() || s.tip.is_some() { best = sooner(best, now, now + 120u64) }
+    if m.panel_mode && s.panel.leaves_at != 0 { best = sooner(best, now, s.panel.leaves_at) }
+    if m.panel_mode && s.panel.moving() { best = sooner(best, now, now + 16u64) }
+    if !m.panel_mode && !s.refreshing {
+        if s.settings.next_refresh_at() is .Some(at) && at > now {
+            let left = at - now
+            let rem = (left - 1u64) % 1000u64 + 1u64
+            best = sooner(best, now, now + rem)
+        }
+    }
+    if best > 60_000u64 { 60_000u32 } else { best.to_u32() }
+}
+
+@export("open_surface")
+pub fn open_surface(width: f32, height: f32, reduced: bool) -> u64 {
+    let surface = ui.web.Surface.open_with_capacity<la.view.Msg>(4096u64, width, height, reduced)
+    std.hot.box_new<Handle>(Handle {
+        model: init_model(width, reduced)
+        surface: move surface
+    })
+}
+
+@export("close_surface")
+pub fn close_surface(handle: u64) -> bool {
+    std.hot.try_box_drop<Handle>(handle)
+}
+
+@export("set_demo_panel")
+pub fn set_demo_panel(handle: u64, on: u32) -> u32 {
+    let .Some(h) = std.hot.try_box_take<Handle>(handle) else { return 0u32 }
+    defer { std.hot.box_put<Handle>(handle, move h) }
+    let want = on != 0u32
+    if h.model.panel_mode != want {
+        h.model.panel_mode = want
+        h.model.state.panel.near = want
+        // Preserve active `.Busy` / `.Done` / `.Failed` states when re-entering panel mode.
+        if want && h.model.state.panel.face is .Idle {
+            h.model.state.panel.face = .List
+        }
+        h.surface.win.invalidate()
+    }
+    1u32
+}
+
+@export("is_panel_mode")
+pub fn is_panel_mode(handle: u64) -> u32 {
+    let .Some(h) = std.hot.try_box_take<Handle>(handle) else { return 0u32 }
+    defer { std.hot.box_put<Handle>(handle, move h) }
+    if h.model.panel_mode { 1u32 } else { 0u32 }
+}
+
+@export("is_chinese")
+pub fn is_chinese(handle: u64) -> u32 {
+    let .Some(h) = std.hot.try_box_take<Handle>(handle) else { return 0u32 }
+    defer { std.hot.box_put<Handle>(handle, move h) }
+    if h.model.state.words.lang.chinese() { 1u32 } else { 0u32 }
+}
+
+@export("ui_scale")
+pub fn ui_scale(handle: u64) -> u32 {
+    let .Some(h) = std.hot.try_box_take<Handle>(handle) else { return 100u32 }
+    defer { std.hot.box_put<Handle>(handle, move h) }
+    h.model.state.settings.ui_scale.to_u32()
+}
+
+@export("demo_wakeup_ms")
+pub fn demo_wakeup_ms(handle: u64) -> u32 {
+    let .Some(h) = std.hot.try_box_take<Handle>(handle) else { return 0u32 }
+    defer { std.hot.box_put<Handle>(handle, move h) }
+    compute_wakeup_ms(h.model)
+}
+
+@export("cursor_of")
+pub fn cursor_of(handle: u64) -> u32 {
+    let .Some(h) = std.hot.try_box_take<Handle>(handle) else { return 0u32 }
+    defer { std.hot.box_put<Handle>(handle, move h) }
+    match ui.engine.cursor_over(h.surface.win.slab.v.decl, h.surface.win.slab.shown) {
+        .Pointer => 1u32
+        .Text => 2u32
+        _ => 0u32
+    }
+}
+
+/// Returns the `ui.Id` of the active password `<input>` while concealed (`!form.reveal`), or `0`.
+@export("masked_field_id")
+pub fn masked_field_id(handle: u64) -> u64 {
+    let .Some(h) = std.hot.try_box_take<Handle>(handle) else { return 0u64 }
+    defer { std.hot.box_put<Handle>(handle, move h) }
+    if h.model.panel_mode || h.model.state.form.reveal { return 0u64 }
+    let s = h.model.state
+    if !s.dialogs.is_empty() {
+        let top = s.dialogs.len() - 1
+        if s.dialogs[top] is .Edit { .. } {
+            let id = path_id(["dialog-$top", "middle", "box", "frame-place", "frame", "inside", "body", "content", "password", "edge", "box", "text-box", "text"])
+            if field_exists(h.surface, id) { return id.bits }
+        }
+    }
+    if s.adding == .Some(false) {
+        let id = path_id(["drawer", "side", "panel", "body", "fields", "password", "edge", "box", "text-box", "text"])
+        if field_exists(h.surface, id) { return id.bits }
+    }
+    0u64
+}
+
+/// Returns the `ui.Id` of the bulk-add hit control when the Bulk Add tab is open, or `0`.
+@export("many_control_id")
+pub fn many_control_id(handle: u64) -> u64 {
+    let .Some(h) = std.hot.try_box_take<Handle>(handle) else { return 0u64 }
+    defer { std.hot.box_put<Handle>(handle, move h) }
+    if h.model.panel_mode || h.model.state.adding != .Some(true) { return 0u64 }
+    path_id(["drawer", "side", "panel", "body", "fields", "many", "lines", "hit"]).bits
+}
+
+@export("set_many_text")
+pub fn set_many_text(handle: u64, data: [u8]) -> u32 {
+    let .Some(h) = std.hot.try_box_take<Handle>(handle) else { return 0u32 }
+    defer { std.hot.box_put<Handle>(handle, move h) }
+    let text = try { std.text.from_utf8_slice(data)? } catch { std.Malformed => return 0u32 }
+    let norm = text.replace("\r\n", "\n").replace("\r", "\n")
+    if h.model.state.form.many != norm {
+        h.model.state.form.many = norm
+        h.surface.win.invalidate()
+    }
+    1u32
+}
+
+@export("read_many_text")
+pub fn read_many_text(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(h) = std.hot.try_box_take<Handle>(handle) else { return 0u32 }
+    defer { std.hot.box_put<Handle>(handle, move h) }
+    let src = h.model.state.form.many
+    let n = src.len()
+    if out.len() >= n {
+        for i in 0u64..n { out[i] = src.byte(i) }
+    }
+    n.to_u32()
+}
+
+@export("step_surface")
+pub fn step_surface(
+    handle: u64, now_ns: u64, kind: u32, mods: u32, a: i32, b: i32, mut header: [u32],
+) -> u32 {
+    let .Some(h) = std.hot.try_box_take<Handle>(handle) else { return 0u32 }
+    defer { std.hot.box_put<Handle>(handle, move h) }
+    h.model.state.now = BASE_NOW + now_ns / 1_000_000u64
+    if kind == 2u32 && a > 0 { h.model.state.width = a.to_f32() / 16.0 }
+    let changed = advance_all(mut h.model)
+    let animating_login = !h.model.panel_mode && !h.model.state.still && login_in_progress(h.model.state)
+    let animating_panel = h.model.panel_mode && !h.model.state.still && h.model.state.panel.busy()
+    if changed || ((kind == 0u32 || kind == 1u32) && (animating_login || animating_panel)) {
+        h.surface.win.invalidate()
+    }
+    sync_fontset_rev(mut h)
+    let hdr = h.surface.step_with(mut h.model, now_ns, kind, mods, a, b, draw_demo, on_demo)
+    // Language may have changed inside `on_demo`; if so, bump `fontset_rev` and redraw immediately.
+    let want_odd: u64 = if h.model.state.words.lang.chinese() { 1u64 } else { 0u64 }
+    if (h.surface.shell.fontset_rev & 1u64) != want_odd {
+        h.surface.shell.fontset_rev = h.surface.shell.fontset_rev + 1u64
+        h.surface.win.invalidate()
+        let hdr2 = h.surface.step_with(mut h.model, now_ns, 0u32, 0u32, 0, 0, draw_demo, on_demo)
+        return ui.web.write_header(hdr2, mut header)
+    }
+    ui.web.write_header(hdr, mut header)
+}
+
+@export("edit_surface")
+pub fn edit_surface(
+    handle: u64, id: u64, time_ns: u64, basis: u64, command: u32, anchor: u32, caret: u32, data: [u8],
+) -> bool {
+    let .Some(h) = std.hot.try_box_take<Handle>(handle) else { return false }
+    defer { std.hot.box_put<Handle>(handle, move h) }
+    h.model.state.now = BASE_NOW + time_ns / 1_000_000u64
+    h.surface.edit_with(mut h.model, id, time_ns, basis, command, anchor, caret, data, draw_demo, on_demo)
+}
+
+@export("read_surface_text")
+pub fn read_surface_text(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(h) = std.hot.try_box_take<Handle>(handle) else { return 0u32 }
+    defer { std.hot.box_put<Handle>(handle, move h) }
+    let len = out.len()
+    h.surface.copy_text(mut out[0u64..len])
+}
+
+@export("read_surface_quads")
+pub fn read_surface_quads(handle: u64, mut out: [ui.engine.QuadInst]) -> u32 {
+    let .Some(h) = std.hot.try_box_take<Handle>(handle) else { return 0u32 }
+    defer { std.hot.box_put<Handle>(handle, move h) }
+    let len = out.len()
+    h.surface.copy_quads(mut out[0u64..len])
+}
+
+@export("read_surface_tris")
+pub fn read_surface_tris(handle: u64, mut out: [ui.engine.TriInst]) -> u32 {
+    let .Some(h) = std.hot.try_box_take<Handle>(handle) else { return 0u32 }
+    defer { std.hot.box_put<Handle>(handle, move h) }
+    let len = out.len()
+    h.surface.copy_tris(mut out[0u64..len])
+}
+
+@export("read_surface_icons")
+pub fn read_surface_icons(handle: u64, mut out: [ui.engine.IconRun]) -> u32 {
+    let .Some(h) = std.hot.try_box_take<Handle>(handle) else { return 0u32 }
+    defer { std.hot.box_put<Handle>(handle, move h) }
+    let len = out.len()
+    h.surface.copy_icons(mut out[0u64..len])
+}
+
+@export("read_surface_runs")
+pub fn read_surface_runs(handle: u64, mut out: [ui.engine.TextRun]) -> u32 {
+    let .Some(h) = std.hot.try_box_take<Handle>(handle) else { return 0u32 }
+    defer { std.hot.box_put<Handle>(handle, move h) }
+    let len = out.len()
+    h.surface.copy_runs(mut out[0u64..len])
+}
+
+@export("read_surface_glyphs")
+pub fn read_surface_glyphs(handle: u64, mut out: [ui.engine.GlyphInst]) -> u32 {
+    let .Some(h) = std.hot.try_box_take<Handle>(handle) else { return 0u32 }
+    defer { std.hot.box_put<Handle>(handle, move h) }
+    let len = out.len()
+    h.surface.copy_glyphs(mut out[0u64..len])
+}
+
+@export("read_surface_strokes")
+pub fn read_surface_strokes(handle: u64, mut out: [ui.engine.StrokeInst]) -> u32 {
+    let .Some(h) = std.hot.try_box_take<Handle>(handle) else { return 0u32 }
+    defer { std.hot.box_put<Handle>(handle, move h) }
+    let len = out.len()
+    h.surface.copy_strokes(mut out[0u64..len])
+}
+
+@export("read_surface_images")
+pub fn read_surface_images(handle: u64, mut out: [ui.engine.ImageInst]) -> u32 {
+    let .Some(h) = std.hot.try_box_take<Handle>(handle) else { return 0u32 }
+    defer { std.hot.box_put<Handle>(handle, move h) }
+    let len = out.len()
+    h.surface.copy_images(mut out[0u64..len])
+}
+
+@export("read_surface_clips")
+pub fn read_surface_clips(handle: u64, mut out: [ui.engine.ClipRect]) -> u32 {
+    let .Some(h) = std.hot.try_box_take<Handle>(handle) else { return 0u32 }
+    defer { std.hot.box_put<Handle>(handle, move h) }
+    let len = out.len()
+    h.surface.copy_clips(mut out[0u64..len])
+}
+
+@export("read_surface_controls")
+pub fn read_surface_controls(handle: u64, mut out: [ui.engine.A11yNode]) -> u32 {
+    let .Some(h) = std.hot.try_box_take<Handle>(handle) else { return 0u32 }
+    defer { std.hot.box_put<Handle>(handle, move h) }
+    let len = out.len()
+    h.surface.copy_controls(mut out[0u64..len])
+}
+
+@export("read_surface_names")
+pub fn read_surface_names(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(h) = std.hot.try_box_take<Handle>(handle) else { return 0u32 }
+    defer { std.hot.box_put<Handle>(handle, move h) }
+    let len = out.len()
+    h.surface.copy_names(mut out[0u64..len])
+}
+
+@export("read_surface_surfaces")
+pub fn read_surface_surfaces(handle: u64, mut out: [ui.web.SurfaceWire]) -> u32 {
+    let .Some(h) = std.hot.try_box_take<Handle>(handle) else { return 0u32 }
+    defer { std.hot.box_put<Handle>(handle, move h) }
+    let len = out.len()
+    h.surface.copy_surfaces(mut out[0u64..len])
+}
