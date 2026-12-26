@@ -2,27 +2,30 @@
 
 ## Building from source
 
-The app is written in [Blood](https://github.com/anomalyco/blood) 0.0.22, a language that is still in development: use that exact version. You also need the Visual Studio C++ Build Tools, Python 3 and Git.
+The app is written in [Blood](https://github.com/anomalyco/blood), a language that is still in development, and follows its latest version. A new release of it can break the build: `app/src/` or the patches in `app/patches/` then need an update. You also need the Visual Studio C++ Build Tools, Python 3 and Git.
 
 ```powershell
 ./scripts/build.ps1         # builds LeagueAccounts.exe
 ./scripts/build.ps1 -Test   # and runs the tests
+./scripts/build.ps1 -Dev    # builds LeagueAccounts-dev.exe, with made-up accounts
 ```
 
 To use a local build, close the app and replace the `LeagueAccounts.exe` you
 run, keeping the previous exe beside it as `LeagueAccounts.exe.bak-YYYYMMDD`.
 Account data lives in `%APPDATA%\LeagueAccounts` and is untouched.
 
+`LeagueAccounts-dev.exe` is for looking at the interface: sign-ins, ranks and updates are simulated, and it reads no account, password or Riot program. What is changed in it is forgotten when it closes.
+
 | Place | Contents |
 |---|---|
 | `app/src/` | Accounts, OP.GG, ranks, Riot login, updates, the button inside the client. Tests are in `*_tests.blood`, or under the code they check |
 | `app/src/view/` | The interface: `state.blood` holds what is shown and what each action does, the others draw it |
 | `app/src/win/` | Everything that calls Windows |
-| `app/src/tools/` | Packing files into the program, and drawing screens to pictures |
+| `app/src/tools/` | Packing files into the program, drawing screens to pictures, and the app with made-up accounts |
 | `app/assets/` | Texts, pictures, fonts, and the two scripts that run inside Riot's clients |
 | `app/patches/` | A change to Blood's interface package |
 
-`scripts/blood-workspace.py` lays the app and its packages out in one work folder, because Blood 0.0.22 refuses the C files of a downloaded interface package on Windows. It also applies `app/patches/ui.patch`: without it the whole window is drawn again for each change, which takes about a quarter of a processor core on a computer without a graphics card while the refresh countdown shows. `app/patches/pictures.patch` lets the app notice that the graphics card was reset, so that it loads its pictures again. When Blood or that package is updated, check whether all of this is still needed.
+`scripts/blood-workspace.py` lays the app and its packages out in one work folder, because Blood refuses the C files of a downloaded interface package on Windows. It also applies `app/patches/ui.patch`: without it the whole window is drawn again for each change, which takes about a quarter of a processor core on a computer without a graphics card while the refresh countdown shows. The patch also shows a hand over what can be clicked and passes on right clicks, which the package does not do on Windows. `app/patches/pictures.patch` lets the app notice that the graphics card was reset, so that it loads its pictures again. When Blood or that package is updated, check whether all of this is still needed.
 
 Version 3 was written in Rust and TypeScript; its last commit is `f9a6178`.
 

@@ -252,11 +252,7 @@ fn accounts(mut v: ui.View<Msg>, s: State, shown: [la.Account], width: f32) {
 
 fn card_input(mut v: ui.View<Msg>, a: la.Account) {
     let key = a.key()
-    v.on_input({ move e => match e.kind {
-        .Down { button: .Right, .. } => .Send(Msg.Open { what: .Menu { key: key.clone() }, at: ui.Rect { x: e.rect.x + e.x, y: e.rect.y + e.y, w: 0.0, h: 0.0 }, from: ui.NO_KEY })
-        .Down { button: .Left, clicks } => .Send(if clicks == 2 { Msg.Edit { key: key.clone() } } else { Msg.Select { key: key.clone() } })
-        _ => .Pass
-    } })
+    v.on_input({ move e => card_press(e, key) })
 }
 
 fn card(mut v: ui.View<Msg>, s: State, key: str, a: la.Account, width: f32) {
@@ -351,14 +347,14 @@ fn name_line(mut v: ui.View<Msg>, s: State, a: la.Account, lit: bool, size: f32,
 @derive(Copy)
 struct ChipInk { text: u32, border: u32, fill: f32 }
 
-fn chip(mut v: ui.View<Msg>, s: State, key: str, art: Option<(str, Ink)>, text: str, ink: ChipInk, detail: str) {
+fn chip(mut v: ui.View<Msg>, s: State, a: la.Account, key: str, art: Option<(str, Ink)>, text: str, ink: ChipInk, detail: str) {
     let style = v.style(ui.Style { border_w: 1.0, border: .Some(rgb(ink.border)), bg: .Some(rgba(ink.border, ink.fill)) })
     let id = v.scope_id().child(key)
     v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 15.0 }, align: .Center, gap: 3.0, style, pad: ui.Insets.xy(5.0, 0.0) }, |mut v| {
         if art is .Some((name, color)) { icon(mut v, s, "icon", name, 11, color) }
         line(mut v, "text", text, 10.0, BODY, rgb(ink.text))
     })
-    tooltip(mut v, s, id, detail)
+    card_tooltip(mut v, s, id, detail, a.key())
 }
 
 /// Region, level, suspension, decay, phone and note, then the account ID.
@@ -383,7 +379,7 @@ fn chips(mut v: ui.View<Msg>, s: State, a: la.Account, room: f32, row: bool) {
     let below = used + id_w > room - (if row { 0.0 } else { 16.0 })
     v.stack("meta", ui.Box { w: .Fill, h: .Fixed { pt: if row && below { 29.0 } else { 15.0 } } }, |mut v| {
         v.row("chips", ui.Box { w: .Fill, h: .Fixed { pt: 15.0 }, align: .Center, gap: if row { 7.0 } else { 6.0 } }, |mut v| {
-            chip(mut v, s, "server", .None, a.region_display, ChipInk { text: 0xA6B3B7, border: 0x4C5A60, fill: 0.0 }, "")
+            chip(mut v, s, a, "server", .None, a.region_display, ChipInk { text: 0xA6B3B7, border: 0x4C5A60, fill: 0.0 }, "")
             if !level_text.is_empty() {
                 v.row("level", ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center }, |mut v| {
                     line(mut v, "word", level_text, 10.0, BODY, rgb(0x93A3AB))
@@ -392,23 +388,23 @@ fn chips(mut v: ui.View<Msg>, s: State, a: la.Account, room: f32, row: bool) {
             }
             if ban is .Some(b) {
                 let detail = if b.until is .Some(until) { s.words.say_with("ban.until", [la.slot("date", s.words.date_time(until, s.zone))]) } else { s.say("ban.permanent") }
-                chip(mut v, s, "ban", .Some(("warning", .Rust)), ban_text, ChipInk { text: 0xE8A49B, border: 0x8F3A33, fill: 0.14 }, detail)
+                chip(mut v, s, a, "ban", .Some(("warning", .Rust)), ban_text, ChipInk { text: 0xE8A49B, border: 0x8F3A33, fill: 0.14 }, detail)
             }
             if left is .Some(d) && a.decay is .Some(decay) {
                 let (ink, art): (ChipInk, Ink) = if d.soonest == 0 { (ChipInk { text: 0xE8A49B, border: 0x8F3A33, fill: 0.14 }, .Rust) }
                     else if d.soonest <= 3 { (ChipInk { text: CREAM, border: GOLD, fill: 0.1 }, .Gold) }
                     else { (ChipInk { text: MUTED, border: UMBER, fill: 0.0 }, .Bronze) }
-                chip(mut v, s, "decay", .Some(("clock", art)), decay_text, ink, s.words.decay_detail(decay, d, s.zone))
+                chip(mut v, s, a, "decay", .Some(("clock", art)), decay_text, ink, s.words.decay_detail(decay, d, s.zone))
             }
             if a.phone_verified == .Some(true) {
                 let id = v.scope_id().child("phone")
                 v.stack("phone", ui.Box { w: .Fixed { pt: 10.0 }, h: .Fixed { pt: 14.0 } }, |mut v| v.image("art", ui.Size { w: 10.0, h: 14.0 }, s.art.find(icon_name("mobile", 20, .Gold))))
-                tooltip(mut v, s, id, "${s.say("phone.linked")}\n${s.say("phone.detail")}")
+                card_tooltip(mut v, s, id, "${s.say("phone.linked")}\n${s.say("phone.detail")}", a.key())
             }
             if !a.description.is_empty() {
                 let id = v.scope_id().child("note")
                 icon(mut v, s, "note", "info-icon", 12, .Soft)
-                tooltip(mut v, s, id, a.description)
+                card_tooltip(mut v, s, id, a.description, a.key())
             }
             if row && !below { line(mut v, "account-id", a.account_id, 10.5, BODY, rgb(0x738891)) }
         })
@@ -460,7 +456,7 @@ fn rank_block(mut v: ui.View<Msg>, s: State, a: la.Account, size: f32, room: f32
                 })
             }
         })
-        tooltip(mut v, s, id, s.words.rank_detail(a, s.mode, s.now, s.zone))
+        card_tooltip(mut v, s, id, s.words.rank_detail(a, s.mode, s.now, s.zone), a.key())
         if pending { v.col("wait", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }, |mut v| spinner(mut v, s, "ring", 24.0)) }
     })
 }

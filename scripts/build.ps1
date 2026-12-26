@@ -1,15 +1,18 @@
 <#
 .SYNOPSIS
-  Builds LeagueAccounts.exe with Blood, and runs the tests with -Test.
+  Builds LeagueAccounts.exe with Blood, and runs the tests with -Test. With -Dev, builds
+  LeagueAccounts-dev.exe instead: the same window with made-up accounts, to look at it.
 
 .DESCRIPTION
-  Needs Blood 0.0.22 (`blood` on PATH), Python 3 and Git. The work folder is made again each time.
+  Needs the latest Blood (`blood` on PATH), Python 3 and Git. The work folder is made again each
+  time. app/package.lock follows the Blood that is installed.
 
 .EXAMPLE
   pwsh -File scripts/build.ps1 -Test
 #>
 param(
-    [string] $Out = (Join-Path (Split-Path $PSScriptRoot) 'LeagueAccounts.exe'),
+    [switch] $Dev,
+    [string] $Out = (Join-Path (Split-Path $PSScriptRoot) $(if ($Dev) { 'LeagueAccounts-dev.exe' } else { 'LeagueAccounts.exe' })),
     [string] $Work = (Join-Path ([IO.Path]::GetTempPath()) 'leagueaccounts-build'),
     [switch] $Test
 )
@@ -33,11 +36,12 @@ function Invoke-Step([string] $name, [scriptblock] $command) {
 if (Test-Path $Work) { Remove-Item $Work -Recurse -Force }
 $null = New-Item $Work -ItemType Directory
 Push-Location "$root/app"
-try { Invoke-Step 'packages' { blood pkg fetch } } finally { Pop-Location }
+try { Invoke-Step 'packages' { blood pkg update } } finally { Pop-Location }
 Invoke-Step 'workspace' { python "$root/scripts/blood-workspace.py" "$Work/ws" }
 Push-Location "$Work/ws"
 try {
-    Invoke-Step 'build' { blood build la.main -o $Out }
+    $entry = if ($Dev) { 'la.tools.dev.main' } else { 'la.main' }
+    Invoke-Step 'build' { blood build $entry -o $Out }
     Invoke-Step 'pack tool' { blood build la.tools.pack.main -o "$Work/pack.exe" }
     Invoke-Step 'pack' { & "$Work/pack.exe" $Out "$root/app/assets" "$root/app/icon.ico" }
     if ($Test) { Invoke-Step 'tests' { blood test la } }

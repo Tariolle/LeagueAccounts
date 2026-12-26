@@ -1,6 +1,8 @@
+diff --git a/routing/ephemera.blood b/routing/ephemera.blood
+index 90a19c6..1cc76df 100644
 --- a/routing/ephemera.blood
 +++ b/routing/ephemera.blood
-@@ -525,6 +525,16 @@
+@@ -533,6 +533,16 @@ pub fn Ephemera.scroll_by(mut e: ui.engine.Ephemera, id: ui.Id, dy: f32, most: f
      scroll_set(mut e, id, ui.engine.Sprung.rest(to), t_ns)
  }
  
@@ -17,23 +19,59 @@
  /// A trackpad pan by `dy` over a view `view` tall: past either end of `0..most` the content
  /// follows the hand less and less (the 0.55 rubber band) and springs back to the end on
  /// `spring`; with no spring it stops at the end. Momentum is the OS's: it sends more pans.
+diff --git a/slab/layout.blood b/slab/layout.blood
+index 504aa23..edf8ce1 100644
+--- a/slab/layout.blood
++++ b/slab/layout.blood
+@@ -50,6 +50,19 @@ fn field_flags(decl: ui.engine.Decl, i: u64) -> (bool, bool) {
+     (false, any)
+ }
+ 
++/// The pointer's shape over the control it is on: a bar over a text box, a hand over what can be
++/// clicked. A button without a name is the ground beside something, and keeps the arrow.
++@budget(max_heap_allocs: 0)
++pub fn cursor_over(decl: ui.engine.Decl, shown: ui.engine.Shown) -> ui.PointerCursor {
++    for i in 0u64..std.num.min(decl.len(), shown.state.len()) {
++        if (shown.state[i] & ui.engine.HOVER) == 0u8 { continue }
++        if field_flags(decl, i).1 { return ui.PointerCursor.Text }
++        if decl.msg[i] is .None { continue }
++        return if decl.kind[i] is ui.engine.Kind.Button && decl.text_len[i] == 0u32 { ui.PointerCursor.Default } else { ui.PointerCursor.Pointer }
++    }
++    ui.PointerCursor.Default
++}
++
+ @budget(max_heap_allocs: 0)
+ pub fn is_multiline_field(decl: ui.engine.Decl, i: u64) -> bool {
+     let (is_ml, _) = field_flags(decl, i)
+diff --git a/step.blood b/step.blood
+index fe6b4dc..043aad2 100644
 --- a/step.blood
 +++ b/step.blood
-@@ -3959,9 +3959,10 @@
-     if !std.f32.is_finite(dy) || dy == 0.0 { return .Idle }
-     let cursor = w.pointer_routes_len()
+@@ -4100,6 +4100,7 @@ priv fn on_wheel<Msg>(
+     let allow_stretch = w.motion.pref is .Full
+     let has_dy = std.f32.is_finite(dy) && dy != 0.0
      let moved = false
-+    let spring: Option<ui.motion.Spring> = if w.motion.spring(.Scroll).is_some() { .Some(ui.motion.SWIFT.enter) } else { .None }
-     loop {
-         let .Some((s, idx)) = w.scroll_range_below(x, y, cursor) else { break () }
--        if s.most > 0.0 && w.eph.scroll_by(ui.Id { bits: s.key }, dy, s.most, w.now_ns) {
-+        if s.most > 0.0 && w.eph.scroll_glide(ui.Id { bits: s.key }, dy, s.most, w.now_ns, spring) {
-             moved = true
-             break ()
-         }
++    let glide: Option<ui.motion.Spring> = if !precise && w.motion.spring(.Scroll).is_some() { .Some(ui.motion.SWIFT.enter) } else { .None }
+     if has_dy || (is_direct && phase is .Began) {
+         let rem = if has_dy { dy } else { 0.0 }
+         let cursor = w.pointer_routes_len()
+@@ -4116,6 +4117,11 @@ priv fn on_wheel<Msg>(
+                 if relaxed { moved = true }
+                 rem = rem - used_relax
+             }
++            if glide is .Some(_) && rem != 0.0 && s.most > 0.0 && w.eph.scroll_glide(id, rem, s.most, w.now_ns, glide) {
++                moved = true
++                rem = 0.0
++                break ()
++            }
+             if rem != 0.0 && s.most > 0.0 {
+                 let before = w.eph.scroll_at(id, w.now_ns).x
+                 if w.eph.scroll_by(id, rem, s.most, w.now_ns) {
+diff --git a/win/d3d12_win.c b/win/d3d12_win.c
+index ec11804..3eae854 100644
 --- a/win/d3d12_win.c
 +++ b/win/d3d12_win.c
-@@ -48,6 +48,11 @@
+@@ -48,6 +48,11 @@ _Static_assert(MAX_CLIPS == UI_CLIP_CAP, "MAX_CLIPS must match ui_clips.h UI_CLI
  #define MAX_STROKES        4096u
  #define MAX_IMAGE_INSTS    1024u
  #define MAX_IMAGES         256u
@@ -45,7 +83,7 @@
  #define MAX_IMAGE_DIM      16384u
  
  // Shader-visible SRV descriptor heap layout (340 slots total, 0 sampler heap):
-@@ -453,6 +458,7 @@
+@@ -453,6 +458,7 @@ typedef struct TexSlot {
      uint32_t        w;
      uint32_t        h;
      bool            premul;
@@ -53,7 +91,7 @@
  } TexSlot;
  
  struct UiGpu {
-@@ -530,6 +536,27 @@
+@@ -530,6 +536,27 @@ struct UiGpu {
      ImageInst                  *imgs;
      uint32_t                    prev_clip_count;
      uint32_t                    icon_run_prefix;
@@ -81,7 +119,7 @@
  };
  
  static D3D12_CPU_DESCRIPTOR_HANDLE srv_cpu(UiGpu *g, uint32_t slot) {
-@@ -574,11 +601,29 @@
+@@ -574,11 +601,29 @@ static void wait_fence_value(UiGpu *g, uint64_t val) {
      }
  }
  
@@ -111,7 +149,7 @@
      uint64_t sig = ++g->fence_next;
      if (SUCCEEDED(ID3D12CommandQueue_Signal(g->shared->queue, g->fence, sig))) {
          wait_fence_value(g, sig);
-@@ -684,6 +729,7 @@
+@@ -684,6 +729,7 @@ static void write_tex_srv(ID3D12Device *dev, ID3D12Resource *tex, DXGI_FORMAT fm
  }
  
  static void drop_targets(UiGpu *g) {
@@ -119,7 +157,7 @@
      for (uint32_t i = 0u; i < SWAPCHAIN_BUFFERS; i++) COM_RELEASE(g->sc_bufs[i]);
      COM_RELEASE(g->target_tex);
      COM_RELEASE(g->readback_buf);
-@@ -782,7 +828,8 @@
+@@ -782,7 +828,8 @@ static bool configure_targets(UiGpu *g) {
          scd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
          scd.BufferCount = SWAPCHAIN_BUFFERS;
          scd.Scaling = DXGI_SCALING_STRETCH;
@@ -129,7 +167,7 @@
          scd.AlphaMode = (g->surf.kind == UI_WIN_SURFACE_DCOMP)
              ? DXGI_ALPHA_MODE_PREMULTIPLIED
              : DXGI_ALPHA_MODE_IGNORE;
-@@ -834,47 +881,108 @@
+@@ -834,47 +881,108 @@ static bool configure_targets(UiGpu *g) {
      return true;
  }
  
@@ -191,6 +229,7 @@
 -    ID3D12Resource *stage = create_buffer(dev, D3D12_HEAP_TYPE_UPLOAD, stage_bytes, D3D12_RESOURCE_STATE_GENERIC_READ);
 -    if (!stage) {
 -        COM_RELEASE(tex);
+-        return false;
 +    bool large = stage_bytes > COPY_BYTES || !g->copy_ptr;
 +    if (large ? g->copy_large_n == MAX_LARGE_COPIES : g->copy_at + stage_bytes > COPY_BYTES) submit_copies(g);
 +    if (!begin_copies(g)) return false;
@@ -208,7 +247,13 @@
 +            if (g->copy_n == 0u) (void)ID3D12GraphicsCommandList_Close(g->copy_cmd);
 +            return false;
 +        }
-+    }
+     }
+-
+-    uint8_t *mapped = NULL;
+-    D3D12_RANGE zero_r = { 0u, 0u };
+-    if (FAILED(ID3D12Resource_Map(stage, 0u, &zero_r, (void **)&mapped)) || !mapped) {
+-        COM_RELEASE(stage);
+-        COM_RELEASE(tex);
 +    ID3D12Resource *tex = reuse;
 +    bool placed = false;
 +    if (!tex) {
@@ -221,28 +266,10 @@
 +        if (g->copy_n == 0u) (void)ID3D12GraphicsCommandList_Close(g->copy_cmd);
          return false;
      }
- 
--    uint8_t *mapped = NULL;
--    D3D12_RANGE zero_r = { 0u, 0u };
--    if (FAILED(ID3D12Resource_Map(stage, 0u, &zero_r, (void **)&mapped)) || !mapped) {
--        COM_RELEASE(stage);
--        COM_RELEASE(tex);
--        return false;
--    }
++
      uint32_t tight = w * 4u;
      for (uint32_t y = 0u; y < h; y++) {
 -        memcpy(mapped + (size_t)y * aligned_pitch, pixels + (size_t)y * src_row_bytes, tight);
--    }
--    ID3D12Resource_Unmap(stage, 0u, NULL);
--
--    // Wait for GPU idle and execute a quick copy+transition using ring slot 0 allocator.
--    wait_gpu_idle(g);
--    ID3D12CommandAllocator *alloc = g->allocs[0];
--    if (FAILED(ID3D12CommandAllocator_Reset(alloc)) || FAILED(ID3D12GraphicsCommandList_Reset(g->cmd, alloc, NULL))) {
--        COM_RELEASE(stage);
--        COM_RELEASE(tex);
--        return false;
--    }
 +        memcpy(mapped + at + (size_t)y * aligned_pitch, pixels + (size_t)y * src_row_bytes, tight);
 +    }
 +    if (large) {
@@ -250,8 +277,16 @@
 +        g->copy_large[g->copy_large_n++] = stage;
 +    } else {
 +        g->copy_at = (uint32_t)align_up(at + stage_bytes, (uint64_t)D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT);
-+    }
-+
+     }
+-    ID3D12Resource_Unmap(stage, 0u, NULL);
+ 
+-    // Wait for GPU idle and execute a quick copy+transition using ring slot 0 allocator.
+-    wait_gpu_idle(g);
+-    ID3D12CommandAllocator *alloc = g->allocs[0];
+-    if (FAILED(ID3D12CommandAllocator_Reset(alloc)) || FAILED(ID3D12GraphicsCommandList_Reset(g->cmd, alloc, NULL))) {
+-        COM_RELEASE(stage);
+-        COM_RELEASE(tex);
+-        return false;
 +    if (placed) {
 +        // Another picture may have had this place.
 +        D3D12_RESOURCE_BARRIER b;
@@ -259,12 +294,12 @@
 +        b.Type = D3D12_RESOURCE_BARRIER_TYPE_ALIASING;
 +        b.Aliasing.pResourceAfter = tex;
 +        ID3D12GraphicsCommandList_ResourceBarrier(g->copy_cmd, 1u, &b);
-+    }
+     }
 +    if (reuse) barrier_transition(g->copy_cmd, tex, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_DEST);
      D3D12_TEXTURE_COPY_LOCATION dst_loc = {
          .pResource = tex,
          .Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
-@@ -884,7 +992,7 @@
+@@ -884,7 +992,7 @@ static bool upload_rgba_to_tex(
          .pResource = stage,
          .Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
          .PlacedFootprint = {
@@ -273,7 +308,7 @@
              .Footprint = {
                  .Format = tex_fmt,
                  .Width = w,
-@@ -894,17 +1002,9 @@
+@@ -894,17 +1002,9 @@ static bool upload_rgba_to_tex(
              },
          },
      };
@@ -294,7 +329,7 @@
      *out_tex = tex;
      return true;
  }
-@@ -935,6 +1035,15 @@
+@@ -935,6 +1035,15 @@ static void release_gpu_objects(UiGpu *g, bool skip_wait) {
      COM_RELEASE(g->ring_buf);
      COM_RELEASE(g->cmd);
      for (uint32_t i = 0u; i < RING_COUNT; i++) COM_RELEASE(g->allocs[i]);
@@ -310,7 +345,7 @@
      COM_RELEASE(g->fence);
      COM_RELEASE(g->rtv_heap);
      COM_RELEASE(g->srv_heap);
-@@ -977,6 +1086,21 @@
+@@ -977,6 +1086,21 @@ static bool create_gpu_objects(UiGpu *g) {
          return false;
      }
      (void)ID3D12GraphicsCommandList_Close(g->cmd);
@@ -332,7 +367,7 @@
  
      // 3. Persistent triple-buffered UPLOAD ring (every section aligned to 1280 bytes).
      uint64_t off = 0uLL;
-@@ -1015,7 +1139,7 @@
+@@ -1015,7 +1139,7 @@ static bool create_gpu_objects(UiGpu *g) {
  
      // 5. Dummy 1x1 transparent RGBA8 texture (bound when no image slot is selected).
      static const uint8_t zero_px[4] = { 0u, 0u, 0u, 0u };
@@ -341,7 +376,7 @@
      write_tex_srv(dev, g->dummy_tex, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, srv_cpu(g, SRV_SLOT_DUMMY));
  
      return configure_targets(g);
-@@ -1065,6 +1189,7 @@
+@@ -1065,6 +1189,7 @@ void ui_gpu_destroy(UiGpu *g) {
          ui_text_destroy(g->text);
          g->text = NULL;
      }
@@ -349,7 +384,7 @@
      free(g->strokes);
      free(g->imgs);
      free(g->clips);
-@@ -1379,6 +1504,107 @@
+@@ -1379,6 +1504,107 @@ void ui_gpu_set_icon_run_prefix(UiGpu *g, uint32_t count) {
      if (g) g->icon_run_prefix = count;
  }
  
@@ -457,7 +492,7 @@
  uint64_t ui_gpu_render(
      UiGpu *g,
      const QuadInst *quads, uint32_t quad_count,
-@@ -1400,6 +1626,7 @@
+@@ -1400,6 +1626,7 @@ uint64_t ui_gpu_render(
      if (!use_offscreen) {
          wait_frame_latency(g, FRAME_LATENCY_WAIT_MS);
      }
@@ -465,7 +500,7 @@
      ui_text_begin_frame(g->text);
  
      // 1. Partition quads (base then overlay, band-sorted), prepending opaque sidebar backing if requested.
-@@ -1591,6 +1818,8 @@
+@@ -1591,6 +1818,8 @@ uint64_t ui_gpu_render(
      }
      ID3D12Resource *rt_res = NULL;
      D3D12_CPU_DESCRIPTOR_HANDLE rtv;
@@ -474,7 +509,7 @@
      if (use_offscreen) {
          if (!g->target_tex) {
              (void)ID3D12GraphicsCommandList_Close(g->cmd);
-@@ -1612,6 +1841,21 @@
+@@ -1612,6 +1841,21 @@ uint64_t ui_gpu_render(
          }
          rt_res = g->sc_bufs[bb];
          rtv = rtv_cpu(g, bb);
@@ -496,7 +531,7 @@
          barrier_transition(g->cmd, rt_res, D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_RENDER_TARGET);
      }
  
-@@ -1657,10 +1901,9 @@
+@@ -1657,10 +1901,9 @@ uint64_t ui_gpu_render(
          clear_rgba[3] = 1.0f;
      }
      ID3D12GraphicsCommandList_OMSetRenderTargets(g->cmd, 1u, &rtv, FALSE, NULL);
@@ -508,7 +543,7 @@
      ID3D12GraphicsCommandList_RSSetViewports(g->cmd, 1u, &vp);
      ID3D12GraphicsCommandList_RSSetScissorRects(g->cmd, 1u, &scissor);
      ID3D12GraphicsCommandList_IASetPrimitiveTopology(g->cmd, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-@@ -1693,6 +1936,7 @@
+@@ -1693,6 +1936,7 @@ uint64_t ui_gpu_render(
  
      if (FAILED(ID3D12GraphicsCommandList_Close(g->cmd))) {
          if (atlas_dirty && dy1 > dy0) ui_text_mark_dirty_range(g->text, dy0, dy1);
@@ -516,7 +551,7 @@
          return 0uLL;
      }
      ID3D12CommandList *lists[1] = { (ID3D12CommandList *)g->cmd };
-@@ -1738,6 +1982,7 @@
+@@ -1738,6 +1982,7 @@ uint64_t ui_gpu_render(
  // Faces, Uploaded Images & External Textures
  // -----------------------------------------------------------------------------
  bool ui_gpu_register_face(UiGpu *g, uint32_t face, const uint8_t *spec, uint64_t spec_len, uint32_t weight) {
@@ -524,7 +559,7 @@
      return g ? ui_text_register_face(g->text, face, spec, spec_len, weight) : false;
  }
  
-@@ -1757,16 +2002,27 @@
+@@ -1757,16 +2002,27 @@ uint32_t ui_gpu_upload_image(UiGpu *g, uint32_t image, const uint8_t *rgba, uint
          return 0u;
      }
  
@@ -556,7 +591,7 @@
      if (!g || image == 0u || image > MAX_IMAGES) return;
      wait_gpu_idle(g);
      COM_RELEASE(g->images[image - 1u].tex);
-@@ -1778,6 +2034,7 @@
+@@ -1778,6 +2034,7 @@ bool ui_gpu_upload_external_pixels(
      const uint8_t *pixels, uint64_t pixels_len,
      uint32_t w, uint32_t h, uint32_t row_bytes, uint32_t order
  ) {
@@ -564,7 +599,7 @@
      if (!g || slot == 0u || slot > UI_MAX_EXTERNAL || !pixels || w == 0u || h == 0u || w > MAX_IMAGE_DIM || h > MAX_IMAGE_DIM) {
          return false;
      }
-@@ -1785,8 +2042,8 @@
+@@ -1785,8 +2042,8 @@ bool ui_gpu_upload_external_pixels(
      if ((uint64_t)rb * (uint64_t)h > pixels_len) return false;
      DXGI_FORMAT fmt = (order == PixelOrder_Bgra8) ? DXGI_FORMAT_B8G8R8A8_UNORM_SRGB : DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
      ID3D12Resource *tex = NULL;
@@ -575,7 +610,7 @@
      COM_RELEASE(g->externals[slot - 1u].tex);
      g->externals[slot - 1u] = (TexSlot){ .tex = tex, .w = w, .h = h, .premul = false };
      write_tex_srv(g->shared->device, tex, fmt, srv_cpu(g, SRV_SLOT_EXTERNALS + (slot - 1u)));
-@@ -1794,6 +2051,7 @@
+@@ -1794,6 +2051,7 @@ bool ui_gpu_upload_external_pixels(
  }
  
  bool ui_gpu_clear_external_texture(UiGpu *g, uint32_t slot) {
@@ -583,9 +618,36 @@
      if (!g || slot == 0u || slot > UI_MAX_EXTERNAL) return false;
      wait_gpu_idle(g);
      COM_RELEASE(g->externals[slot - 1u].tex);
+diff --git a/win/shell_win.c b/win/shell_win.c
+index f3dea31..e798a4a 100644
 --- a/win/shell_win.c
 +++ b/win/shell_win.c
-@@ -2500,13 +2500,21 @@
+@@ -1453,6 +1453,24 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
+             return 0;
+         }
+ 
++        // The right button, which opens menus. Bit 16 of the mods names it (`BUTTON_SHIFT`).
++        case WM_RBUTTONDOWN:
++        case WM_RBUTTONUP: {
++            if (msg == WM_RBUTTONDOWN) SetCapture(hwnd);
++            else if (GetCapture() == hwnd && (wp & MK_LBUTTON) == 0) ReleaseCapture();
++            float es = effective_scale(s);
++            double x_pt = (double)win_lparam_x(lp) / (double)es;
++            double y_pt = (double)win_lparam_y(lp) / (double)es;
++            (void)push_event_shell(s, (HostEvent){
++                .kind = msg == WM_RBUTTONDOWN ? EV_DOWN : EV_UP,
++                .mods = win_current_mods() | (1u << 16),
++                .a = clamp_fp16(x_pt),
++                .b = clamp_fp16(y_pt),
++                .t_ns = mono_ns(),
++            });
++            return 0;
++        }
++
+         case WM_MOUSEWHEEL: {
+             uint32_t mods = win_current_mods();
+             uint64_t ts = mono_ns();
+@@ -2769,7 +2787,7 @@ static uint64_t poll_internal(uint64_t host, uint64_t wait_ms, HostEvent *ev_buf
              }
          }
          if (timeout > 0u) {
@@ -594,10 +656,10 @@
              DWORD n_handles = 0u;
              DWORD frame_idx = 0u;
              if (s->wake_event) handles[n_handles++] = s->wake_event;
-             if (frame_ev) {
+@@ -2777,6 +2795,14 @@ static uint64_t poll_internal(uint64_t host, uint64_t wait_ms, HostEvent *ev_buf
                  frame_idx = n_handles;
                  handles[n_handles++] = frame_ev;
-+            }
+             }
 +            // An ordinary wait ends on the 15.6 ms steps of the system clock: too late for a frame.
 +            if (timeout < 32u) {
 +                static _Thread_local HANDLE fine = NULL;
@@ -605,6 +667,36 @@
 +                LARGE_INTEGER due;
 +                due.QuadPart = -(LONGLONG)timeout * 10000;
 +                if (fine && SetWaitableTimer(fine, &due, 0, NULL, NULL, FALSE)) handles[n_handles++] = fine;
-             }
++            }
              DWORD wr = MsgWaitForMultipleObjectsEx(
                  n_handles, n_handles > 0u ? handles : NULL, timeout, QS_ALLINPUT, MWMO_INPUTAVAILABLE
+             );
+diff --git a/window/shell.blood b/window/shell.blood
+index 70194b3..6af64e7 100644
+--- a/window/shell.blood
++++ b/window/shell.blood
+@@ -35,6 +35,8 @@ pub struct Window {
+     a11y_dirty: bool
+     /// Active pointer cursor shape applied to the native host (starts at `Default`).
+     cursor: ui.PointerCursor
++    /// The shape for the control under the pointer, applied when the frame is submitted.
++    cursor_wanted: ui.PointerCursor = ui.PointerCursor.Default
+     /// Monotonic revision bumped whenever `Window.font` binds or rebinds a face slot,
+     /// keying `HostText` so `HostMemo` caches `FACE_USER` labels and invalidates on rebind.
+     fontset_rev: u64
+@@ -1333,6 +1335,7 @@ priv fn flush_with_flags(mut sh: ui.Window, text_bytes: [u8], kind: ui.engine.Fr
+ /// Internal to `pkg/ui`: submits `sh.core.fb` with separate display-link `active` (which includes
+ /// queued `Cmds.after` timers) and `animating` (which gates moving-text auto-loosening).
+ fn Window.flush_with_anim(mut sh: ui.Window, text_bytes: [u8], kind: ui.engine.FrameKind, active: bool, animating: bool, req_flags: u64) -> u64 needs { ui.WindowHost } {
++    let _ = sh.set_cursor(sh.cursor_wanted)
+     flush_with_flags(mut sh, text_bytes, kind, active, animating, req_flags)
+ }
+ 
+@@ -1399,6 +1402,7 @@ impl ui.engine.Backend for ui.Window {
+         if !sh.defer_encode {
+             sh.core.encode(decl, shown, kind)
+             stage_overlay_hits(mut sh, decl.has_overlay, out.hits.view_of())
++            sh.cursor_wanted = ui.engine.cursor_over(decl, shown)
+         }
+     }
+     fn access(mut sh: ui.Window, a: ui.engine.Access) {

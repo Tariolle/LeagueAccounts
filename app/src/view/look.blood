@@ -163,11 +163,31 @@ pub fn quiet_icon_button(mut v: ui.View<Msg>, s: State, key: str, name: str, siz
 pub fn tooltip(mut v: ui.View<Msg>, s: State, id: ui.Id, text: str) {
     if text.is_empty() { return }
     let own = if s.tip is .Some(t) { t.id == id } else { false }
-    v.on_input({ move e => match e.kind {
+    v.on_input({ move e => tip_for(e, own, id, text) })
+}
+
+/// The same for a part of an account's card. It takes the clicks there, so it hands them to the card.
+pub fn card_tooltip(mut v: ui.View<Msg>, s: State, id: ui.Id, text: str, key: la.AccountKey) {
+    if text.is_empty() { return }
+    let own = if s.tip is .Some(t) { t.id == id } else { false }
+    v.on_input({ move e => if e.kind is .Down { .. } { card_press(e, key) } else { tip_for(e, own, id, text) } })
+}
+
+fn tip_for(e: ui.InputEvent, own: bool, id: ui.Id, text: str) -> ui.Reply<Msg> {
+    match e.kind {
         .Move => if own { .Pass } else { .Send(Msg.TipOn { id, text: text.clone(), at: e.rect }) }
-        .Leave | .Down { .. } => if own { .Send(Msg.TipOff) } else { .Pass }
+        .Leave => if own { .Send(Msg.TipOff) } else { .Pass }
         _ => .Pass
-    } })
+    }
+}
+
+/// A click selects the account, a double-click edits it, and a right click opens its menu.
+pub fn card_press(e: ui.InputEvent, key: la.AccountKey) -> ui.Reply<Msg> {
+    match e.kind {
+        .Down { button: .Right, .. } => .Send(Msg.Open { what: .Menu { key: key.clone() }, at: ui.Rect { x: e.rect.x + e.x, y: e.rect.y + e.y, w: 0.0, h: 0.0 }, from: ui.NO_KEY })
+        .Down { button: .Left, clicks } => .Send(if clicks == 2 { Msg.Edit { key: key.clone() } } else { Msg.Select { key: key.clone() } })
+        _ => .Pass
+    }
 }
 
 /// A framed drop-down list: closed, it shows what is chosen. `label` is written inside it, `name`

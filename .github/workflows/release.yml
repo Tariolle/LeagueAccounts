@@ -23,6 +23,8 @@ jobs:
       # published executable.
       - name: Install Blood
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: ./scripts/install-blood.ps1
       - name: Check the tag and version files
         shell: bash

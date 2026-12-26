@@ -60,11 +60,22 @@ fn in_sight(first: u64, index: u64, fit: u64) -> u64 { if index < first { index 
 
 const OPTION: f32 = 35.0
 
-/// `fit` lines from `first` on. The mouse wheel moves a list that is longer.
-fn option_rows(mut v: ui.View<Msg>, s: State, names: [str], chosen: Option<u64>, w: f32, lit_key: Option<u64>, first: u64, fit: u64) {
-    let edge = v.style(ui.Style { gradient: vertical(UMBER, 0x695625), pad: ui.Insets.all(1.0), fade_enter: true })
-    v.col("edge", ui.Box { w: .Fixed { pt: w }, h: .Hug, style: edge }, |mut v| {
-        v.col("list", ui.Box { w: .Fill, h: .Hug, style: v.style(ui.Style { bg: .Some(rgb(VOID)) }) }, |mut v| {
+/// Fast at first, then slower: the curve cubic-bezier(0, 0, .2, 1) at `part` of its time.
+fn eased(part: f32) -> f32 {
+    let (low, high): (f32, f32) = (0.0, 1.0)
+    for _halving in 0..20 {
+        let t = (low + high) / 2.0
+        if t * t * (0.6 + 0.4 * t) < part { low = t } else { high = t }
+    }
+    high * high * (3.0 - 2.0 * high)
+}
+
+/// `fit` lines from `first` on, in a frame `h` tall that hides the rest while the list unfolds. The
+/// mouse wheel moves a list that is longer.
+fn option_rows(mut v: ui.View<Msg>, s: State, names: [str], chosen: Option<u64>, w: f32, h: f32, lit_key: Option<u64>, first: u64, fit: u64) {
+    let edge = v.style(ui.Style { gradient: vertical(UMBER, 0x695625), pad: ui.Insets.all(1.0) })
+    v.col("edge", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: edge }, |mut v| {
+        v.col("list", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(VOID)), clip_children: true }) }, |mut v| {
             for i in first..first + fit {
                 let id = v.id_at("option", i)
                 let lit = v.hover_within(id) || lit_key == .Some(i)
@@ -100,9 +111,11 @@ fn options(mut v: ui.View<Msg>, s: State, names: [str], chosen: Option<u64>, p: 
     let tall = std.num.max(std.num.min(natural, if down { below } else { above }), 120.0)
     let fit = std.num.min((tall / OPTION).to_u64(), names.len())
     let first = std.num.min(p.first, names.len() - fit)
-    let y = if down { from.y + from.h } else { from.y - fit.to_f32() * OPTION - 2.0 }
+    let whole = fit.to_f32() * OPTION + 2.0
+    let h = if p.grown < 1.0 { whole * eased(p.grown) } else { whole }
+    let y = if down { from.y + from.h } else { from.y - h }
     list_keys(mut v, p, names.len(), chosen ?? 0, first, fit)
-    at(mut v, "place", from.x, y, |mut v| option_rows(mut v, s, names, chosen, from.w, p.lit, first, fit))
+    at(mut v, "place", from.x, y, |mut v| option_rows(mut v, s, names, chosen, from.w, h, p.lit, first, fit))
 }
 
 /// The style of a button that shows nothing itself, not even its name.
@@ -139,8 +152,8 @@ fn menu_face(item: MenuItem, tft: bool) -> (str, str) {
     }
 }
 
-fn menu_rows(mut v: ui.View<Msg>, s: State, items: [MenuItem], w: f32, lit_key: Option<u64>) {
-    v.col("menu", ui.Box { w: .Fixed { pt: w }, h: .Hug, style: v.style(ui.Style { gradient: vertical(UMBER, BRONZE), pad: ui.Insets.all(2.0), fade_enter: true }) }, |mut v| {
+fn menu_rows(mut v: ui.View<Msg>, s: State, items: [MenuItem], w: f32, opacity: f32, lit_key: Option<u64>) {
+    v.col("menu", ui.Box { w: .Fixed { pt: w }, h: .Hug, style: v.style(ui.Style { gradient: vertical(UMBER, BRONZE), pad: ui.Insets.all(2.0), opacity, transition: .Snap }) }, |mut v| {
         for i in 0..items.len() {
             let (art, key) = menu_face(items[i], s.mode == .Tft)
             let danger = items[i] == .Delete
@@ -165,7 +178,7 @@ fn account_menu(mut v: ui.View<Msg>, s: State, a: la.Account, p: Popup, size: ui
     for item in items { widest = std.num.max(widest, v.measure_text(s.say(menu_face(item, s.mode == .Tft).1), ui.Font.sized(12.0, BODY))) }
     let (w, h) = (std.num.max(widest + 56.0, 127.0), items.len().to_f32() * 29.0 + 4.0)
     let (x, y) = (std.num.min(from.x, size.w - w - 8.0), std.num.min(from.y, size.h - h - 8.0))
-    at(mut v, "place", x, y, |mut v| menu_rows(mut v, s, items, w, p.lit))
+    at(mut v, "place", x, y, |mut v| menu_rows(mut v, s, items, w, p.grown, p.lit))
 }
 
 fn tip(mut v: ui.View<Msg>, s: State, t: Tip, size: ui.Size) {

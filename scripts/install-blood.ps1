@@ -1,9 +1,11 @@
-# Downloads the Blood release the app is built with, checks it, and puts it on PATH (GitHub Actions).
+# Downloads the latest Blood release and puts it on PATH (GitHub Actions). Needs GH_TOKEN.
 $ErrorActionPreference = 'Stop'
-$version = '0.0.22'
-$sha256 = '52292dd17861f8f33edab7b8f395e52487d184c5da01c6e2392d2cb2132cfbff'
-$zip = Join-Path $env:RUNNER_TEMP "blood-$version-windows-x86_64.zip"
-Invoke-WebRequest "https://github.com/anomalyco/blood/releases/download/v$version/$(Split-Path $zip -Leaf)" -OutFile $zip
-if ((Get-FileHash $zip).Hash -ne $sha256) { throw 'Not the expected Blood release.' }
-Expand-Archive $zip "$env:RUNNER_TEMP/blood"
-(Get-ChildItem "$env:RUNNER_TEMP/blood" -Recurse -Filter blood.exe | Select-Object -First 1).DirectoryName >> $env:GITHUB_PATH
+$folder = Join-Path $env:RUNNER_TEMP 'blood'
+gh release download --repo anomalyco/blood --pattern 'blood-*-windows-x86_64.zip' --pattern 'SHA256SUMS.txt' --dir $folder
+if ($LASTEXITCODE) { throw 'Could not download Blood.' }
+$zip = Get-Item "$folder/blood-*-windows-x86_64.zip"
+if ((Get-Content "$folder/SHA256SUMS.txt" -Raw) -notmatch "(?im)^$((Get-FileHash $zip).Hash)\s+\*?$([regex]::Escape($zip.Name))\s*$") { throw 'The Blood release does not match its checksum.' }
+Expand-Archive $zip $folder
+$program = Get-ChildItem $folder -Recurse -Filter blood.exe | Select-Object -First 1
+& $program.FullName --version
+$program.DirectoryName >> $env:GITHUB_PATH

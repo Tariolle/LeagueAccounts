@@ -210,6 +210,7 @@ fn window(mut state: la.view.State, prefs: str, opening: Opening) -> (u8, Option
     while !desk.quit {
         let shown = desk.shown
         let moving = shown && !state.still && (state.refreshing || !state.pending.is_empty() || state.login.is_some())
+        let unfolding = shown && state.opening()
         let counting = shown && !state.refreshing && state.settings.next_refresh_at().is_some() && la.win.User.is_iconic(desk.window) == 0
         let waiting = shown && (desk.hide_at > 0 || !state.toasts.is_empty() || state.tip.is_some())
         let (near, tall, leaving) = (state.panel.near || state.panel.pinned, state.panel_height(), state.panel.leaves_at != 0)
@@ -237,7 +238,7 @@ fn window(mut state: la.view.State, prefs: str, opening: Opening) -> (u8, Option
                     if switching || turning { sh.every("turn", FRAME, .Tick) }
                     if leaving { sh.every("leave", std.time.millis(250), .Tick) }
                 }
-                if moving { sh.every("spin", FRAME, .Tick) } else if waiting { sh.every("wait", std.time.millis(100), .Tick) }
+                if moving || unfolding { sh.every("spin", FRAME, .Tick) } else if waiting { sh.every("wait", std.time.millis(100), .Tick) }
             },
             { id, s, v => if id == PANEL { la.view.draw_panel(s, mut v) } else { la.view.draw(s, mut v) } },
             { s, move m, c => s.answer(move m, mut c) })

@@ -1,17 +1,19 @@
 """Prepares a folder in which Blood can build and test the app: `python scripts/blood-workspace.py OUT`.
 
-Blood 0.0.22 compiles a downloaded package's C files under stricter rules than those of a package
+Blood compiles a downloaded package's C files under stricter rules than those of a package
 of the same workspace, and refuses the interface package's own files on Windows. So the packages
-that app/package.lock names, downloaded and checked by `blood pkg fetch`, are laid beside the app
+that app/package.lock names, downloaded and checked by `blood pkg update`, are laid beside the app
 as members of one workspace. Their package descriptions are adapted, and app/patches/ui.patch
 makes the interface package redraw only the part of the window that changed: it draws everything
 again for each frame otherwise, which costs a lot of processor time without a graphics card. It also
 copies pictures to the graphics card in groups and into memory made once, since a wait for each one
 delays the window. It wakes on time for each frame of a 144 Hz screen (Windows' ordinary waits end on
-steps of 15.6 ms), and glides to where the mouse wheel scrolls instead of jumping there. app/patches/pictures.patch lets the
-app notice that the graphics card was reset, to load its pictures again.
+steps of 15.6 ms), glides to where the mouse wheel scrolls instead of jumping there, shows a hand
+over what can be clicked, and passes on right clicks. app/patches/pictures.patch lets the app notice
+that the graphics card was reset, to load its pictures again.
 """
 
+import json
 import os
 import re
 import shutil
@@ -43,11 +45,9 @@ out.mkdir(parents=True)
 shutil.copytree(APP / "src", out / "la" / "src")
 shutil.copytree(APP / "assets", out / "la" / "assets")
 (out / "la" / "package.blood").write_text(as_member((APP / "package.blood").read_text("utf-8")), "utf-8")
-for package in sorted((APP / ".blood" / "pkgs").iterdir()):
-    if not (package / "package.blood").is_file():
-        continue
-    name = re.search(r'name: "([^"]+)"', (package / "package.blood").read_text("utf-8")).group(1)
-    add(package, out / "pkg" / name)
+for name in re.findall(r'LockedDep \{\s*name: "([^"]+)"', (APP / "package.lock").read_text("utf-8")):
+    info = subprocess.run(["blood", "pkg", "info", name, "--json"], cwd=APP, check=True, capture_output=True, encoding="utf-8")
+    add(Path(json.loads(info.stdout)["cache_path"]), out / "pkg" / name)
     members.append(f"pkg/{name}")
 # The ceiling keeps git from taking a repository around `out` for the one to patch.
 for patch in ("ui.patch", "pictures.patch"):

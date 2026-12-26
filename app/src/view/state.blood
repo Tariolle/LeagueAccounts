@@ -20,8 +20,12 @@ pub enum Pop {
 }
 
 /// `from` is the control that opened it, `lit` the line the keyboard is on, `first` the first one
-/// in sight.
-pub struct Popup { pub what: Pop, pub at: ui.Rect, pub from: ui.Id = ui.NO_KEY, pub lit: Option<u64> = .None, pub first: u64 = 0 }
+/// in sight. `grown` goes from 0 to 1 while it opens, from the time `since` on.
+pub struct Popup { pub what: Pop, pub at: ui.Rect, pub from: ui.Id = ui.NO_KEY, pub lit: Option<u64> = .None, pub first: u64 = 0, pub grown: f32 = 1.0, pub since: u64 = 0 }
+
+/// How long a drop-down list unfolds, and how long an account's menu fades in.
+const UNFOLDS_MS: f32 = 180.0
+const FADES_MS: f32 = 160.0
 
 pub struct Tip { pub id: ui.Id, pub text: str, pub at: ui.Rect, pub since: u64, pub shown: bool = false }
 
@@ -712,8 +716,16 @@ fn State.move_selection(mut s: State, by: i64, rows: bool) {
     s.selected = .Some(shown[next].key())
 }
 
+/// Whether a list or a menu is still opening.
+pub fn State.opening(s: State) -> bool { if s.popup is .Some(p) { p.grown < 1.0 } else { false } }
+
 pub fn State.tick(mut s: State) {
     let now = s.now
+    if s.popup is .Some(p) && p.grown < 1.0 {
+        let since = if p.since == 0 || p.since > now { now } else { p.since }
+        let lasts = if p.what is .Menu { .. } { FADES_MS } else { UNFOLDS_MS }
+        s.popup = .Some(Popup { since, grown: std.num.min((now - since).to_f32() / lasts, 1.0), ..p.clone() })
+    }
     let kept: Vec<Toast> = []
     for t in s.toasts { if t.ends > now || t.held { kept.push(t.clone()) } }
     if kept.len() != s.toasts.len() { s.toasts = kept }
@@ -731,7 +743,7 @@ pub fn State.update(mut s: State, move msg: Msg) {
         .ClearFilters => { s.search = ""; s.server = ""; s.tier = .None; s.friend = .None }
         .Open { what, at, from } => {
             let same = if s.popup is .Some(p) { p.what == what } else { false }
-            s.popup = if same { .None } else { .Some(Popup { what, at, from }) }
+            s.popup = if same { .None } else { .Some(Popup { what, at, from, grown: if s.still { 1.0 } else { 0.0 } }) }
             s.tip = .None
         }
         .ClosePopup => { s.popup = .None }
@@ -798,6 +810,8 @@ pub fn State.update(mut s: State, move msg: Msg) {
 pub fn State.answer(mut s: State, move msg: Msg, mut c: ui.Cmds<Msg>) {
     let from: ui.Id = if s.popup is .Some(p) { p.from } else { ui.NO_KEY }
     if msg is .FocusSearch { c.focus(search_id()) }
+    // What the user does hides the tooltip.
+    if !(msg is .Nothing | .Tick | .Resized | .Typing { .. } | .TipOn { .. } | .HoldToast { .. }) { s.tip = .None }
     s.update(move msg)
     if s.popup.is_none() && from != ui.NO_KEY && s.login.is_none() { c.focus(from) }
 }

@@ -100,6 +100,44 @@ test "escape and enter work in the panel that adds accounts" {
     assert s.state.adding.is_none()
 }
 
+fn Screen.later(mut s: Screen, ms: u64) { s.state.now += ms; s.state.tick(); s.scene.invalidate(); s.settle() }
+
+fn Screen.height(s: Screen, path: [str]) -> f32 { if s.scene.rect_of(id_of(path)) is .Some(r) { r.h } else { 0.0 } }
+
+test "a list unfolds, or opens at once without animations" {
+    let s = screen(two_accounts())
+    assert s.tab_to(filter("sort"))
+    s.press(.Enter)
+    let last: f32 = 0.0
+    for frame in 0..10 {
+        assert s.state.opening()
+        s.later(if frame == 0 { 0 } else { 18 })
+        let now = s.height(["popup", "place", "edge"])
+        assert if frame == 0 { now < 1.0 } else { now > last + 0.1 }
+        // Most of it comes at first.
+        if frame == 5 { assert now > 110.0 }
+        last = now
+    }
+    s.later(18)
+    assert !s.state.opening() && s.height(["popup", "place", "edge"]) == 142.0
+    s.press(.Escape)
+    s.state.still = true
+    s.press(.Enter)
+    assert s.state.popup.is_some() && !s.state.opening()
+}
+
+test "a click reaches the card under a tooltip, and hides it" {
+    let s = screen(la.tools.demo.state(1_798_203_900_000))
+    let cards = s.scene.rect_of(id_of(["page", "body", "inner", "accounts"])) ?? ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+    // On the first card's rank, which has a tooltip.
+    let (x, y) = (cards.x + 150.0, cards.y + 100.0)
+    s.does(.Move { x, y })
+    s.later(500)
+    assert s.state.tip is .Some(t) && t.shown
+    s.does(.Down { x, y })
+    assert s.state.selected.is_some() && s.state.tip.is_none()
+}
+
 test "a list is opened, walked and picked from with the keyboard" {
     let s = screen(two_accounts())
     assert s.tab_to(filter("sort"))
