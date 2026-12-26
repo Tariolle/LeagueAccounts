@@ -173,7 +173,8 @@ fn create(program: str, args: [str], flags: u32, place: Place) -> u64 needs { Ke
         .Inside(job) => (0x2000D, job)
         .Under(parent) => (0x20000, parent)
     }
-    let extended = owner != 0
+    let extended = place != .Beside
+    assert !extended || owner != 0
     pad.put_u32(startup, if extended { 112 } else { 104 })
     // No terminal and no handle of this app.
     pad.put_u32(startup + 60, 0x100)
@@ -215,8 +216,10 @@ pub fn start_free(program: str, args: [str]) needs { Kernel, User, Mem } fails {
 }
 
 fn create_under_desktop(program: str, args: [str]) -> u64 needs { Kernel, User, Mem } fails { WinError } {
+    let window = User.desktop()
     let process: u32 = 0
-    let _ = User.window_thread(User.desktop(), mut process)
+    if window != 0 { let _ = User.window_thread(window, mut process) }
+    if process == 0 { fail WinError { code: Mem.last_error() } }
     let desktop = Kernel.open_process(CREATE_CHILD, 0, process)
     if desktop == 0 { fail WinError { code: Mem.last_error() } }
     defer { let _ = Kernel.close(desktop) }
