@@ -195,8 +195,8 @@ fn Art.put_fit(mut a: Art, mut w: ui.Window, name: str, source: image.Image, siz
 
 /// Prepares every picture for a screen of `scale` pixels a point.
 pub fn Art.load(mut a: Art, mut w: ui.Window, scale: f32) needs { la.Assets, ui.WindowHost } fails { la.Missing, image.Error } {
-    let wallpaper = open("backgrounds/hextech.jpg")?
-    a.put_softened(mut w, "backgrounds/hextech.jpg", wallpaper.pixels, wallpaper.w, wallpaper.h)
+    let wallpaper = open("backgrounds/magic.jpg")?
+    a.put_softened(mut w, "backgrounds/magic.jpg", wallpaper.pixels, wallpaper.w, wallpaper.h)
     let last: Option<(str, image.Image)> = .None
     for (file, size, inks) in ICONS {
         let known = if last is .Some((name, _)) { name == file } else { false }
@@ -256,11 +256,6 @@ pub fn Art.load_late(mut a: Art, mut w: ui.Window, banned: [u64], login: Option<
         changed = true
     }
     let .Some(tier) = login else { return changed }
-    if a.find("backgrounds/collection.jpg").is_none() {
-        let source = open("backgrounds/collection.jpg")?
-        a.put(mut w, "backgrounds/collection.jpg", source.pixels, source.w, source.h)
-        changed = true
-    }
     if a.find(crest_name(tier, LOGIN_CREST)).is_none() {
         a.put_fit(mut w, crest_name(tier, LOGIN_CREST), open("ranks/${std.text.ascii_lower_str(la.TIERS[tier])}.png")?, LOGIN_CREST, scale)?
         changed = true

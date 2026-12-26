@@ -25,16 +25,13 @@ fn remaining(ms: u64) -> str {
 }
 
 fn login_screen(mut v: ui.View<Msg>, s: State, l: Login, size: ui.Size) {
-    cover(mut v, "login", TITLE_BAR, rgb(NIGHT), fade(mut v, s, "login-fade", 350, true), .Nothing, |mut v| login_body(mut v, s, l, size))
+    cover(mut v, "login", TITLE_BAR, ui.Color.clear(), fade(mut v, s, "login-fade", 350, true), .Nothing, |mut v| login_body(mut v, s, l, size))
 }
 
 fn login_body(mut v: ui.View<Msg>, s: State, l: Login, size: ui.Size) {
     let low = size.h <= 730.0
     let account = s.account(l.key)
     let title_color = match l.ending { .Some(.Success) => 0xBDE6D6, .Some(.Error) => 0xFF8A8A, _ => CREAM }
-    let room = ui.Size { w: size.w, h: size.h - TITLE_BAR }
-    backdrop(mut v, s, "backgrounds/collection.jpg", room)
-    v.rect("veil", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(veil(0x061019, 0.92)) }) })
     v.col("stage-place", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, pad: ui.Insets.all(30.0) }, |mut v| {
         v.col("stage", ui.Box { w: .Fixed { pt: std.num.min(820.0, size.w - 60.0) }, h: .Hug, align: .Center, gap: if low { 22.0 } else { 34.0 }, style: v.style(ui.Style { opacity: interactive(enter(mut v, "content", 200)) }) }, |mut v| {
             v.col("who", ui.Box { w: .Fill, h: .Hug, align: .Center }, |mut v| {

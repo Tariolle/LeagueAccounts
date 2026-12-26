@@ -84,7 +84,7 @@ fn eased(part: f32) -> f32 {
 /// mouse wheel moves a list that is longer.
 fn option_rows(mut v: ui.View<Msg>, s: State, names: [str], chosen: Option<u64>, p: Popup, h: f32, first: u64, fit: u64) {
     let w = p.at.w
-    let edge = v.style(ui.Style { follow_x: p.from, gradient: vertical(UMBER, 0x695625), pad: ui.Insets.all(1.0) })
+    let edge = v.style(ui.Style { follow_x: p.from, gradient_frame: true, gradient: vertical(UMBER, 0x695625), pad: ui.Insets.all(1.0) })
     v.col("edge", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: edge }, |mut v| {
         v.col("list", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(VOID)), clip_children: true }) }, |mut v| {
             for i in first..first + fit {
@@ -164,7 +164,7 @@ fn menu_face(item: MenuItem, tft: bool) -> (str, str) {
 }
 
 fn menu_rows(mut v: ui.View<Msg>, s: State, items: [MenuItem], w: f32, opacity: f32, lit_key: Option<u64>) {
-    v.col("menu", ui.Box { w: .Fixed { pt: w }, h: .Hug, style: v.style(ui.Style { gradient: vertical(UMBER, BRONZE), pad: ui.Insets.all(2.0), opacity: interactive(opacity), fade_exit: !s.still, exit_ms: 120, exit_ease: true }) }, |mut v| {
+    v.col("menu", ui.Box { w: .Fixed { pt: w }, h: .Hug, style: v.style(ui.Style { gradient_frame: true, gradient: vertical(UMBER, BRONZE), pad: ui.Insets.all(2.0), opacity: interactive(opacity), fade_exit: !s.still, exit_ms: 120, exit_ease: true }) }, |mut v| {
         for i in 0..items.len() {
             let (art, key) = menu_face(items[i], s.mode == .Tft)
             let danger = items[i] == .Delete
@@ -208,7 +208,7 @@ fn tip(mut v: ui.View<Msg>, s: State, t: Tip, size: ui.Size) {
     let place = if over { ui.Insets { left: x, top: 0.0, right: 0.0, bottom: size.h - t.at.y + 12.0 } } else { ui.Insets { left: x, top: t.at.y + t.at.h + 12.0, right: 0.0, bottom: 0.0 } }
     v.stack("tip", ui.Box { w: .Fill, h: .Fill, style: layer }, |mut v| {
         v.col("place", ui.Box { w: .Fill, h: .Fill, justify: if over { .End } else { .Start }, pad: place }, |mut v| {
-            let edge = v.style(ui.Style { gradient: if over { vertical(UMBER, BRONZE) } else { vertical(BRONZE, UMBER) }, pad: ui.Insets.all(2.0) })
+            let edge = v.style(ui.Style { gradient_frame: true, gradient: if over { vertical(UMBER, BRONZE) } else { vertical(BRONZE, UMBER) }, pad: ui.Insets.all(2.0) })
             v.col("edge", ui.Box { w: .Fixed { pt: w }, h: .Hug, style: edge }, |mut v| {
                 v.col("fill", ui.Box { w: .Fixed { pt: w - 4.0 }, h: .Hug, pad: ui.Insets.xy(12.0, 10.0), style: v.style(ui.Style { bg: .Some(rgb(0x1A1C21)) }) }, |mut v| {
                     let row: u64 = 0
@@ -229,7 +229,7 @@ fn framed(mut v: ui.View<Msg>, s: State, key: str, w: f32, motion: ui.Style, bod
         rail(mut v, s, "bottom", false)
     })
     let panel = v.open_col("panel", ui.Box { w: .Fixed { pt: w }, h: .Hug, pad: ui.Insets.xy(0.0, 4.0) })
-    let gold = v.style(ui.Style { gradient: vertical(UMBER, BRONZE), pad: ui.Insets.all(2.0), shadow_blur: 10.0, shadow_alpha: 0.5 })
+    let gold = v.style(ui.Style { gradient_frame: true, gradient: vertical(UMBER, BRONZE), pad: ui.Insets.all(2.0), shadow_blur: 10.0, shadow_alpha: 0.5 })
     let edge = v.open_col("edge", ui.Box { w: .Fixed { pt: w }, h: .Hug, style: gold })
     let fill = v.open_stack("fill", ui.Box { w: .Fixed { pt: w - 4.0 }, h: .Hug, style: v.style(ui.Style { bg: .Some(rgb(VOID)) }) })
     body(mut v)

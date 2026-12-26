@@ -249,7 +249,7 @@ test "the wallpaper covers and centres on both tall and wide windows" {
         s.does(.Resize { width: w, height: h })
         let .Some(r) = s.scene.rect_of(id_of(["backdrop", "art"])) else { assert false; return }
         assert r.w >= w && r.h >= h && (r.w == w || r.h == h)
-        assert (r.w / r.h - 16.0 / 9.0).abs() < 0.001
+        assert (r.w / r.h - 4220.0 / 2880.0).abs() < 0.001
         assert (r.x * 2.0 + r.w - w).abs() < 0.1 && (r.y * 2.0 + r.h - h).abs() < 0.1
     }
 }
@@ -263,14 +263,14 @@ test "drawer slides in and leaves without keeping input or moving the page" {
     s.frame(1125)
     assert s.pose(panel).0 > 1002.0 && s.pose(panel).0 < 1220.0
     assert (s.pose(["drawer", "shade"]).1 - 0.8024).abs() < 0.01
-    s.frame(1500)
+    s.frame(1375)
     assert s.pose(panel).0 == 1002.0
     s.press(.Escape)
     assert s.scene.rect_of(id_of(panel)).is_none()
-    s.frame(1625)
+    s.frame(1500)
     assert s.pose(panel).0 > 1300.0 && s.pose(panel).0 < 1440.0
     assert (s.pose(["drawer", "shade"]).1 - 0.1976).abs() < 0.01
-    s.frame(1750)
+    s.frame(1625)
     assert s.pose(panel).1 < 0.0
 }
 
@@ -535,6 +535,8 @@ test "the sign-in result settles and the screen fades away" {
     let stage = id_of(["login", "stage-place", "stage"])
     assert (s.pose_id(stage).1 / s.pose(["login"]).1 - 0.5).abs() < 0.001
     s.frame(1350)
+    assert s.pose(["backdrop", "art"]).1 == 1.0
+    assert s.pose(["page", "body"]).1 <= 0.0
     login.end(.Success, "Done", "", false)
     s.state.login = .Some(move login)
     s.scene.invalidate()
@@ -555,4 +557,5 @@ test "the sign-in result settles and the screen fades away" {
     assert (s.pose(["login"]).1 - 0.1976).abs() < 0.01
     s.frame(2200)
     assert s.pose(["login"]).1 < 0.0
+    assert s.pose(["page", "body"]).1 == 1.0
 }

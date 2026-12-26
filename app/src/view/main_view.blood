@@ -14,7 +14,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     if s.still { v.instant() }
     let size = ui.Size { w: v.width(), h: v.height() }
     v.stack("root", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(VOID)), clip_children: true }) }, |mut v| {
-        backdrop(mut v, s, "backgrounds/hextech.jpg", size)
+        backdrop(mut v, s, size)
         v.col("page", ui.Box.fill(), |mut v| {
             title_bar(mut v, s, size.w)
             body(mut v, s, size)
@@ -24,12 +24,13 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     shortcuts(mut v, s)
 }
 
-/// A 16:9 picture covering the window.
-pub fn backdrop(mut v: ui.View<Msg>, s: State, name: str, size: ui.Size) {
-    let w = std.num.max(size.w, size.h * 16.0 / 9.0)
-    let h = std.num.max(size.h, size.w * 9.0 / 16.0)
+/// Centre the wallpaper at its original aspect ratio and crop to the window.
+fn backdrop(mut v: ui.View<Msg>, s: State, size: ui.Size) {
+    let ratio: f32 = 4220.0 / 2880.0
+    let w = std.num.max(size.w, size.h * ratio)
+    let h = std.num.max(size.h, size.w / ratio)
     v.col("backdrop", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: v.style(ui.Style { clip_children: true }) }, |mut v| {
-        picture(mut v, s, "art", name, w, h)
+        picture(mut v, s, "art", "backgrounds/magic.jpg", w, h)
     })
 }
 
@@ -91,7 +92,8 @@ fn mode_tab(mut v: ui.View<Msg>, s: State, key: str, file: str, label: str, mode
 }
 
 fn body(mut v: ui.View<Msg>, s: State, size: ui.Size) {
-    v.scroll("body", ui.Box { w: .Fill, h: .Fill }, |mut v| {
+    let opacity = change(mut v, "accounts-fade", if s.login.is_some() { 0.0 } else { 1.0 }, 350)
+    v.scroll("body", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { opacity }) }, |mut v| {
         v.col("inner", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: 28.0, top: 0.0, right: 39.0, bottom: 32.0 } }, |mut v| {
             toolbar(mut v, s)
             gap_h(mut v, "toolbar-gap", 14.0)
@@ -289,7 +291,7 @@ fn card_input(mut v: ui.View<Msg>, a: la.Account) {
 fn card(mut v: ui.View<Msg>, s: State, key: str, a: la.Account, width: f32, opacity: f32, rank_alpha: f32) {
     let id = v.scope_id().child(key)
     let lit = v.hover_within(id) || s.selected == .Some(a.key())
-    let edge = if lit { ui.Style { gradient: vertical(0xF0E6D2, 0xC89B3C), pad: ui.Insets.all(1.0) } } else { ui.Style { bg: .Some(ui.Color.clear()), border_w: 1.0, border: .Some(rgba(0x3C3C41, 0.7)), pad: ui.Insets.all(1.0) } }
+    let edge = if lit { ui.Style { gradient_frame: true, gradient: vertical(0xF0E6D2, 0xC89B3C), pad: ui.Insets.all(1.0) } } else { ui.Style { bg: .Some(ui.Color.clear()), border_w: 1.0, border: .Some(rgba(0x3C3C41, 0.7)), pad: ui.Insets.all(1.0) } }
     let fill = ui.Style { bg: .Some(if lit { rgb(0x030D16) } else { veil(VOID, 0.7) }) }
     v.col(key, ui.Box { w: .Fixed { pt: width }, h: .Hug, style: v.style(ui.Style { opacity }), pad: ui.Insets.all(1.0) }, |mut v| {
         v.col("edge", ui.Box { w: .Fill, h: .Hug, style: v.style(edge) }, |mut v| {
@@ -385,14 +387,14 @@ fn chip(mut v: ui.View<Msg>, s: State, a: la.Account, key: str, art: Option<(str
     let id = v.scope_id().child(key)
     v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 15.0 }, align: .Center, gap: 3.0, style, pad: ui.Insets.xy(5.0, 0.0) }, |mut v| {
         if art is .Some((name, color)) { icon(mut v, s, "icon", name, 11, color) }
-        line(mut v, "text", text, 10.0, BODY, rgb(ink.text))
+        line(mut v, "text", text, 11.0, BODY, rgb(ink.text))
     })
     card_tooltip(mut v, s, id, detail, a.key())
 }
 
 /// Region, level, suspension, decay, phone and note, then the account ID.
 fn chips(mut v: ui.View<Msg>, s: State, a: la.Account, room: f32, row: bool) {
-    let small = ui.Font.sized(10.0, BODY)
+    let small = ui.Font.sized(11.0, BODY)
     let ban: Option<la.Ban> = if a.ban is .Some(b) && b.active(s.now) { .Some(b) } else { .None }
     let left: Option<la.DecayLeft> = if s.mode == .Lol { a.decay_left(s.now) } else { .None }
     let warned = ban.is_some() || left.is_some()
@@ -403,7 +405,7 @@ fn chips(mut v: ui.View<Msg>, s: State, a: la.Account, room: f32, row: bool) {
     let decay_text = if left is .Some(d) { if d.soonest == 0 { s.say("decay.now") } else { s.words.say_with("decay.chip", [la.slot("d", "${d.soonest}")]) } } else { "" }
     // The account ID takes a second line rather than being squeezed out.
     let used = v.measure_text(a.region_display, small) + 12.0
-    if !level_text.is_empty() { used += v.measure_text(level_text, small) + v.measure_text(a.level, small) + 12.0 }
+    if !level_text.is_empty() { used += v.measure_text(level_text, small) + v.measure_text(a.level, ui.Font.sized(11.0, STRONG)) + 12.0 }
     if !ban_text.is_empty() { used += v.measure_text(ban_text, small) + 32.0 }
     if !decay_text.is_empty() { used += v.measure_text(decay_text, small) + 32.0 }
     if a.phone_verified == .Some(true) { used += 16.0 }
@@ -415,8 +417,8 @@ fn chips(mut v: ui.View<Msg>, s: State, a: la.Account, room: f32, row: bool) {
             chip(mut v, s, a, "server", .None, a.region_display, ChipInk { text: 0xA6B3B7, border: 0x4C5A60, fill: 0.0 }, "")
             if !level_text.is_empty() {
                 v.row("level", ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center }, |mut v| {
-                    line(mut v, "word", level_text, 10.0, BODY, rgb(0x93A3AB))
-                    line(mut v, "value", a.level, 10.0, STRONG, rgb(0xD6CDB9))
+                    line(mut v, "word", level_text, 11.0, BODY, rgb(0x93A3AB))
+                    line(mut v, "value", a.level, 11.0, STRONG, rgb(0xD6CDB9))
                 })
             }
             if ban is .Some(b) {
@@ -439,12 +441,12 @@ fn chips(mut v: ui.View<Msg>, s: State, a: la.Account, room: f32, row: bool) {
                 icon(mut v, s, "note", "info-icon", 12, .Soft)
                 card_tooltip(mut v, s, id, a.description, a.key())
             }
-            if row && !below { line(mut v, "account-id", a.account_id, 10.5, BODY, rgb(0x738891)) }
+            if row && !below { line(mut v, "account-id", a.account_id, 11.0, BODY, rgb(0x93A3AB)) }
         })
         if row && !below { return }
         let top: f32 = if below { 14.0 } else { 0.0 }
         v.row("id-line", ui.Box { w: .Fill, h: .Fixed { pt: 15.0 + top }, align: .Center, justify: if row { .Start } else { .End }, pad: ui.Insets { left: 0.0, top, right: if row { 0.0 } else { 16.0 }, bottom: 0.0 } }, |mut v| {
-            line(mut v, "account-id", a.account_id, 10.0, BODY, rgb(0x738891))
+            line(mut v, "account-id", a.account_id, 11.0, BODY, rgb(0x93A3AB))
         })
     })
 }

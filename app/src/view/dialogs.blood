@@ -205,7 +205,7 @@ fn boxed(mut v: ui.View<Msg>, s: State, field: Field, value: str, hint: str, inv
     let on = s.typing == .Some(field)
     let secret = field == .Password
     let edge = if invalid { vertical(0xFF2345, 0xFF2345) } else if on { vertical(BRONZE, GOLD) } else { vertical(BRONZE, BRONZE) }
-    v.col("edge", ui.Box { w: .Fill, h: .Fixed { pt: 42.0 }, style: v.style(ui.Style { gradient: edge, pad: ui.Insets.all(1.0) }) }, |mut v| {
+    v.col("edge", ui.Box { w: .Fill, h: .Fixed { pt: 42.0 }, style: v.style(ui.Style { gradient_frame: true, gradient: edge, pad: ui.Insets.all(1.0) }) }, |mut v| {
         v.row("box", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: 8.0, pad: ui.Insets { left: 12.0, top: 0.0, right: if secret { 6.0 } else { 12.0 }, bottom: 0.0 }, style: v.style(ui.Style { gradient: if on { vertical(0x05101A, 0x171F26) } else { vertical(0x01060C, 0x01060C) } }) }, |mut v| {
             input(mut v, "text", value, hint, 14.0, field, secret && !s.form.reveal && !value.is_empty())
             if secret { icon_button(mut v, s, "reveal", if s.form.reveal { "eye-off" } else { "preview" }, 15, (.Muted, .Cream), 30.0, 30.0, s.say(if s.form.reveal { "add.hide" } else { "add.show" }), .Flip { flag: .Reveal }) }
@@ -372,7 +372,7 @@ fn State.update_result(s: State) -> str {
 // ---------------------------------------------------------------- adding accounts
 
 fn drawer_body(mut v: ui.View<Msg>, s: State, many: bool, w: f32) {
-    let part = v.tween(v.scope_id().child("slide"), 0.0, 1.0, 500, .Glide, 250)
+    let part = v.tween(v.scope_id().child("slide"), 0.0, 1.0, 375, .Glide, 250)
     let shift = (w + 4.0) * (1.0 - part)
     let slide = v.style(ui.Style { offset_x: shift, fade_exit: !s.still, exit_ms: 250, exit_ease: true, exit_dx: (w + 4.0) * part })
     v.row("side", ui.Box { w: .Fill, h: .Fill, justify: .End, style: slide }, |mut v| {
@@ -462,7 +462,7 @@ fn lines_box(mut v: ui.View<Msg>, s: State, value: str, hint: str) {
     let shown = if value.is_empty() && !on { hint.clone() } else if on { "$value|" } else { value.clone() }
     let color = if value.is_empty() && !on { 0x7C8D98 } else { CREAM }
     v.stack("lines", ui.Box { w: .Fill, h: .Fixed { pt: 204.0 } }, |mut v| {
-        v.col("edge", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { gradient: if on { vertical(BRONZE, GOLD) } else { vertical(BRONZE, BRONZE) }, pad: ui.Insets.all(1.0) }) }, |mut v| {
+        v.col("edge", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { gradient_frame: true, gradient: if on { vertical(BRONZE, GOLD) } else { vertical(BRONZE, BRONZE) }, pad: ui.Insets.all(1.0) }) }, |mut v| {
             v.scroll("box", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(0x01060C)) }) }, |mut v| {
                 v.col("text-place", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(13.0, 11.0) }, |mut v| prose(mut v, "text", shown, 12.5, rgb(color)))
             })

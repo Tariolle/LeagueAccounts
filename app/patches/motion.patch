@@ -1,6 +1,12 @@
 --- a/gpu/encode.blood
 +++ b/gpu/encode.blood
-@@ -328,7 +328,7 @@
+@@ -311,4 +311,5 @@
+         }
++        if i < shown.style.len() && shown.style[i].gradient_frame { grad_borders += 3 }
+         if i < shown.style.len() && has_gradient_border(shown.style[i]) { grad_borders += 1 }
+         if i < shown.style.len() && has_gradient_shadow(shown.style[i]) { grad_shadows += 1 }
+     }
+@@ -328,7 +329,7 @@
      }
      ui.engine.grow_vec(mut fb.icons, decl.icons.len() + ghost_icons)
      ui.engine.grow_vec(mut fb.tris, std.num.max<u64>(decl.tris.len(), shown.tris.len()))
@@ -9,7 +15,40 @@
      ui.engine.grow_vec(mut fb.strokes, std.num.max<u64>(decl.strokes.len(), shown.live.len()))
      let ml_fields: u64 = 0
      for mk in decl.marks { if mk.multiline_field { ml_fields += 1 } }
-@@ -1253,6 +1253,16 @@
+@@ -907,6 +908,11 @@
+     let fill = clear
+     if !vibrancy && shown.style[i].gradient is .None {
+         fill = resolve_quad_fill(shown.style[i], is_btn, state, theme)
++        // The shade is drawn over the blur. Compensate for its changing transparency
++        // so the blurred contribution after both passes is alpha * (1 - fill.a).
++        if frost > 0.0 && alpha < 1.0 {
++            frost = frost * (1.0 - fill.a) / (1.0 - fill.a * alpha)
++        }
+         if !(frost > 0.0) && !keep_clear && !is_glass && !(fill.a > 0.0) && !(border_w > 0.0) && !(shadow_alpha > 0.0) {
+             has_body = false
+             if !draw_focus { return false }
+@@ -953,5 +959,19 @@
+             fb.quads.push(apply_quad_clip(sq2, clip, clip_r, mut fb))
+         }
+-        fb.quads.push(apply_quad_clip(q3, clip, clip_r, mut fb))
++        // A filled rectangle behind a fading control shines through its centre.
++        // Paint just the four edges, preserving the vertical gradient on the sides.
++        if shown.style[i].gradient_frame {
++            let dx = std.num.min(at.w * 0.5, shown.style[i].pad.left * shown.scale_at(i))
++            let dy = std.num.min(at.h * 0.5, shown.style[i].pad.top * shown.scale_y_at(i))
++            for far in [false, true] {
++                let side = ui.Rect.new(if far { at.x + at.w - dx } else { at.x }, at.y, dx, at.h)
++                let bar = ui.Rect.new(at.x + dx, if far { at.y + at.h - dy } else { at.y }, at.w - dx * 2.0, dy)
++                let ink = if far { g.to } else { g.from }
++                let vertical = ui.engine.gradient_quad(side, clip, flags, 0.0, g.from, g.to, true, 0.0, 0.0, alpha)
++                let horizontal = ui.engine.quad(bar, clip, ui.engine.QUAD_RECT, flags, 0.0, 0.0, ink, clear, 0.0, 0.0, 0.0, alpha)
++                fb.quads.push(apply_quad_clip(vertical, clip, clip_r, mut fb))
++                fb.quads.push(apply_quad_clip(horizontal, clip, clip_r, mut fb))
++            }
++        } else { fb.quads.push(apply_quad_clip(q3, clip, clip_r, mut fb)) }
+         if grad_border is .Some(bc) {
+             // `QUAD_GRADIENT` already consumes `second_ink` for its second stop across all backends.
+@@ -1253,6 +1273,16 @@
              }
          }
          let is_run = (live && (k is ui.engine.Kind.Text || is_btn) && (decl.text_len[i] > 0u32 || has_preedit)) || has_ghost_run
@@ -338,10 +377,12 @@
          }
 --- a/slab/slab.blood
 +++ b/slab/slab.blood
-@@ -433,6 +433,16 @@
+@@ -433,6 +433,18 @@
      fade_enter: bool = false
      /// Opt this node into leaving a fading exit ghost when unmounted. Propagates to descendants unless suppressed by `snap_children` or `transition: .Snap`.
      fade_exit: bool = false
++    /// Paint a vertical gradient only inside the uniform padding around the content.
++    gradient_frame: bool = false
 +    /// Align this overlay with an earlier control after its motion is applied.
 +    follow_x: ui.Id = ui.NO_KEY
 +    offset_x: f32 = 0.0
@@ -355,7 +396,7 @@
      /// Place direct children at their new positions on the same frame and skip child exit ghosts.
      snap_children: bool = false
      /// Draw keyboard focus around this shape instead of the larger action box.
-@@ -989,6 +999,7 @@
+@@ -989,6 +1001,7 @@
      surfaces: Vec<ui.engine.SurfaceAt> = []
      tris: Vec<ui.engine.TriAt> = []
      keys: Vec<ui.engine.KeyBind>

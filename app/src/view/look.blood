@@ -181,7 +181,7 @@ pub fn button(mut v: ui.View<Msg>, s: State, key: str, label: str, spec: ButtonS
         let part = highlight(mut v, "hover", hovered, 160)
         let lit_for = if hovered { enter(mut v, "glow", 600) } else { 1.0 }
         let glow = if click < 1.0 { 1.0 - click } else { 1.0 - light_curve(lit_for) }
-        let edge = v.style(ui.Style { gradient: button_gradient(frame.top, frame.bottom, over.top, over.bottom, part), pad: ui.Insets.all(width) })
+        let edge = v.style(ui.Style { gradient_frame: true, gradient: button_gradient(frame.top, frame.bottom, over.top, over.bottom, part), pad: ui.Insets.all(width) })
         let fill = v.style(ui.Style { gradient: button_gradient(frame.fill_top, frame.fill_bottom, over.fill_top, over.fill_bottom, part), border_w: 1.0, border: .Some(rgb(VOID)) })
         v.col("edge", ui.Box { w: .Fill, h: .Fill, style: edge }, |mut v| {
             v.row("fill", ui.Box { w: .Fill, h: .Fill, style: fill, align: .Center, justify: .Center, gap: 7.0, pad: ui.Insets.xy(spec.pad - width, 0.0) }, |mut v| {
@@ -270,7 +270,7 @@ pub fn select(mut v: ui.View<Msg>, s: State, key: str, spec: SelectSpec) {
     let text = if chosen is .Some(i) { names[i].clone() } else { "" }
     let border = if open { vertical(UMBER, UMBER) } else if hovered { vertical(0xF0E6D2, 0xC89B3C) } else { vertical(0xC8AA6E, 0x695625) }
     v.stack(key, ui.Box { w: spec.w, h: .Fixed { pt: spec.h } }, |mut v| {
-        let edge = v.style(ui.Style { gradient: border, pad: ui.Insets.all(1.0) })
+        let edge = v.style(ui.Style { gradient_frame: true, gradient: border, pad: ui.Insets.all(1.0) })
         let fill = v.style(ui.Style { gradient: if hovered { vertical(0x111922, 0x24282A) } else { vertical(0x081119, 0x081119) } })
         v.col("edge", ui.Box { w: .Fill, h: .Fill, style: edge }, |mut v| {
             v.row("fill", ui.Box { w: .Fill, h: .Fill, style: fill, align: .Center, pad: ui.Insets { left: 11.0, top: 0.0, right: 8.0, bottom: 0.0 } }, |mut v| {
