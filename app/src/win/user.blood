@@ -43,6 +43,7 @@ pub shareable extern service User {
     fn monitor(window: u64, flags: u32) -> u64 = "MonitorFromWindow";
     fn monitor_info(monitor: u64, info: u64) -> i32 = "GetMonitorInfoW";
     fn foreground() -> u64 = "GetForegroundWindow";
+    fn desktop() -> u64 = "GetShellWindow";
     fn set_foreground(window: u64) -> i32 = "SetForegroundWindow";
     fn allow_foreground(process: u32) -> i32 = "AllowSetForegroundWindow";
     fn cursor_at(mut point: Point) -> i32 = "GetCursorPos";

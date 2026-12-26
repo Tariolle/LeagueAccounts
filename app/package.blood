@@ -13,7 +13,7 @@ Package {
         symbols: ["Cred*", "LocalAlloc", "LocalFree", "RtlMoveMemory", "GetLastError", "WinHttp*"
             "AllowSetForegroundWindow", "AppendMenuW", "CallWindowProcW", "CloseClipboard", "CloseHandle", "CreateMutexW", "CreatePopupMenu", "DefWindowProcW"
             "DestroyMenu", "DwmSetWindowAttribute", "EmptyClipboard", "FindResourceW", "FindWindowExW", "FindWindowW", "GetClipboardData", "GetCursorPos"
-            "GetDpiForWindow", "GetForegroundWindow", "GetModuleHandleW", "GetMonitorInfoW", "GetPropW", "GetSystemMetricsForDpi", "GetTimeZoneInformation", "GetUserDefaultLocaleName"
+            "GetDpiForWindow", "GetForegroundWindow", "GetModuleHandleW", "GetMonitorInfoW", "GetPropW", "GetShellWindow", "GetSystemMetricsForDpi", "GetTimeZoneInformation", "GetUserDefaultLocaleName"
             "GetWindowRect", "GetWindowThreadProcessId", "GlobalAlloc", "GlobalFree", "GlobalLock", "GlobalSize", "GlobalUnlock", "IsIconic"
             "IsWindow", "IsWindowVisible", "IsZoomed", "LoadImageW", "LoadResource", "LockResource", "MonitorFromWindow", "OpenClipboard"
             "PostMessageW", "RegCloseKey", "RegCreateKeyExW", "RegDeleteValueW", "RegOpenKeyExW", "RegQueryValueExW", "RegSetValueExW", "RegisterClipboardFormatW"
