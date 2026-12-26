@@ -1,9 +1,13 @@
+diff --git a/win/shell_win.c b/win/shell_win.c
+index a3c1740..5df0ab4 100644
 --- a/win/shell_win.c
 +++ b/win/shell_win.c
-@@ -3263,4 +3263,6 @@
+@@ -5469,6 +5469,8 @@ uint64_t blood_ui_image(uint64_t host, uint64_t image, const uint8_t *rgba, uint
  // 16. blood_ui_image_release
  uint64_t blood_ui_image_release(uint64_t host, uint64_t image) {
      BORROW_SHELL(s, host);
 +    // Image 0 doesn't exist: how often the graphics card was reset, which loses every image.
 +    if (s && s->gpu && image == 0uLL) return ui_gpu_device_removed_count(s->gpu);
      if (!s || !s->gpu || image == 0uLL || image > UINT32_MAX) return 0uLL;
+     s->cap_frame.valid = false;
+     ui_gpu_release_image(s->gpu, (uint32_t)image);
