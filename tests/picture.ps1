@@ -3,10 +3,10 @@
   Opens one build of League Accounts with made-up accounts and reports what its window shows.
 
 .DESCRIPTION
-  For a machine whose files can't be fetched: the picture is written as text in the workflow's
-  notes, in parts, by the steps after this one. -Panel shows the switch panel under a stand-in for
-  the League client's "Quit?" dialog (quit-dialog.ps1). -SignIn presses the first card's LOG IN and
-  then closes the app, and fails if it stopped on the way. Uses a throwaway APPDATA and LOCALAPPDATA, like bench.ps1.
+  Saves the screen as picture.png in the current folder. -Panel shows the switch panel under a
+  stand-in for the League client's "Quit?" dialog (quit-dialog.ps1). -SignIn presses the first
+  card's LOG IN and then closes the app, and fails if it stopped on the way. Uses a throwaway
+  APPDATA and LOCALAPPDATA.
 #>
 param([Parameter(Mandatory)] [string] $Exe, [int] $WaitSeconds = 8, [switch] $Panel, [switch] $SignIn)
 $ErrorActionPreference = 'Stop'
@@ -72,12 +72,7 @@ try {
     $bitmap = [Drawing.Bitmap]::new($screen.Width, $screen.Height)
     $graphics = [Drawing.Graphics]::FromImage($bitmap)
     $graphics.CopyFromScreen(0, 0, 0, 0, $bitmap.Size)
-    $codec = [Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object MimeType -eq 'image/jpeg'
-    $quality = [Drawing.Imaging.EncoderParameters]::new(1)
-    $quality.Param[0] = [Drawing.Imaging.EncoderParameter]::new([Drawing.Imaging.Encoder]::Quality, [long] 60)
-    $memory = [IO.MemoryStream]::new()
-    $bitmap.Save($memory, $codec, $quality)
-    [IO.File]::WriteAllText("$PWD/picture.txt", [Convert]::ToBase64String($memory.ToArray()))
+    $bitmap.Save("$PWD/picture.png", [Drawing.Imaging.ImageFormat]::Png)
     if ($SignIn) {
         if ($app.HasExited) { throw "The app stopped while signing in: $($app.ExitCode)" }
         if (-not ($log -match 'event=login_started')) { throw 'The sign-in did not start' }

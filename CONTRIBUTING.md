@@ -89,11 +89,7 @@ commits, which matches how this repository already works.
 | `./scripts/build.ps1 -Test` | The app, against simulated services, files and Riot clients |
 | `npm ci; npm test` | The scripts that run inside the Riot Client and the League client. Needs Node 22 and Chrome |
 
-GitHub also opens the built app with made-up accounts (`.github/workflows/blood.yml`). Started by hand with the number of a run of `bench-rust.yml`, that workflow also measures both versions. See [tests/README.md](tests/README.md) for the checks to make by hand.
-
-## Measuring
-
-`pwsh -File bench/bench.ps1 -Exe .\LeagueAccounts.exe -Label blood -Out blood.json` measures size, start time, processor use and memory, with made-up accounts in a throwaway folder. Compare two versions on the same computer. The results are in [bench/README.md](bench/README.md).
+GitHub also opens the built app with made-up accounts (`.github/workflows/blood.yml`). See [tests/README.md](tests/README.md) for the checks to make by hand.
 
 ## Client assets
 
