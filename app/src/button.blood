@@ -1,0 +1,250 @@
+/// The button in the League client, as jobs of the app: putting it there, taking it out, keeping
+/// it on only while the app runs, and answering it.
+namespace la
+
+/// The plugin asks for the accounts every 30 s; a page in the background can be slower.
+const BUTTON_ALIVE_MS: u64 = 100_000
+/// More than the 30 s between two questions of the plugin.
+const CATCH_UP_MS: u64 = 40_000
+const VISIT_MS: u64 = 2_000
+
+pub layer Loader.Windows(program: str): Loader needs { la.win.LoaderApi, la.win.Kernel, la.win.User, la.win.Mem } {
+    fn own_folder() -> str fails { la.win.WinError } { "${la.win.program_files()?}\\LeagueAccounts Client Button" }
+    fn entry() -> str fails { la.win.WinError } { la.win.league_entry()? }
+    fn set_entry(text: str) fails { la.win.WinError } { la.win.set_league_entry(text)? }
+    fn clear_entry() fails { la.win.WinError } { la.win.clear_league_entry()? }
+    fn setting(file: str, name: str) -> str { la.win.ini_setting(file, name) }
+    fn set_setting(file: str, name: str, value: Option<str>) -> bool { la.win.set_ini_setting(file, name, value) }
+    fn major_version(file: str) -> Option<u64> { la.win.major_version(file) }
+    fn elevate(window: u64, argument: str) -> bool fails { la.win.WinError } { la.win.run_elevated(window, program, argument)? }
+    fn delete_at_restart(path: str) { la.win.delete_at_restart(path) }
+}
+
+/// The folder our own core loads from, in the user's files.
+fn loader_folder() -> str needs { Pc } { "${Pc.folder("APPDATA")}\\LeagueAccounts\\client-button" }
+
+fn installed_button(core: Mutex<Core>) -> Option<ClientPlugin> { core.with { mut c => c.settings.client_plugin.clone() } }
+
+/// The folder our core loads from, when the button is loaded by our core.
+fn own_loader(core: Mutex<Core>) -> Option<str> needs { Pc } {
+    let folder = loader_folder()
+    if installed_button(core) is .Some(p) && p.own && p.plugins.starts_with(folder) { .Some(folder) } else { .None }
+}
+
+/// The open client has its own button.
+pub fn button_alive(core: Mutex<Core>, now: u64) -> bool { core.with { mut c => c.button_seen > 0 && now < c.button_seen + BUTTON_ALIVE_MS } }
+
+/// The button can only sign in through the Riot Client.
+pub fn switching_enabled(core: Mutex<Core>) -> bool { core.with { mut c => c.settings.switch_on_quit && c.settings.login_method == .Riot } }
+
+/// The button is to be loaded into the client. With nothing for it to offer, it isn't.
+pub fn button_wanted(core: Mutex<Core>) -> bool { switching_enabled(core) && core.with { mut c => c.settings.client_button } }
+
+pub fn button_status(core: Mutex<Core>) -> la.view.PluginStatus needs { Loader, Pc, std.sys.Fs } {
+    let installed = installed_button(core)
+    let own = if installed is .Some(p) { p.own } else { false }
+    let active = active_loader() catch { la.win.WinError { .. } => return .Off }
+    match active {
+        // Turning an outdated one on again brings the core that follows this app.
+        // Without its entry in the settings, as with a damaged file or a return to an older
+        // version, our core loads a button that can't answer: it must still offer to be removed.
+        .Own => if !own { .Broken } else if core_outdated() { .Outdated } else if !core_intact() || !core_compatible() { .Broken } else { .On }
+        .Pengu { .. } => if installed.is_some() && !own { .On } else { .Off }
+        // Rose turns itself on only while it runs.
+        .Nothing => if installed.is_some() && !own && rose_plugins().is_some() { .On } else { .Off }
+        .Other => .Off
+    }
+}
+
+/// At the app's start: the script follows its version, and the core works again.
+pub fn start_button(core: Mutex<Core>) needs { Hub, Loader, Pc, Assets, Log, std.sys.Fs, std.sys.Clock } {
+    let wanted = button_wanted(core)
+    if !wanted { let _ = unload_button(core) } else if installed_button(core) is .Some(p) {
+        if p.own { try { std.sys.Fs.make_dir_all(p.plugins)? } catch { std.sys.IoError { .. } => () } }
+        let _ = install_plugin(p.plugins, p.token, p.own)
+    }
+    let status = button_status(core)
+    if wanted && status == .On && own_loader(core) is .Some(loader) {
+        let was_on = core_is_on(loader)
+        if !switch_core_on(loader) { Log.record(.ClientButtonFailed, .None) }
+        else if !was_on {
+            // An open client started without it.
+            let clients = league_client_ids()
+            let at = std.sys.Clock.now() / 1_000_000 + CATCH_UP_MS
+            if !clients.is_empty() { core.with { mut c => c.catch_up = .Some((clients.clone(), at)) } }
+        }
+    }
+    Log.record(match status { .Off | .Outdated => Event.ClientButtonOff, .On => if wanted { .ClientButtonOn } else { .ClientButtonOff }, .Broken => .ClientButtonBroken }, .None)
+}
+
+/// Takes the button out of the client and leaves it installed, so that turning it on again asks for
+/// no permission. The user's own Pengu Loader or Rose stays on, without our plugin.
+fn unload_button(core: Mutex<Core>) -> bool needs { Loader, Pc, std.sys.Fs } {
+    core.with { mut c => c.button_seen = 0; c.catch_up = .None }
+    let .Some(p) = installed_button(core) else { return true }
+    if !p.own { return remove_plugin(p.plugins) }
+    let .Some(loader) = own_loader(core) else { return true }
+    rest_core(loader)
+    !core_is_on(loader)
+}
+
+/// The opposite of `unload_button`.
+fn load_button(core: Mutex<Core>) -> bool needs { Loader, Pc, Assets, std.sys.Fs } {
+    let .Some(p) = installed_button(core) else { return true }
+    let ready = try { std.sys.Fs.make_dir_all(p.plugins)?; true } catch { std.sys.IoError { .. } => false }
+    if !ready || !install_plugin(p.plugins, p.token, p.own) { return false }
+    if own_loader(core) is .Some(loader) { switch_core_on(loader) } else { true }
+}
+
+/// After a change of the settings: loads the button or takes it out, also in an open client.
+/// `before` is what `button_wanted` said until then.
+pub fn follow_settings(core: Mutex<Core>, before: bool) needs { Hub, Loader, Pc, Http, Assets, Log, std.sys.Fs } {
+    let on = button_wanted(core)
+    if on == before || installed_button(core).is_none() { return }
+    // A core that no longer works is not turned on, only off.
+    if on && button_status(core) != .On { return }
+    let done = if on { load_button(core) } else { unload_button(core) }
+    Log.record(if !done { Event.ClientButtonFailed } else if on { .ClientButtonOn } else { .ClientButtonOff }, .None)
+    let change: Option<(bool, ButtonChange)> = if !done { .Some((on, NOT_DONE)) } else if reload_league_interface() { .Some((on, ButtonChange.Done { reloaded: true })) } else { .None }
+    Hub.tell(.Button { status: button_status(core), change, offer: false })
+}
+
+/// Reloads a client that was open before the app, once that can be done, unless its button is
+/// already there: this app may only have been restarted.
+fn catch_up(core: Mutex<Core>) needs { Hub, Loader, Pc, Http, std.sys.Fs, std.sys.Clock } {
+    let now = std.sys.Clock.now() / 1_000_000
+    let waiting: Option<(Vec<u32>, u64)> = core.with { mut c => c.catch_up.clone() }
+    let .Some((clients, _)) = waiting else { return }
+    let on = if own_loader(core) is .Some(loader) { core_is_on(loader) } else { false }
+    let over = button_alive(core, now) || league_client_ids() != clients || !on
+    if !over && (Hub.login_running() || !reload_league_interface()) {
+        core.with { mut c => c.catch_up = .Some((clients.clone(), now + CATCH_UP_MS)) }
+        return
+    }
+    core.with { mut c => c.catch_up = .None }
+}
+
+/// The app closes: the next client starts without the button.
+pub fn pause_button(core: Mutex<Core>) needs { Loader, Pc } { if own_loader(core) is .Some(loader) { switch_core_off(loader) } }
+
+/// How a change of the button went.
+@derive(Copy, Eq)
+pub enum ButtonChange {
+    /// `reloaded`: the open client was, so that the change shows at once.
+    Done { reloaded: bool }
+    /// Windows' question was refused, and nothing changed.
+    Refused
+    Failed { conflict: bool, incompatible: bool }
+}
+
+const NOT_DONE: ButtonChange = ButtonChange.Failed { conflict: false, incompatible: false }
+
+pub fn enable_button(core: Mutex<Core>, window: u64) needs { Hub, Loader, Pc, Http, Assets, Log, std.sys.Fs, std.sys.Random } {
+    let change = try { turn_on(core, window)? } catch { la.win.WinError { .. } | std.sys.IoError { .. } => NOT_DONE }
+    Log.record(match change { .Done { .. } => Event.ClientButtonOn, .Refused => .ClientButtonRefused, .Failed { .. } => .ClientButtonFailed }, .None)
+    Hub.tell(.Button { status: button_status(core), change: .Some((true, change)), offer: false })
+}
+
+fn turn_on(core: Mutex<Core>, window: u64) -> ButtonChange needs { Loader, Pc, Http, Assets, Log, std.sys.Fs, std.sys.Random } fails { la.win.WinError, std.sys.IoError } {
+    let before = installed_button(core)
+    let token = if before is .Some(p) { p.token.clone() } else { new_token() ?? "" }
+    if token.is_empty() { return NOT_DONE }
+    let (plugins, own) = match active_loader()? {
+        // The user's Pengu Loader or Rose stays as it is, and loads one more plugin.
+        .Pengu { folder } => (plugins_of(folder), false)
+        .Other => return .Failed { conflict: true, incompatible: false }
+        found => if found == .Nothing && rose_plugins() is .Some(rose) { (rose, false) } else {
+            if !core_compatible() { return .Failed { conflict: false, incompatible: true } }
+            (write_loader_folder(loader_folder())?, true)
+        }
+    }
+    std.sys.Fs.make_dir_all(plugins)?
+    if !install_plugin(plugins, token, own) { return NOT_DONE }
+    if before is .Some(p) && p.plugins != plugins { let _ = remove_plugin(p.plugins) }
+    // Saved first: from the moment it is active, the button can be removed.
+    if !(change_settings(core) { mut s => s.client_plugin = .Some(ClientPlugin { plugins: plugins.clone(), token: token.clone(), own }); s.client_button = true }) { return NOT_DONE }
+    if own {
+        let done: Option<bool> = try Loader.elevate(window, BUTTON_ON)
+        if done != .Some(true) && (try active_loader()).ok() != .Some(.Own) {
+            let _ = remove_plugin(plugins)
+            let _ = change_settings(core) { mut s => s.client_plugin = .None }
+        }
+        if done is .Some(allowed) { if !allowed { return .Refused } } else { return NOT_DONE }
+        if !switch_core_on(loader_folder()) { return NOT_DONE }
+    }
+    if !button_wanted(core) { let _ = unload_button(core) }
+    .Done { reloaded: reload_league_interface() }
+}
+
+pub fn remove_button(core: Mutex<Core>, window: u64) needs { Hub, Loader, Pc, Http, Log, std.sys.Fs } {
+    let change = try { turn_off(core, window)? } catch { la.win.WinError { .. } => NOT_DONE }
+    Hub.tell(.Button { status: button_status(core), change: .Some((false, change)), offer: false })
+}
+
+fn turn_off(core: Mutex<Core>, window: u64) -> ButtonChange needs { Loader, Pc, Http, Log, std.sys.Fs } fails { la.win.WinError } {
+    let own = active_loader()? == .Own || core_present()
+    if own { if !Loader.elevate(window, BUTTON_OFF)? { return .Refused } }
+    let installed = installed_button(core)
+    if installed is .Some(p) {
+        if !remove_plugin(p.plugins) { return NOT_DONE }
+        // Where an earlier test version kept it.
+        if p.own { remove_if_empty(p.plugins) }
+    }
+    if own || (if installed is .Some(p) { p.own } else { false }) {
+        let folder = loader_folder()
+        // The settings may no longer say where the plugin is.
+        if !remove_plugin(plugins_of(folder)) { return NOT_DONE }
+        forget_core(folder)
+        remove_loader_folder(folder)
+    }
+    core.with { mut c => c.button_seen = 0; c.catch_up = .None }
+    if !(change_settings(core) { mut s => s.client_plugin = .None }) { return NOT_DONE }
+    .Done { reloaded: reload_league_interface() }
+}
+
+/// Answers the button's questions until the app closes. Two of these run, so that a connection
+/// the client opens in advance holds up nothing.
+pub fn serve_button(core: Mutex<Core>, door: u64, port: u64) needs { Hub, Pc, Http, Assets, Log, la.win.DoorApi, la.win.User, la.win.Mem, std.sys.Fs, std.sys.Clock } {
+    while la.win.visitor(door) is .Some(visitor) {
+        let heard = la.win.hear_visitor(visitor, VISIT_MS)
+        let answer = if heard is .Some((head, body)) { answer_button(core, head, body, port) } else { "" }
+        la.win.answer_visitor(visitor, answer)
+    }
+}
+
+fn answer_button(core: Mutex<Core>, head: str, body: str, port: u64) -> str needs { Hub, Pc, Http, Assets, Log, la.win.User, la.win.Mem, std.sys.Fs, std.sys.Clock } {
+    let token = if installed_button(core) is .Some(p) { p.token.clone() } else { "" }
+    let (origin, question) = match check_question(head, body, port, token) { .Ok(asked) => asked, .Err(status) => return reply_text("", status, "{}") }
+    if question == .Preflight { return reply_text(origin, 204, "") }
+    let now = std.sys.Clock.now() / 1_000_000
+    if !button_alive(core, now) { Log.record(.ClientButtonLoaded, .None) }
+    core.with { mut c => c.button_seen = now }
+    let (status, text) = button_reply(core, token, question)
+    reply_text(origin, status, text)
+}
+
+fn refusal(why: str) -> str { "{\"error\":\"$why\"}" }
+
+fn button_reply(core: Mutex<Core>, token: str, question: Question) -> (u64, str) needs { Hub, Pc, Http, Assets, la.win.User, la.win.Mem, std.sys.Fs } {
+    if !button_wanted(core) { return (403, refusal("off")) }
+    let accounts = core.with { mut c => c.accounts.list.clone() }
+    match question {
+        .Preflight => (204, "")
+        .Accounts { current } => {
+            let language = core.with { mut c => c.settings.ui_language.clone() }
+            let lang = Lang.of_code(language) ?? Lang.of_system(la.win.system_language())
+            (200, accounts_answer(accounts, token, current, Words.read(lang, asset_text("lang/en.json"), asset_text("lang/${lang.code()}.json"))))
+        }
+        .Switch { account } => {
+            for a in accounts {
+                if account_ref(token, a.key()) != account { continue }
+                if Hub.login_running() { return (409, refusal("busy")) }
+                // Picking an account closes the client, which must not end a match.
+                if committed_to_match() { return (409, refusal("inMatch")) }
+                Hub.tell(.SwitchTo { key: a.key() })
+                return (200, "{}")
+            }
+            (404, refusal("failed"))
+        }
+    }
+}

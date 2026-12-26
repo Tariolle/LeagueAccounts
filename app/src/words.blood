@@ -1,0 +1,147 @@
+/// The interface's texts in eight languages. English is the reference: a key missing elsewhere
+/// falls back to it.
+namespace la
+
+@derive(Copy, Eq)
+pub enum Lang { En, Zh, ZhTw, Fr, Es, Tr, De, Pt }
+
+/// The saved code and the name shown in lists, in the order of the lists.
+pub const LANGUAGES: [(Lang, str, str); 8] = [
+    (Lang.En, "en", "English")
+    (Lang.Zh, "zh", "简体中文")
+    (Lang.ZhTw, "zhTw", "繁體中文")
+    (Lang.Fr, "fr", "Français")
+    (Lang.Es, "es", "Español")
+    (Lang.Tr, "tr", "Türkçe")
+    (Lang.De, "de", "Deutsch")
+    (Lang.Pt, "pt", "Português")
+]
+
+pub fn Lang.code(l: Lang) -> str {
+    for (lang, code, _) in LANGUAGES { if lang == l { return code.clone() } }
+    "en"
+}
+
+pub fn Lang.of_code(code: str) -> Option<Lang> {
+    for (lang, known, _) in LANGUAGES { if known == code { return .Some(lang) } }
+    .None
+}
+
+pub fn Lang.chinese(l: Lang) -> bool { l == .Zh || l == .ZhTw }
+
+/// The closest language to a Windows one such as `fr-CA`. Taiwan, Hong Kong and Macau read
+/// Traditional Chinese.
+pub fn Lang.of_system(tag: str) -> Lang {
+    let lower = std.text.ascii_lower_str(tag)
+    if lower.starts_with("zh") {
+        for part in lower.split("-") {
+            if part == "tw" || part == "hk" || part == "mo" || part == "hant" { return .ZhTw }
+        }
+        return .Zh
+    }
+    for (lang, code, _) in LANGUAGES { if lower == code || lower.starts_with("$code-") { return lang } }
+    .En
+}
+
+/// A value put in a text's `{name}`.
+pub struct Slot { pub name: str, pub value: str }
+
+pub fn slot(name: str, value: str) -> Slot { Slot { name: name.clone(), value: value.clone() } }
+
+/// One language's texts, ready to show.
+pub struct Words {
+    pub lang: Lang = .En
+    priv texts: Map<str, str> = Map.new()
+}
+
+pub fn Words.new() -> Words { Words {} }
+
+/// Every string of a flat JSON object.
+fn json_strings(json: str) -> Map<str, str> {
+    let out: Map<str, str> = Map.new()
+    let at: u64 = 0
+    let .Some(value) = (try std.json.Value.from_json_at(json, mut at, 0)).ok() else { return out }
+    if value is .Object { keys, values } {
+        for i in 0..keys.len() { if values[i] is .Str { value: text } { out.insert(keys[i].clone(), text.clone()) } }
+    }
+    out
+}
+
+/// `english` fills the keys that `texts` lacks.
+pub fn Words.read(lang: Lang, english: str, texts: str) -> Words {
+    let all = json_strings(english)
+    if lang != .En { json_strings(texts).for_each { key, value => all.insert(key.clone(), value.clone()) } }
+    Words { lang, texts: all }
+}
+
+pub fn Words.has(w: Words, key: str) -> bool { w.texts.contains(key) }
+
+pub fn Words.say(w: Words, key: str) -> str { w.texts.lookup(key) ?? key.clone() }
+
+pub fn Words.say_with(w: Words, key: str, slots: [Slot]) -> str {
+    let text = w.say(key)
+    for s in slots { text = text.replace("{${s.name}}", s.value) }
+    text
+}
+
+/// A backend error, by its code.
+pub fn Words.error(w: Words, code: str) -> str {
+    let key = "err.$code"
+    if w.has(key) { w.say(key) } else { w.say("err.unknown") }
+}
+
+pub fn Words.tier(w: Words, tier: str) -> str { w.say("tier.$tier") }
+
+/// A saved standing such as `Platinum I 12LP`, with its tier translated.
+pub fn Words.standing(w: Words, saved: str) -> str {
+    let value = saved.trim()
+    if value.is_empty() || value == "N/A" { return w.say("rank.na") }
+    if value == "..." { return "…" }
+    let end = (try value.find(" ")).ok() ?? value.len()
+    let tier = tier_name(value[..end])
+    if !std.text.eq_ignore_ascii_case(tier, value[..end]) { return value.clone() }
+    "${w.tier(tier)}${value[end..]}"
+}
+
+/// A date and time as the language writes them, by the clock of `zone` on that day.
+pub fn Words.date_time(w: Words, at_ms: u64, zone: Zone) -> str {
+    let when = std.time.at_offset(std.time.Timestamp { ns: at_ms.to_i64() * 1_000_000 }, zone.offset_at(at_ms.to_i64() / 1000))
+    let fields = std.time.format_civil(when, "%Y %m %d %H %M").split(" ")
+    let (year, month, day, hour, minute) = (fields[0].clone(), number(fields[1]), number(fields[2]), number(fields[3]), fields[4].clone())
+    let name = month_name(w.lang, month)
+    let twelve = if hour % 12 == 0 { 12 } else { hour % 12 }
+    let clock = "${zero_pad(hour, 2)}:$minute"
+    match w.lang {
+        .En => "$name $day, $year, $twelve:$minute ${if hour < 12 { "AM" } else { "PM" }}"
+        .Fr => "$day $name $year, $clock"
+        .Es => "$day $name $year, $hour:$minute"
+        .Tr => "$day $name $year $clock"
+        .De => "${zero_pad(day, 2)}.${zero_pad(month, 2)}.$year, $clock"
+        .Pt => "$day de $name de $year, $clock"
+        .Zh => "${year}年${month}月${day}日 $clock"
+        .ZhTw => "${year}年${month}月${day}日 ${if hour < 12 { "上午" } else { "下午" }}$twelve:$minute"
+    }
+}
+
+fn number(text: str) -> u64 { (try std.num.parse_u64(text)).ok() ?? 0 }
+
+fn month_name(lang: Lang, month: u64) -> str {
+    let names = match lang {
+        .Fr => "janv.,févr.,mars,avr.,mai,juin,juil.,août,sept.,oct.,nov.,déc."
+        .Es => "ene,feb,mar,abr,may,jun,jul,ago,sept,oct,nov,dic"
+        .Tr => "Oca,Şub,Mar,Nis,May,Haz,Tem,Ağu,Eyl,Eki,Kas,Ara"
+        .Pt => "jan.,fev.,mar.,abr.,mai.,jun.,jul.,ago.,set.,out.,nov.,dez."
+        _ => "Jan,Feb,Mar,Apr,May,Jun,Jul,Aug,Sep,Oct,Nov,Dec"
+    }
+    let list = names.split(",")
+    if month == 0 || month > 12 { "" } else { list[month - 1].clone() }
+}
+
+/// How long a ban still lasts.
+pub fn Words.ban_left(w: Words, until: u64, now: u64) -> str {
+    let minutes = std.num.max((std.num.max(until, now) - now + 59_999) / 60_000, 1)
+    let (days, hours) = (minutes / 1440, minutes % 1440 / 60)
+    if days > 0 { return w.say_with("ban.days", [slot("d", "$days"), slot("h", "$hours")]) }
+    if hours > 0 { return w.say_with("ban.hours", [slot("h", "$hours"), slot("m", "${minutes % 60}")]) }
+    w.say_with("ban.minutes", [slot("m", "$minutes")])
+}

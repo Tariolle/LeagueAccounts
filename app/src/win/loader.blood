@@ -1,0 +1,141 @@
+/// The registry entry, the files and the settings that Pengu Loader's core goes by.
+namespace la.win
+
+pub shareable extern service LoaderApi {
+    fn known_folder(id: u64, flags: u32, token: u64, mut path: u64) -> i32 = "SHGetKnownFolderPath";
+    fn free_text(text: u64) = "CoTaskMemFree";
+    fn reg_set_at(root: u64, path: u64, name: u64, kind: u32, data: u64, size: u32) -> i32 = "RegSetKeyValueW";
+    fn reg_drop_at(root: u64, path: u64, name: u64) -> i32 = "RegDeleteKeyValueW";
+    fn reg_drop_key(root: u64, path: u64) -> i32 = "RegDeleteKeyW";
+    fn reg_count(key: u64, a: u64, b: u64, c: u64, mut keys: u32, d: u64, e: u64, mut values: u32, f: u64, g: u64, h: u64, i: u64) -> i32 = "RegQueryInfoKeyW";
+    fn ini_read(section: u64, name: u64, other: u64, buffer: u64, size: u32, file: u64) -> u32 = "GetPrivateProfileStringW";
+    fn ini_write(section: u64, name: u64, value: u64, file: u64) -> i32 = "WritePrivateProfileStringW";
+    fn version_size(file: u64, zero: u64) -> u32 = "GetFileVersionInfoSizeW";
+    fn version_read(file: u64, zero: u32, size: u32, data: u64) -> i32 = "GetFileVersionInfoW";
+    fn version_part(data: u64, name: u64, mut value: u64, mut size: u32) -> i32 = "VerQueryValueW";
+    fn move_file(from: u64, to: u64, flags: u32) -> i32 = "MoveFileExW";
+    fn execute(info: u64) -> i32 = "ShellExecuteExW";
+    fn exit_code(process: u64, mut code: u32) -> i32 = "GetExitCodeProcess";
+}
+
+const LEAGUE_ENTRY: str = "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Image File Execution Options\\LeagueClientUx.exe"
+const DEBUGGER: str = "Debugger"
+const REFUSED: u32 = 1223
+const MORE_DATA: u32 = 234
+
+fn checked(code: i32) fails { WinError } { if code != 0 { fail WinError { code: code.to_u32() } } }
+
+/// Program Files, whatever the environment says.
+pub fn program_files() -> str needs { LoaderApi, Mem } fails { WinError } {
+    let pad = Pad.new(1200)
+    defer Pad.close(move pad)
+    // FOLDERID_ProgramFiles
+    let id = pad.bytes([0xB6, 0x63, 0x5E, 0x90, 0xBF, 0xC1, 0x4E, 0x49, 0xB2, 0x9C, 0x65, 0xB7, 0x32, 0xD3, 0xD2, 0x1A])
+    let path: u64 = 0
+    let code = LoaderApi.known_folder(id, 0, 0, mut path)
+    let text = if code == 0 && path != 0 { read_wide(path, 520) } else { "" }
+    LoaderApi.free_text(path)
+    if text.is_empty() { fail WinError { code: 2 } }
+    text
+}
+
+/// What Windows starts in place of the League client's interface, empty without an entry. One that
+/// isn't text, or is too long, isn't Pengu Loader's. Fails when Windows doesn't say: an entry that
+/// can't be read must not pass for no entry.
+pub fn league_entry() -> str needs { User, Mem } fails { WinError } {
+    let read = try { read_registry(LOCAL_MACHINE, LEAGUE_ENTRY, DEBUGGER)? } catch { WinError { code } => { if code == MORE_DATA { return "?" }; fail WinError { code } } }
+    let .Some(bytes) = read else { return "" }
+    let text = text_of(bytes)
+    if text.is_empty() { "?" } else { text }
+}
+
+pub fn set_league_entry(text: str) needs { LoaderApi, Mem } fails { WinError } {
+    let pad = Pad.new(2048 + text.len() * 2)
+    defer Pad.close(move pad)
+    let (path, name, value) = (pad.wide(LEAGUE_ENTRY), pad.wide(DEBUGGER), pad.wide(text))
+    checked(LoaderApi.reg_set_at(LOCAL_MACHINE, path, name, 1, value, ((std.utf16.utf8_to_utf16(text).len() + 1) * 2).to_u32()))?
+}
+
+/// Removes the entry, and its key when that holds nothing else.
+pub fn clear_league_entry() needs { LoaderApi, User, Mem } fails { WinError } {
+    let pad = Pad.new(2048)
+    defer Pad.close(move pad)
+    let (path, name) = (pad.wide(LEAGUE_ENTRY), pad.wide(DEBUGGER))
+    checked(LoaderApi.reg_drop_at(LOCAL_MACHINE, path, name))?
+    let key: u64 = 0
+    if User.reg_open(LOCAL_MACHINE, path, 0, 1, mut key) != 0 { return }
+    let (keys, values): (u32, u32) = (1, 1)
+    let code = LoaderApi.reg_count(key, 0, 0, 0, mut keys, 0, 0, mut values, 0, 0, 0, 0)
+    let _ = User.reg_close(key)
+    if code == 0 && keys == 0 && values == 0 { let _ = LoaderApi.reg_drop_key(LOCAL_MACHINE, path) }
+}
+
+/// A setting of an `.ini` file's `General` part.
+pub fn ini_setting(file: str, name: str) -> str needs { LoaderApi, Mem } {
+    let pad = Pad.new(8192)
+    defer Pad.close(move pad)
+    let (file_at, section, name_at, none) = (pad.wide(file), pad.wide("General"), pad.wide(name), pad.wide(""))
+    let buffer = pad.reserve(4096)
+    let _ = LoaderApi.ini_read(section, name_at, none, buffer, 2048, file_at)
+    read_wide(buffer, 2048)
+}
+
+pub fn set_ini_setting(file: str, name: str, value: Option<str>) -> bool needs { LoaderApi, Mem } {
+    let pad = Pad.new(8192)
+    defer Pad.close(move pad)
+    let (file_at, section, name_at) = (pad.wide(file), pad.wide("General"), pad.wide(name))
+    let value_at: u64 = if value is .Some(text) { pad.wide(text) } else { 0 }
+    LoaderApi.ini_write(section, name_at, value_at, file_at) != 0
+}
+
+/// The first number of a program's or library's version.
+pub fn major_version(file: str) -> Option<u64> needs { LoaderApi, Mem } {
+    let name = Pad.new(1024 + file.len() * 2)
+    defer Pad.close(move name)
+    let (file_at, root) = (name.wide(file), name.wide("\\"))
+    let size = LoaderApi.version_size(file_at, 0)
+    if size == 0 { return .None }
+    let pad = Pad.new(size.to_u64() + 16)
+    defer Pad.close(move pad)
+    let data = pad.reserve(size.to_u64())
+    let (at, length): (u64, u32) = (0, 0)
+    if LoaderApi.version_read(file_at, 0, size, data) == 0 || LoaderApi.version_part(data, root, mut at, mut length) == 0 || at == 0 || length < 52 { return .None }
+    .Some((read_u32(at + 8) >> 16).to_u64())
+}
+
+/// Runs a program as administrator and waits for it. False when Windows' question, which opens
+/// over `window`, was refused.
+pub fn run_elevated(window: u64, program: str, argument: str) -> bool needs { LoaderApi, Kernel, Mem } fails { WinError } {
+    let pad = Pad.new(1024 + (program.len() + argument.len()) * 2)
+    defer Pad.close(move pad)
+    let (verb, file, args) = (pad.wide("runas"), pad.wide(program), pad.wide(argument))
+    let info = pad.reserve(112)
+    pad.put_u32(info, 112)
+    // Keeps the process to wait for, and doesn't return before it is started.
+    pad.put_u32(info + 4, 0x140)
+    pad.put_u64(info + 8, window)
+    pad.put_u64(info + 16, verb)
+    pad.put_u64(info + 24, file)
+    pad.put_u64(info + 32, args)
+    if LoaderApi.execute(info) == 0 {
+        let code = Mem.last_error()
+        if code == REFUSED { return false }
+        fail WinError { code }
+    }
+    let process = read_u64(info + 104)
+    if process == 0 { fail WinError { code: 6 } }
+    let _ = Kernel.wait(process, 0xFFFF_FFFF)
+    let code: u32 = 1
+    let _ = LoaderApi.exit_code(process, mut code)
+    let _ = Kernel.close(process)
+    if code != 0 { fail WinError { code } }
+    true
+}
+
+/// The folder goes too, if it is empty by then.
+pub fn delete_at_restart(path: str) needs { LoaderApi, Mem } {
+    let pad = Pad.new(64 + path.len() * 2)
+    let at = pad.wide(path)
+    let _ = LoaderApi.move_file(at, 0, 4)
+    Pad.close(move pad)
+}

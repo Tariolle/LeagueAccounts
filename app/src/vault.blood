@@ -1,0 +1,118 @@
+/// Where passwords live: Windows Credential Manager, one entry per account.
+///
+/// Reads, writes and rollback use only the account's own target. Loading copies a matching entry
+/// of the old shared form to that target and removes it only after the copy is safe. Nothing here
+/// logs a username, a target or a secret.
+namespace la
+
+pub const SERVICE: str = "LeagueAccounts"
+
+pub shareable service Vault {
+    fn read(target: str) -> Option<Secret> fails { Fault };
+    fn write(target: str, username: str, password: str) fails { Fault };
+    /// Deleting an entry that isn't there is fine.
+    fn delete(target: str) fails { Fault };
+}
+
+/// One stored entry.
+@derive(Eq)
+pub struct Secret { pub username: str, pub password: str }
+
+pub layer Vault.Windows: Vault needs { la.win.Mem, la.win.CredApi } {
+    fn read(target: str) -> Option<Secret> fails { Fault } {
+        let found = la.win.cred_read(target) catch { la.win.WinError { .. } => fail Fault.of(.CredentialStore) }
+        if found is .Some(c) { .Some(Secret { username: c.username.clone(), password: c.password.clone() }) } else { .None }
+    }
+    fn write(target: str, username: str, password: str) fails { Fault } {
+        la.win.cred_write(target, username, password) catch { la.win.WinError { .. } => fail Fault.of(.CredentialStore) }
+    }
+    fn delete(target: str) fails { Fault } {
+        la.win.cred_delete(target) catch { la.win.WinError { .. } => fail Fault.of(.CredentialStore) }
+    }
+}
+
+/// The credential's name for an account: `euw:username`.
+pub fn AccountKey.credential(k: AccountKey) -> str { "${k.server}:${k.account_id}" }
+
+priv fn target_of(username: str) -> str { "$username@$SERVICE" }
+
+pub fn get_password(username: str) -> Option<str> needs { Vault, Log } fails { Fault } {
+    let found = Vault.read(target_of(username)) catch { e => { Log.record(.CredentialReadFailed, .CredentialStore); fail e } }
+    if found is .Some(secret) { .Some(secret.password.clone()) } else { .None }
+}
+
+pub fn set_password(username: str, password: str) needs { Vault, Log } fails { Fault } {
+    Vault.write(target_of(username), username, password) catch { e => { Log.record(.CredentialWriteFailed, .CredentialStore); fail e } }
+}
+
+/// The old entry shared by every account: its stored username says whose it is.
+priv fn legacy_password(username: str) -> Option<str> needs { Vault } fails { Fault } {
+    if Vault.read(SERVICE)? is .Some(secret) && secret.username == username { return .Some(secret.password.clone()) }
+    .None
+}
+
+priv fn delete_legacy(username: str) needs { Vault } fails { Fault } {
+    if legacy_password(username)?.is_some() { Vault.delete(SERVICE)? }
+}
+
+/// Loads an account's password, moving an old shared entry to the account's own target if needed.
+/// Only for loading the accounts file, never inside a change or its rollback.
+pub fn load_password(username: str) -> Option<str> needs { Vault, Log } fails { Fault } {
+    if get_password(username)? is .Some(password) {
+        // The account's own entry always wins, so a matching old copy is stale.
+        delete_legacy(username) catch { _e => Log.record(.CredentialDeleteFailed, .CredentialStore) }
+        return .Some(password.clone())
+    }
+    let old = legacy_password(username) catch { e => { Log.record(.CredentialReadFailed, .CredentialStore); fail e } }
+    if old is .Some(password) {
+        // A failed copy leaves the old entry for a later load and still lets this session sign in.
+        try {
+            set_password(username, password)?
+            delete_legacy(username) catch { _e => Log.record(.CredentialDeleteFailed, .CredentialStore) }
+        } catch { Fault { .. } => () }
+    }
+    old
+}
+
+/// Deletes the account's entry and a matching old copy, or neither.
+pub fn delete_password(username: str) needs { Vault, Log } fails { Fault } {
+    delete_both(username) catch { e => { Log.record(.CredentialDeleteFailed, .CredentialStore); fail e } }
+}
+
+priv fn delete_both(username: str) needs { Vault } fails { Fault } {
+    let previous = Vault.read(target_of(username))?
+    Vault.delete(target_of(username))?
+    delete_legacy(username) catch {
+        e => {
+            // Put the account's own copy back, so a failed cleanup doesn't lose the password.
+            if previous is .Some(secret) { Vault.write(target_of(username), username, secret.password)? }
+            fail e
+        }
+    }
+}
+
+/// Everything stored for an account before a change, to undo it.
+pub struct PasswordSnapshot { primary: Option<str>, legacy: Option<str> }
+
+pub fn PasswordSnapshot.take(username: str) -> PasswordSnapshot needs { Vault, Log } fails { Fault } {
+    let primary = get_password(username)?
+    let legacy = legacy_password(username) catch { e => { Log.record(.CredentialReadFailed, .CredentialStore); fail e } }
+    PasswordSnapshot { primary, legacy }
+}
+
+pub fn PasswordSnapshot.restore(s: PasswordSnapshot, username: str) needs { Vault, Log } fails { Fault } {
+    s.restore_entries(username) catch { e => { Log.record(.CredentialWriteFailed, .CredentialStore); fail e } }
+}
+
+priv fn PasswordSnapshot.restore_entries(s: PasswordSnapshot, username: str) needs { Vault } fails { Fault } {
+    if s.primary is .Some(password) {
+        Vault.write(target_of(username), username, password)?
+    } else {
+        Vault.delete(target_of(username))?
+    }
+    if s.legacy is .Some(password) {
+        // The shared entry may have changed owner meanwhile: never replace another account's.
+        if Vault.read(SERVICE)? is .Some(now) && now.username != username { fail Fault.of(.CredentialStore) }
+        Vault.write(SERVICE, username, password)?
+    }
+}

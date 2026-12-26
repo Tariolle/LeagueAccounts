@@ -1,0 +1,162 @@
+/// A login as a job of the app: who may start one, what the window hears about it, and what is
+/// kept of what Riot says.
+namespace la
+
+const RIOT_ID_WAIT_MS: u64 = 60_000
+
+/// Reports a login to the window, which can cancel it.
+pub layer Attempt.Live(key: AccountKey, launch_banned: bool): Attempt needs { Hub, Log, std.sys.Clock } {
+    fn step(step: la.view.Step) { Log.record(.LoginProgress, step_reason(step)); Hub.tell(.LoginStep { step }) }
+    fn update(progress: Option<UpdateProgress>) { Hub.tell(.LoginUpdate { progress }) }
+    fn account(info: SignInInfo) -> bool { Hub.ask(.RememberSignIn { key: key.clone(), info }); launch_banned }
+    fn cancelled() -> bool { Hub.login_cancelled() }
+    fn wait(ms: u64) { wait_for_login(ms) }
+    fn rest(ms: u64) { std.sys.Clock.sleep(std.time.millis(ms.to_i64())) }
+    fn clock() -> u64 { std.sys.Clock.now() / 1_000_000 }
+}
+
+fn step_reason(step: la.view.Step) -> Reason {
+    match step {
+        .CloseLeague => .CloseLeague
+        .OpenClient => .OpenClient
+        .SignOut => .SignOut
+        .SignIn => .SignIn
+        .Verification => .AuthInteraction
+        .Focus => .Focus
+        .Type => .Type
+        .LaunchGame => .LaunchGame
+        .Updating => .Updating
+        .Retrying => .Retrying
+        .Done => .Done
+    }
+}
+
+fn wait_for_login(ms: u64) needs { Hub } {
+    let left = ms
+    while left > 0 && !Hub.login_cancelled() {
+        let part: u64 = std.num.min(left, 100)
+        if !Hub.rest(part) { return }
+        left -= part
+    }
+}
+
+/// What is open right now, so that the window can ask before another account's game is closed.
+fn check_league(core: Mutex<Core>, key: AccountKey, launch_banned: bool) needs { Hub, Pc, Http, std.sys.Fs } {
+    let known = core.with { mut c => c.accounts.find(key).is_some() }
+    if !known { Hub.tell(.Failed { title: "toast.loginFailed", code: "not_found" }); return }
+    let now = game_status()
+    Hub.tell(.LeagueChecked { key: key.clone(), ask: now.open() && !now.is(key.account_id), in_game: now.in_match, launch_banned })
+}
+
+pub struct LoginRequest {
+    pub key: AccountKey
+    pub tft: bool
+    pub close_league: bool
+    pub launch_banned: bool
+    /// Picked in the switch panel, which never ends a match.
+    pub from_panel: bool = false
+}
+
+/// Asks for a login, one at a time. Its place is taken now rather than when a worker is free, so
+/// that it can be cancelled from the start.
+pub fn ask_login(request: LoginRequest) needs { Hub } {
+    if Hub.begin_login() { Hub.ask(.Login { request: request.clone() }) } else { Hub.tell(.LoginEnded { outcome: .None, code: "login_busy", ban: .None }) }
+}
+
+/// Gives up a login before it starts.
+fn turn_down(code: str) needs { Hub } {
+    Hub.end_login()
+    Hub.tell(.LoginEnded { outcome: .None, code: code.clone(), ban: .None })
+}
+
+/// Signs in, once `ask_login` has taken its place.
+fn login(core: Mutex<Core>, r: LoginRequest) needs { Hub, Pc, Http, Renewals, Vault, Log, Assets, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    let (account, settings) = core.with { mut c => (c.accounts.get(r.key), c.settings.clone()) }
+    let .Some(a) = account else { turn_down("not_found"); return }
+    if r.from_panel && committed_to_match() { turn_down("league_running"); return }
+    let result: Result<LoginOutcome, LoginError> = provide { Attempt.Live(r.key.clone(), r.launch_banned) } {
+        try { Result<LoginOutcome, LoginError>.Ok(sign_in_as(a, settings, r)?) } catch { Stopped { why } => .Err(why) }
+    }
+    match result {
+        .Ok(outcome) => Log.record(.LoginCompleted, match outcome { .SignedIn => Reason.SignedIn, .Typed => .Typed, .AlreadySignedIn => .AlreadySignedIn })
+        .Err(why) => Log.record(if why == .Cancelled { .LoginCancelled } else { .LoginFailed }, why.reason())
+    }
+    Hub.end_login()
+    match result {
+        .Ok(outcome) => Hub.tell(.LoginEnded { outcome: .Some(outcome), code: "", ban: .None })
+        .Err(why) => Hub.tell(.LoginEnded { outcome: .None, code: why.code(), ban: if why is .Banned { ban } { .Some(ban) } else { .None } })
+    }
+    // The login has already succeeded: nothing waits for this.
+    if result is .Ok(outcome) && outcome != .Typed { adopt_riot_id(core, r.key, settings.launch_game) }
+}
+
+fn sign_in_as(a: Account, settings: Settings, r: LoginRequest) -> LoginOutcome needs { Attempt, Pc, Http, Vault, Log, Assets, std.sys.Fs, std.sys.Clock } fails { Stopped } {
+    go_on()?
+    let password = password_of(a)
+    let previous = settings.login_method == .Previous
+    Log.record(.LoginStarted, if previous { .PreviousWindow } else { .RiotClient })
+    if previous { type_login(a.account_id, password)?; return .Typed }
+    let game: Option<Game> = if !settings.launch_game { .None } else if r.tft && game_installed(.Tft) { .Some(.Tft) } else { .Some(.League) }
+    sign_in_to(LoginOptions { name: a.account_id.clone(), password, game, locale: a.locale.clone(), close_running: r.close_league, skip_profile: a.skip_profile_update })?
+}
+
+/// Keeps the suspension and the phone status Riot reported at sign-in.
+fn remember_sign_in(core: Mutex<Core>, key: AccountKey, info: SignInInfo) needs { Hub, Log, std.sys.Fs } {
+    let changed: Vec<Account> = core.with { mut c =>
+        let keys: Vec<AccountKey> = if info.phone_verified is .Some(verified) { set_phone_verified(mut c.accounts.list, key.account_id, verified) } else { [] }
+        let .Some(at) = c.accounts.find(key) else { return [] }
+        if c.accounts.list[at].ban != info.ban {
+            c.accounts.list[at].ban = info.ban
+            if !keys.contains(key) { keys.push(key.clone()) }
+        }
+        keep(mut c.accounts, keys)
+    }
+    for a in changed { Hub.tell(.Changed { account: a.clone() }) }
+}
+
+/// Saves the list, and answers these accounts as they are now.
+fn keep(mut accounts: Accounts, keys: [AccountKey]) -> Vec<Account> needs { Log, std.sys.Fs } {
+    let out: Vec<Account> = []
+    if keys.is_empty() { return out }
+    // A failure is in the logs, and the next save makes up for it.
+    accounts.save() catch { Fault { .. } => () }
+    for k in keys { if accounts.get(k) is .Some(a) { out.push(a) } }
+    out
+}
+
+/// Sets the phone status of every account with this login, and answers which ones changed. The
+/// phone number belongs to the Riot account, whatever the region.
+fn set_phone_verified(mut accounts: Vec<Account>, name: str, verified: bool) -> Vec<AccountKey> {
+    let changed: Vec<AccountKey> = []
+    for i in 0..accounts.len() {
+        if !same_name(accounts[i].account_id, name) || accounts[i].phone_verified == .Some(verified) { continue }
+        accounts[i].phone_verified = .Some(verified)
+        changed.push(accounts[i].key())
+    }
+    changed
+}
+
+fn nameless(core: Mutex<Core>, key: AccountKey) -> bool { core.with { mut c => if c.accounts.get(key) is .Some(a) { a.name.trim().is_empty() } else { false } } }
+
+/// Fills in the Riot ID of an account saved without one, once its game client knows it. A name
+/// that was typed is never replaced.
+fn adopt_riot_id(core: Mutex<Core>, key: AccountKey, wait_for_client: bool) needs { Hub, Pc, Http, Renewals, Vault, Log, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    if !nameless(core, key) { return }
+    let until = std.sys.Clock.now() / 1_000_000 + RIOT_ID_WAIT_MS
+    let found: Option<str> = .None
+    while found.is_none() {
+        // Another login is about another account.
+        if Hub.stopping() || Hub.login_running() || !wait_for_client && !game_client_open() { return }
+        found = riot_id_for(key.account_id)
+        if found.is_some() { break }
+        if !wait_for_client || std.sys.Clock.now() / 1_000_000 >= until || !Hub.rest(500) { return }
+    }
+    let .Some(name) = found else { return }
+    let account: Option<Account> = core.with { mut c =>
+        let .Some(a) = c.accounts.get(key) else { return .None }
+        if !a.name.trim().is_empty() { return .None }
+        let changes = AccountChanges { name: name.clone(), description: a.description.clone(), locale: a.locale.clone(), skip_profile_update: a.skip_profile_update }
+        try { let _ = c.accounts.update(key, changes)?; c.accounts.get(key) } catch { Fault { .. } => .None }
+    }
+    if account is .Some(a) { Hub.tell(.Changed { account: a }); refresh(core, .Some([key.clone()]), .Manual) }
+}

@@ -1,0 +1,48 @@
+<#
+.SYNOPSIS
+  Builds LeagueAccounts.exe with Blood, and runs the tests with -Test. With -Dev, builds
+  LeagueAccounts-dev.exe instead: the same window with made-up accounts, to look at it.
+
+.DESCRIPTION
+  Needs the latest Blood (`blood` on PATH), Python 3 and Git. The work folder is made again each
+  time. app/package.lock follows the Blood that is installed.
+
+.EXAMPLE
+  pwsh -File scripts/build.ps1 -Test
+#>
+param(
+    [switch] $Dev,
+    [string] $Out = (Join-Path (Split-Path $PSScriptRoot) $(if ($Dev) { 'LeagueAccounts-dev.exe' } else { 'LeagueAccounts.exe' })),
+    [string] $Work = (Join-Path ([IO.Path]::GetTempPath()) 'leagueaccounts-build'),
+    [switch] $Test
+)
+$ErrorActionPreference = 'Stop'
+$root = Split-Path $PSScriptRoot
+$Out = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Out)
+
+# Runs a command and stops at a failure. On GitHub, the end of its output becomes a note.
+function Invoke-Step([string] $name, [scriptblock] $command) {
+    $PSNativeCommandUseErrorActionPreference = $false
+    $log = & $command 2>&1 | Out-String
+    $failed = $LASTEXITCODE -ne 0
+    Write-Host $log
+    if ($env:GITHUB_ACTIONS -and ($failed -or $name -eq 'tests')) {
+        $end = $log.Substring([Math]::Max(0, $log.Length - 3000)) -replace '%', '%25' -replace "`r?`n", '%0A'
+        Write-Host "::$(if ($failed) { 'error' } else { 'notice' }) title=${name}::$end"
+    }
+    if ($failed) { throw "Failed: $name" }
+}
+
+if (Test-Path $Work) { Remove-Item $Work -Recurse -Force }
+$null = New-Item $Work -ItemType Directory
+Push-Location "$root/app"
+try { Invoke-Step 'packages' { blood pkg update } } finally { Pop-Location }
+Invoke-Step 'workspace' { python "$root/scripts/blood-workspace.py" "$Work/ws" }
+Push-Location "$Work/ws"
+try {
+    $entry = if ($Dev) { 'la.tools.dev.main' } else { 'la.main' }
+    Invoke-Step 'build' { blood build $entry -o $Out }
+    Invoke-Step 'pack tool' { blood build la.tools.pack.main -o "$Work/pack.exe" }
+    Invoke-Step 'pack' { & "$Work/pack.exe" $Out "$root/app/assets" "$root/app/icon.ico" }
+    if ($Test) { Invoke-Step 'tests' { blood test la } }
+} finally { Pop-Location }

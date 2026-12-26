@@ -1,0 +1,31 @@
+/// Small things every module uses.
+namespace la
+
+pub const VERSION: str = "4.0.0"
+
+pub fn now_ms() -> u64 needs { std.sys.Clock } {
+    std.num.max(std.sys.Clock.wall().ns, 0).to_u64() / 1_000_000
+}
+
+/// `value` in decimal, with zeros in front up to `width` digits.
+pub fn zero_pad(value: u64, width: u64) -> str {
+    let text = ""
+    let digits = std.text.decimal_len(value)
+    for _ in digits..std.num.max(width, digits) { text.push("0") }
+    text.push_u64(value)
+    text
+}
+
+/// The bytes of `text`, for a file.
+pub fn bytes_of(text: str) -> Vec<u8> {
+    let out: Vec<u8> = []
+    out.push_bytes(text)
+    out
+}
+
+/// The folder a file is in. `std.path.parent` knows only `/`, and answers nothing for `C:\\a\\b`.
+pub fn folder_of(path: str) -> str {
+    let at: u64 = 0
+    for i in 0..path.len() { let b = path.byte(i);  if b == 47 || b == 92 { at = i } }
+    path[..at].clone()
+}

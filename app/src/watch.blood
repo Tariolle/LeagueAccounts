@@ -1,0 +1,94 @@
+/// Keeps the phone status and the rank decay of whoever is signed in up to date, however they
+/// signed in. Riot reports decay only to the player's own client, so it can't be looked up.
+namespace la
+
+/// Every ranked game banks more days, so a count goes stale while the player keeps playing.
+const WATCH_MS: u64 = 60_000
+/// An unchanged reading is saved again when its last time is this old.
+const SEEN_MS: u64 = 600_000
+/// A client that has just started can list its queues before their tiers.
+const NO_TIER_MS: u64 = 300_000
+
+/// Since when a client lists its queues without any tier.
+struct NoTier { name: str = "", since: u64 = 0 }
+
+/// Whether that lasted long enough to mean unranked rather than still loading.
+fn NoTier.confirmed(mut n: NoTier, name: str, now: u64) -> bool {
+    if same_name(n.name, name) { return now - n.since >= NO_TIER_MS }
+    n.name = name.clone()
+    n.since = now
+    false
+}
+
+/// Watches the open clients until the app closes.
+pub fn watch_clients(core: Mutex<Core>) needs { Hub, Pc, Http, Log, std.sys.Fs, std.sys.Clock } {
+    let no_tier = NoTier {}
+    while Hub.rest(WATCH_MS) {
+        if phone_status() is .Some((name, verified)) { remember_phone(core, name, verified) }
+        let .Some((name, reading)) = decay_status() else { no_tier = NoTier {}; continue }
+        match reading {
+            .Ranked { read } => { no_tier = NoTier {}; remember_decay(core, name, .Some(read)) }
+            .NoTier => if no_tier.confirmed(name, std.sys.Clock.now() / 1_000_000) { remember_decay(core, name, .None) }
+        }
+    }
+}
+
+fn remember_phone(core: Mutex<Core>, name: str, verified: bool) needs { Hub, Log, std.sys.Fs } {
+    let changed: Vec<Account> = core.with { mut c =>
+        let keys = set_phone_verified(mut c.accounts.list, name, verified)
+        keep(mut c.accounts, keys)
+    }
+    for a in changed { Hub.tell(.Changed { account: a.clone() }) }
+}
+
+fn remember_decay(core: Mutex<Core>, name: str, read: Option<DecayRead>) needs { Hub, Log, std.sys.Fs } {
+    let changed: Vec<Account> = core.with { mut c =>
+        let .Some(at) = signed_in_account(c.accounts.list, name) else { return [] }
+        let next = next_decay(c.accounts.list[at].decay, read)
+        if next == c.accounts.list[at].decay { return [] }
+        c.accounts.list[at].decay = next
+        let key = c.accounts.list[at].key()
+        keep(mut c.accounts, [key])
+    }
+    for a in changed { Hub.tell(.Changed { account: a.clone() }) }
+}
+
+/// The account with this login. One saved for two regions is skipped: the client doesn't say
+/// which of the two is playing.
+fn signed_in_account(accounts: [Account], name: str) -> Option<u64> {
+    let found: Option<u64> = .None
+    for i in 0..accounts.len() {
+        if !same_name(accounts[i].account_id, name) { continue }
+        if found.is_some() { return .None }
+        found = .Some(i)
+    }
+    found
+}
+
+fn next_decay(stored: Option<Decay>, read: Option<DecayRead>) -> Option<Decay> {
+    let r = read?
+    let (solo_before, flex_before): (Option<(u32, DecayObservation)>, Option<(u32, DecayObservation)>) = (.None, .None)
+    if stored is .Some(d) {
+        if d.solo is .Some(days) { solo_before = .Some((days, d.observation)) }
+        if d.flex is .Some(days) { flex_before = .Some((days, d.flex_seen())) }
+    }
+    let solo = next_queue(solo_before, r.solo, r.observation)
+    let flex = next_queue(flex_before, r.flex, r.observation)
+    let first = if solo.is_some() { solo } else { flex }
+    let observation = first?.1
+    let next = Decay { observation }
+    if solo is .Some((days, _)) { next.solo = .Some(days) }
+    if flex is .Some((days, seen)) { next.flex = .Some(days); if seen != observation { next.flex_observation = .Some(seen) } }
+    next.flex_decay_limit = if r.flex != .Unavailable { r.flex_limit } else if stored is .Some(d) { d.flex_decay_limit } else { .None }
+    .Some(next)
+}
+
+/// Counts on from the last change in banked days, or from the last game if it banked back the
+/// day that passed.
+fn next_queue(stored: Option<(u32, DecayObservation)>, now: QueueDecay, read: DecayObservation) -> Option<(u32, DecayObservation)> {
+    let days: u32 = match now { .Unavailable => return stored, .NoDecay => return .None, .Banked { days } => days }
+    if stored is .Some((before, seen)) && days == before && !seen.games_played_before(read) {
+        return .Some((days, if read.seen_at.saturating_sub(seen.seen_at) >= SEEN_MS { DecayObservation { read_at: seen.read_at, ..read } } else { seen }))
+    }
+    .Some((days, read))
+}

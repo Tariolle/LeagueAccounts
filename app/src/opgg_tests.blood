@@ -1,0 +1,76 @@
+namespace la
+
+const ICON: str = "<img src=\"profile_icons/profileIcon6.jpg\">"
+
+fn page(summary: str) -> str { "<meta name=\"description\" content=\"$summary\"/>$ICON" }
+fn fixture(name: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } { std.sys.Fs.read_text("../tests/fixtures/$name")? }
+fn tft_tier(payload: str) -> str { try { parse_tft(payload)?.tier.clone() } catch { Fault { .. } => "Error" } }
+
+test "captured public profiles are read" {
+    provide { std.sys.Host } {
+        let ranked = parse_profile(fixture("opgg-ranked.html")?)?.rank
+        assert ranked.tier == "Challenger" && ranked.lp == "2210" && ranked.level == "945"
+        assert ranked.reached_last_season == "Challenger 1255LP" && ranked.finished_last_season == "Master 285LP"
+        let unranked = parse_profile(fixture("opgg-unranked.html")?)?.rank
+        assert unranked.tier == "Unranked" && unranked.level == "83"
+    }
+}
+
+test "the page's own summary gives the rank and level" {
+    let html = "<html><head>\n<meta name=\"description\" content=\"Hide on bush#KR1 / Challenger 1 1952LP / 248Win 186Lose Win rate 57%\"/></head>\n<body><img src=\"https://x/profile_icons/profileIcon6.jpg\"/>\n<div><span>909</span></div></body></html>"
+    let r = parse_profile(html)?.rank
+    assert r.tier == "Challenger" && r.division == "" && r.lp == "1952" && r.level == "909"
+    let s = parse_rank_text("A#B / Gold 2 1,057 LP / x")
+    assert s == .Some(Standing { tier: "Gold", division: "II", lp: "1057" })
+    assert parse_rank_text("Master 285LP") == .Some(Standing { tier: "Master", division: "", lp: "285" })
+    assert parse_rank_text("Goldfish 285LP").is_none() && parse_rank_text("Gold 2 57LPs").is_none()
+    assert parse_level("", "profile_icons/profileIcon6.jpg\n{\"children\":909}") == "909"
+}
+
+test "unranked needs the profile's own evidence" {
+    let summaries: Vec<str> = ["Player#EUW - Level 83", "Player#EUW / Lv. 83", "Player#EUW / Unranked"]
+    for s in summaries { assert parse_profile(page(s))?.rank.tier == "Unranked" }
+    let others = "${page("Gumayusi#KR1 / Lv. 83")}{\"tier_info\":{\"lp\":99,\"tier\":\"SILVER\",\"label\":\"SILVER 1\"}}"
+    let r = parse_profile(others)?.rank
+    assert r.tier == "Unranked" && r.lp == "" && r.level == "83"
+    let bad: Vec<str> = ["$ICON<div><span>83</span></div>", page("Player#EUW"), "<html>Just a moment...</html>"]
+    for body in bad { assert (try parse_profile(body)).is_err() }
+}
+
+test "the embedded standing is used when the summary has none" {
+    let body = "${page("Player#EUW")}{\"tier_info\":{\"lp\":99,\"tier\":\"SILVER\",\"label\":\"SILVER 1\"}}"
+    let r = parse_profile(body)?.rank
+    assert r.tier == "Silver" && r.division == "I" && r.lp == "99"
+}
+
+test "last season's ranks are read in any field order" {
+    let a = r#""rank_entries":{"high_rank_info":{"tier":"challenger","value":"CHALLENGER","division":1,"lp":"1,255"},"rank_info":{"tier":"master","lp":"285"}}"#
+    assert parse_last_season(a) == ("Challenger 1255LP", "Master 285LP")
+    let b = r#""rank_entries": { "rank_info": {"lp":0,"tier":"gold 4"}, "high_rank_info": {"lp":25,"tier":"platinum 4"} }"#
+    assert parse_last_season(b) == ("Platinum IV 25LP", "Gold IV 0LP")
+    let c = r#""rank_entries":{"high_rank_info":{"tier":"platinum 4","lp":null},"rank_info":{"tier":"","lp":null}}"#
+    assert parse_last_season(c) == ("Platinum IV", "Platinum IV")
+    assert parse_last_season("{}") == ("Unranked", "Unranked")
+}
+
+test "the current and previous TFT sets are read" {
+    let payload = r#"{"seasons":[{"set":18,"setName":"TFTSet18"}],"entry":{"RANKED_TFT":{"tftSetCoreName":"TFTSet18","tier":"DIAMOND","rank":"II","leaguePoints":57}},"previous":[{"setName":"TFTSet18","entry":{"RANKED_TFT":{"tier":"IRON"}}},{"setName":"TFTSet17","entry":{"RANKED_TFT":{"tier":"PLATINUM","rank":"I","leaguePoints":12}}},{"setName":"TFTSet16","entry":{"RANKED_TFT":{"tier":"GOLD","rank":"IV"}}}]}"#
+    assert parse_tft(payload)? == TftRank { tier: "Diamond", division: "II", lp: "57", last_set: "Platinum I" }
+    let other = r#"{"entry":{"RANKED_TFT_DOUBLE_UP":{"tier":"SILVER","rank":"III"}},"previous":[{"setName":"TFTSet17","entry":{}}]}"#
+    assert parse_tft(other)? == TftRank { last_set: "Unranked" }
+}
+
+test "unranked in TFT needs a readable entry" {
+    assert tft_tier(r#"{"entry":null}"#) == "Unranked" && tft_tier(r#"{"entry":{"RANKED_TFT":null}}"#) == "Unranked"
+    assert tft_tier("profile_icons/profileIcon6.jpg") == "Error" && tft_tier("{\"entry\":{truncated") == "Error"
+    assert tft_tier(r#"{"entry":{"RANKED_TFT":{"tftSetCoreName":"TFTSet18"}}}"#) == "Error"
+}
+
+test "profile addresses are encoded" {
+    assert profile_url("tft", "euw", "Hide on bush#KR1") == "https://op.gg/tft/summoners/euw/Hide%20on%20bush-KR1"
+    assert profile_url("lol", "kr", "é") == "https://op.gg/lol/summoners/kr/%C3%A9"
+}
+
+test "entities are decoded and stray ampersands kept" {
+    assert unescape_html("a &amp; b &#39;&#x27;&quot; & &nope; &") == "a & b ''\" & &nope; &"
+}

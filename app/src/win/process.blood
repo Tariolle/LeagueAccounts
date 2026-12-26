@@ -1,0 +1,405 @@
+/// Other programs: finding them, starting them, ending the ones this app owns, and typing into
+/// one.
+namespace la.win
+
+pub shareable extern service Kernel {
+    fn open_process(access: u32, inherit: i32, process: u32) -> u64 = "OpenProcess";
+    fn process_of(handle: u64) -> u32 = "GetProcessId";
+    fn wait(handle: u64, ms: u32) -> u32 = "WaitForSingleObject";
+    fn exit_code(handle: u64, mut code: u32) -> i32 = "GetExitCodeProcess";
+    fn close(handle: u64) -> i32 = "CloseHandle";
+    fn snapshot(flags: u32, process: u32) -> u64 = "CreateToolhelp32Snapshot";
+    fn first_process(snapshot: u64, entry: u64) -> i32 = "Process32FirstW";
+    fn next_process(snapshot: u64, entry: u64) -> i32 = "Process32NextW";
+    fn image_name(handle: u64, flags: u32, buffer: u64, mut size: u32) -> i32 = "QueryFullProcessImageNameW";
+    fn query(handle: u64, class: u32, buffer: u64, size: u32, mut needed: u32) -> i32 = "NtQueryInformationProcess";
+    fn split_line(line: u64, mut count: i32) -> u64 = "CommandLineToArgvW";
+    fn create_process(program: u64, line: u64, a: u64, b: u64, inherit: i32, flags: u32, environment: u64, folder: u64, startup: u64, out: u64) -> i32 = "CreateProcessW";
+    fn attributes_new(list: u64, count: u32, flags: u32, mut size: u64) -> i32 = "InitializeProcThreadAttributeList";
+    fn attributes_set(list: u64, flags: u32, attribute: u64, value: u64, size: u64, previous: u64, returned: u64) -> i32 = "UpdateProcThreadAttribute";
+    fn attributes_end(list: u64) = "DeleteProcThreadAttributeList";
+    fn create_job(security: u64, name: u64) -> u64 = "CreateJobObjectW";
+    fn set_job(job: u64, class: u32, info: u64, size: u32) -> i32 = "SetInformationJobObject";
+    fn set_variable(name: u64, value: u64) -> i32 = "SetEnvironmentVariableW";
+    fn attributes_of(path: u64) -> u32 = "GetFileAttributesW";
+    fn set_attributes(path: u64, attributes: u32) -> i32 = "SetFileAttributesW";
+    fn send_input(count: u32, inputs: u64, size: i32) -> u32 = "SendInput";
+    fn key_state(key: i32) -> i16 = "GetAsyncKeyState";
+    fn socket_start(version: u16, data: u64) -> i32 = "WSAStartup";
+    fn socket(family: i32, kind: i32, protocol: i32) -> u64 = "socket";
+    fn bind(socket: u64, address: u64, size: i32) -> i32 = "bind";
+    fn socket_name(socket: u64, address: u64, mut size: i32) -> i32 = "getsockname";
+    fn close_socket(socket: u64) -> i32 = "closesocket";
+}
+
+const TERMINATE: u32 = 1
+const SYNCHRONIZE: u32 = 0x0010_0000
+const LIMITED_INFORMATION: u32 = 0x1000
+const NO_WINDOW: u32 = 0x0800_0000
+const OWN_JOB: u32 = 0x0100_0000
+const EXTENDED_STARTUP: u32 = 0x0008_0000
+const ACCESS_DENIED: u32 = 5
+const NO_SUCH_PROCESS: u32 = 87
+const STILL_ACTIVE: u32 = 259
+const NO_HANDLE: u64 = 0xFFFF_FFFF_FFFF_FFFF
+/// Windows' error for a program that must run as administrator.
+pub const ELEVATION_REQUIRED: u32 = 740
+
+/// Waits until a process ends. False when it takes too long.
+pub fn wait_for_exit(process: u64, ms: u32) -> bool needs { Kernel } {
+    let handle = Kernel.open_process(SYNCHRONIZE, 0, process.to_u32())
+    // Windows doesn't know it any more.
+    if handle == 0 { return true }
+    let ended = Kernel.wait(handle, ms) == 0
+    let _ = Kernel.close(handle)
+    ended
+}
+
+/// A running program, its file name in lower case.
+@derive(Eq)
+pub struct Running { pub name: str, pub process: u32, pub parent: u32 }
+
+pub fn processes() -> Vec<Running> needs { Kernel, Mem } {
+    let out: Vec<Running> = []
+    let snapshot = Kernel.snapshot(2, 0)
+    if snapshot == NO_HANDLE { return out }
+    let pad = Pad.new(640)
+    let entry = pad.reserve(568)
+    pad.put_u32(entry, 568)
+    let more = Kernel.first_process(snapshot, entry) != 0
+    while more {
+        out.push(Running { name: std.text.ascii_lower_str(read_wide(entry + 44, 260)), process: read_u32(entry + 8), parent: read_u32(entry + 32) })
+        more = Kernel.next_process(snapshot, entry) != 0
+    }
+    Pad.close(move pad)
+    let _ = Kernel.close(snapshot)
+    out
+}
+
+fn image_of(handle: u64) -> Option<str> needs { Kernel, Mem } {
+    let pad = Pad.new(8208)
+    defer Pad.close(move pad)
+    let buffer = pad.reserve(8192)
+    let size: u32 = 4096
+    if Kernel.image_name(handle, 0, buffer, mut size) == 0 { return .None }
+    .Some(read_wide(buffer, size.to_u64()))
+}
+
+/// Where the program running as `process` is.
+pub fn process_path(process: u32) -> Option<str> needs { Kernel, Mem } {
+    let handle = Kernel.open_process(LIMITED_INFORMATION, 0, process)
+    if handle == 0 { return .None }
+    let path = image_of(handle)
+    let _ = Kernel.close(handle)
+    path
+}
+
+/// Whether `process` ended, also while Windows still lists it. False when that can't be read.
+pub fn has_exited(process: u32) -> bool needs { Kernel, Mem } {
+    let handle = Kernel.open_process(LIMITED_INFORMATION, 0, process)
+    if handle == 0 { return Mem.last_error() == NO_SUCH_PROCESS }
+    let code: u32 = 0
+    let read = Kernel.exit_code(handle, mut code) != 0
+    let _ = Kernel.close(handle)
+    read && code != STILL_ACTIVE
+}
+
+/// Whether Windows refuses to let this app end `process`, as for one running as administrator.
+pub fn protected(process: u32) -> bool needs { Kernel, Mem } {
+    let handle = Kernel.open_process(TERMINATE, 0, process)
+    if handle == 0 { return Mem.last_error() == ACCESS_DENIED }
+    let _ = Kernel.close(handle)
+    false
+}
+
+/// What `process` was started with, the program itself first.
+pub fn process_args(process: u32) -> Option<Vec<str>> needs { Kernel, Mem } {
+    let handle = Kernel.open_process(LIMITED_INFORMATION, 0, process)
+    if handle == 0 { return .None }
+    let pad = Pad.new(131_200)
+    defer Pad.close(move pad)
+    let needed: u32 = 0
+    let buffer = pad.reserve(66_000)
+    let status = Kernel.query(handle, 60, buffer, 66_000, mut needed)
+    let _ = Kernel.close(handle)
+    if status < 0 { return .None }
+    let units = (read_u32(buffer) & 0xFFFF).to_u64() / 2
+    let line = read_wide(read_u64(buffer + 8), units)
+    if line.is_empty() { return .None }
+    let line_at = pad.wide(line)
+    let count: i32 = 0
+    let list = Kernel.split_line(line_at, mut count)
+    if list == 0 { return .None }
+    let out: Vec<str> = []
+    for i in 0..count.to_u64() { out.push(read_wide(read_u64(list + i * 8), 32_768)) }
+    let _ = Mem.free(list)
+    .Some(out)
+}
+
+fn command_line(program: str, args: [str]) -> str {
+    let line = quoted(program)
+    for arg in args { line.push(" "); line.push(quoted(arg)) }
+    line
+}
+
+/// Riot's window is an Electron program: with this variable it would start as a plain script
+/// runner and close at once. No program started from here gets it.
+pub fn clean_environment() needs { Kernel, Mem } {
+    let pad = Pad.new(256)
+    let name = pad.wide("ELECTRON_RUN_AS_NODE")
+    let _ = Kernel.set_variable(name, 0)
+    Pad.close(move pad)
+}
+
+/// A started program: its handle, and the job that ends it with this app (0 when it stays).
+@derive(Copy, Eq)
+pub struct Started { pub handle: u64, pub job: u64 }
+
+fn create(program: str, args: [str], flags: u32, job: u64) -> u64 needs { Kernel, Mem } fails { WinError } {
+    let line = command_line(program, args)
+    let pad = Pad.new(1024 + (program.len() + line.len()) * 2)
+    defer Pad.close(move pad)
+    let (program_at, line_at) = (pad.wide(program), pad.wide(line))
+    let startup = pad.reserve(112)
+    let out = pad.reserve(24)
+    let extended = job != 0
+    pad.put_u32(startup, if extended { 112 } else { 104 })
+    // No terminal and no handle of this app.
+    pad.put_u32(startup + 60, 0x100)
+    let list: u64 = 0
+    if extended {
+        let size: u64 = 0
+        let _ = Kernel.attributes_new(0, 1, 0, mut size)
+        if size == 0 || size > 256 { fail WinError { code: Mem.last_error() } }
+        list = pad.reserve(size)
+        if Kernel.attributes_new(list, 1, 0, mut size) == 0 { fail WinError { code: Mem.last_error() } }
+        // The program is inside the job before any of it runs.
+        let jobs = pad.reserve(8)
+        pad.put_u64(jobs, job)
+        if Kernel.attributes_set(list, 0, 0x2000D, jobs, 8, 0, 0) == 0 {
+            let code = Mem.last_error()
+            Kernel.attributes_end(list)
+            fail WinError { code }
+        }
+        pad.put_u64(startup + 104, list)
+    }
+    let ok = Kernel.create_process(program_at, line_at, 0, 0, 0, flags | NO_WINDOW | if extended { EXTENDED_STARTUP } else { 0 }, 0, 0, startup, out)
+    let code = if ok == 0 { Mem.last_error() } else { 0 }
+    if extended { Kernel.attributes_end(list) }
+    if ok == 0 { fail WinError { code } }
+    let _ = Kernel.close(read_u64(out + 8))
+    read_u64(out)
+}
+
+/// Starts a program that outlives this app, also when this app runs inside a job of its own.
+pub fn start_free(program: str, args: [str]) needs { Kernel, Mem } fails { WinError } {
+    let handle = try { create(program, args, OWN_JOB, 0)? } catch {
+        WinError { code } => if code == ACCESS_DENIED { create(program, args, 0, 0)? } else { fail WinError { code } }
+    }
+    let _ = Kernel.close(handle)
+}
+
+/// Starts a program that ends with this app, however this app ends, along with all it started.
+pub fn start_owned(program: str, args: [str]) -> Started needs { Kernel, Mem } fails { WinError } {
+    let job = Kernel.create_job(0, 0)
+    if job == 0 { fail WinError { code: Mem.last_error() } }
+    try {
+        let pad = Pad.new(192)
+        let limits = pad.reserve(144)
+        pad.put_u32(limits + 16, 0x2000)
+        let ok = Kernel.set_job(job, 9, limits, 144)
+        let code = if ok == 0 { Mem.last_error() } else { 0 }
+        Pad.close(move pad)
+        if ok == 0 { fail WinError { code } }
+        Started { handle: create(program, args, 0, job)?, job }
+    } catch {
+        WinError { code } => { let _ = Kernel.close(job); fail WinError { code } }
+    }
+}
+
+pub fn Started.ended(s: Started) -> bool needs { Kernel } { Kernel.wait(s.handle, 0) == 0 }
+
+/// Ends an owned program with everything it started. False when it doesn't close.
+pub fn Started.end(s: Started) -> bool needs { Kernel } {
+    if s.job != 0 { let _ = Kernel.close(s.job) }
+    let ended = Kernel.wait(s.handle, 5000) == 0
+    let _ = Kernel.close(s.handle)
+    ended
+}
+
+/// Runs a small program to its end, without a window.
+pub fn run_hidden(program: str, args: [str], ms: u32) -> bool needs { Kernel, Mem } {
+    try {
+        let handle = create(program, args, 0, 0)?
+        let done = Kernel.wait(handle, ms) == 0
+        let _ = Kernel.close(handle)
+        done
+    } catch { WinError { .. } => false }
+}
+
+/// Makes a file read-only or not. Answers whether it was.
+pub fn set_read_only(path: str, on: bool) -> bool needs { Kernel, Mem } {
+    let pad = Pad.new((path.len() + 1) * 2 + 16)
+    defer Pad.close(move pad)
+    let at = pad.wide(path)
+    let now = Kernel.attributes_of(at)
+    if now == 0xFFFF_FFFF { return false }
+    let was = now & 1 != 0
+    if was != on { let _ = Kernel.set_attributes(at, if on { now | 1 } else { now & 0xFFFF_FFFE }) }
+    was
+}
+
+/// A local port nothing uses.
+pub fn free_port() -> Option<u64> needs { Kernel, Mem } {
+    let pad = Pad.new(512)
+    defer Pad.close(move pad)
+    let data = pad.reserve(408)
+    if Kernel.socket_start(0x202, data) != 0 { return .None }
+    let socket = Kernel.socket(2, 1, 6)
+    if socket == NO_HANDLE { return .None }
+    let address = pad.reserve(16)
+    pad.put_u32(address, 2)
+    // 127.0.0.1, in network order.
+    pad.put_u32(address + 4, 0x0100_007F)
+    let size: i32 = 16
+    let ok = Kernel.bind(socket, address, 16) == 0 && Kernel.socket_name(socket, address, mut size) == 0
+    let b = read_bytes(address, 4)
+    let _ = Kernel.close_socket(socket)
+    let port = b[2].to_u64() << 8 | b[3].to_u64()
+    if ok && port != 0 { .Some(port) } else { .None }
+}
+
+/// Hides the windows of these programs. They come back from their own icon near the clock.
+pub fn hide_windows(programs: [u32]) needs { User } {
+    let window: u64 = 0
+    loop {
+        window = User.find_in(0, window, 0, 0)
+        if window == 0 { return }
+        let process: u32 = 0
+        let _ = User.window_thread(window, mut process)
+        let ours = false
+        for p in programs { if p == process { ours = true } }
+        if ours && User.is_visible(window) != 0 { let _ = User.show(window, 0) }
+    }
+}
+
+const TAB: u32 = 9
+const ENTER: u32 = 13
+const CONTROL: u32 = 0x11
+const ALT: u32 = 0x12
+const V: u32 = 0x56
+
+fn key(code: u32, down: bool) -> bool needs { Kernel, Mem } {
+    let pad = Pad.new(48)
+    let input = pad.reserve(40)
+    pad.put_u32(input, 1)
+    pad.put_u32(input + 8, code)
+    pad.put_u32(input + 12, if down { 0 } else { 2 })
+    let sent = Kernel.send_input(1, input, 40) == 1
+    Pad.close(move pad)
+    sent
+}
+
+fn press(code: u32) -> bool needs { Kernel, Mem } { let down = key(code, true); let up = key(code, false); down && up }
+
+/// Each key is released even when another one failed, so none stays stuck.
+fn paste() -> bool needs { Kernel, Mem } {
+    let control = key(CONTROL, true)
+    let both = press(V)
+    let released = key(CONTROL, false)
+    control && both && released
+}
+
+fn pause(ms: u64) needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.millis(ms.to_i64())) }
+
+/// Waits until no shortcut key is held. Typing meanwhile would trigger something.
+fn keys_released() -> bool needs { Kernel, std.sys.Clock } {
+    for _ in 0..100 {
+        let held = false
+        for code in [CONTROL, 0x10, V, ALT, 0x5B, 0x5C] { if Kernel.key_state(code.to_i32()) < 0 { held = true } }
+        if !held { pause(20); return true }
+        pause(10)
+    }
+    false
+}
+
+/// Whether `image` is the Riot Client of the installation whose service is at `service`.
+pub fn is_riot_window(image: str, service: str) -> bool {
+    let image = std.text.ascii_lower_str(image.replace("/", "\\"))
+    let service = std.text.ascii_lower_str(service.replace("/", "\\"))
+    let Some(at) = (try service.rfind("\\")).ok() else { return false }
+    let root = service[..at].clone()
+    image == "$root\\riot client.exe" || image == "$root\\riotclientelectron\\riot client.exe" || image == "$root\\riotclientux.exe"
+}
+
+/// Goes back to the window used before this one, and types the name and password there if it is
+/// the Riot Client installed at `service`. Any other window is left alone.
+pub fn type_into_riot(service: str, name: str, password: str) -> bool needs { Kernel, User, Mem, std.sys.Clock } {
+    if !keys_released() { return false }
+    let own = User.foreground()
+    if own == 0 { return false }
+    // Windows' own switcher needs a moment between these keys.
+    if !key(ALT, true) { return false }
+    pause(35)
+    let tab = key(TAB, true)
+    if tab { pause(35) }
+    let released = key(TAB, false)
+    if !(key(ALT, false) && tab && released) { return false }
+    let own_process: u32 = 0
+    let _ = User.window_thread(own, mut own_process)
+    let (seen, seen_process): (u64, u32) = (0, 0)
+    let stable: u64 = 0
+    for _ in 0..20 {
+        pause(100)
+        let now = User.foreground()
+        let process: u32 = 0
+        if now != 0 { let _ = User.window_thread(now, mut process) }
+        if now == 0 || now == own || process == 0 || process == own_process { seen = 0; stable = 0; continue }
+        if now != seen || process != seen_process { seen = now; seen_process = process; stable = 0; continue }
+        stable += 1
+        if stable < 3 { continue }
+        // One handle for the whole time: the number of a closed process can be used again.
+        let handle = Kernel.open_process(LIMITED_INFORMATION | SYNCHRONIZE, 0, process)
+        if handle == 0 { return false }
+        let right = if image_of(handle) is .Some(image) { is_riot_window(image, service) } else { false }
+        let typed = right && type_login(handle, process, now, name, password)
+        let _ = Kernel.close(handle)
+        return typed
+    }
+    false
+}
+
+/// Name, Tab, password, Enter. Checks before each that the same window still has the keyboard.
+fn type_login(handle: u64, process: u32, window: u64, name: str, password: str) -> bool needs { Kernel, User, Mem, std.sys.Clock } {
+    let done = keys_released()
+    for step in 0..4 {
+        let text = if step == 0 { name.clone() } else if step == 2 { password.clone() } else { "" }
+        if !done || step % 2 == 0 && text.is_empty() { continue }
+        done = still_there(handle, process, window)
+        if done && step % 2 == 0 {
+            done = copy_text(text)
+            pause(60)
+            done = done && still_there(handle, process, window) && paste()
+        } else if done { done = press(if step == 1 { TAB } else { ENTER }) }
+        pause(60)
+    }
+    // The other program must have read the clipboard before it is emptied.
+    pause(250)
+    clear_clipboard()
+    done
+}
+
+fn still_there(handle: u64, process: u32, window: u64) -> bool needs { Kernel, User } {
+    let now: u32 = 0
+    let _ = User.window_thread(window, mut now)
+    Kernel.wait(handle, 0) == 258 && User.foreground() == window && now == process
+}
+
+test "only the Riot Client of this installation is typed into" {
+    let service = "C:/Riot Games/Riot Client/RiotClientServices.exe"
+    assert is_riot_window("C:\\Riot Games\\Riot Client\\RiotClientElectron\\Riot Client.exe", service)
+    assert is_riot_window("c:\\riot games\\riot client\\RiotClientUx.exe", service)
+    assert !is_riot_window("C:\\Riot Games\\Riot Client 2\\Riot Client.exe", service)
+    assert !is_riot_window("C:\\Riot Games\\Riot Client\\RiotClientServices.exe", service)
+    assert !is_riot_window("D:\\Riot Client.exe", service)
+}

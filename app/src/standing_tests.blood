@@ -1,0 +1,66 @@
+namespace la
+
+fn rank(tier: str, division: str, lp: str) -> Rank {
+    Rank { tier: tier.clone(), division: division.clone(), lp: lp.clone() }
+}
+
+fn english() -> Words {
+    Words.read(.En, "{\"tier.Platinum\":\"Platinum\",\"tier.Master\":\"Master\",\"rank.na\":\"N/A\",\"rank.unranked\":\"Unranked\",\"ban.days\":\"{d}d {h}h\",\"ban.hours\":\"{h}h {m}m\",\"ban.minutes\":\"{m}m\",\"err.unknown\":\"Something went wrong\"}", "")
+}
+
+test "a missing text falls back to english" {
+    let w = Words.read(.Fr, "{\"a\":\"one\",\"b\":\"two {n}\"}", "{\"a\":\"un\"}")
+    assert(w.say("a") == "un")
+    assert(w.say_with("b", [slot("n", "3")]) == "two 3")
+    assert(w.say("c") == "c")
+}
+
+test "standings and errors are worded" {
+    let w = english()
+    assert(w.standing("PLATINUM I 12LP") == "Platinum I 12LP")
+    assert(w.standing("") == "N/A")
+    assert(w.standing("Wood V") == "Wood V")
+    assert(w.error("nope") == "Something went wrong")
+    assert(rank("Platinum", "II", "10").label(w) == "Platinum II")
+    assert(rank("master", "I", "10").label(w) == "Master")
+    assert(rank("", "", "").label(w) == "Unranked")
+}
+
+test "windows languages map to ours" {
+    assert(Lang.of_system("fr-CA") == .Fr)
+    assert(Lang.of_system("zh-Hant-HK") == .ZhTw)
+    assert(Lang.of_system("zh-CN") == .Zh)
+    assert(Lang.of_system("ja-JP") == .En)
+}
+
+test "bans count down" {
+    let w = english()
+    assert(w.ban_left(90_000_000, 0) == "1d 1h")
+    assert(w.ban_left(3_660_000, 0) == "1h 1m")
+    assert(w.ban_left(10, 0) == "1m")
+}
+
+test "dates follow the language" {
+    let w = english()
+    // 2026-12-25 13:05 UTC, read one hour east.
+    assert(w.date_time(1_798_203_900_000, Zone.fixed(3600)) == "Dec 25, 2026, 2:05 PM")
+    assert(Words.read(.Fr, "{}", "{}").date_time(1_798_203_900_000, Zone.fixed(3600)) == "25 déc. 2026, 14:05")
+}
+
+test "duo ranges are riots" {
+    assert(may_duo(rank("Gold", "I", "0"), rank("Platinum", "IV", "0"), "EUW"))
+    assert(!may_duo(rank("Gold", "I", "0"), rank("Emerald", "IV", "0"), "EUW"))
+    assert(may_duo(rank("Silver", "I", "0"), rank("Iron", "IV", "0"), "EUW") == true)
+    assert(may_duo(rank("Diamond", "II", "0"), rank("Diamond", "IV", "0"), "EUW"))
+    assert(!may_duo(rank("Diamond", "I", "0"), rank("Diamond", "IV", "0"), "EUW"))
+    assert(!may_duo(rank("Master", "", "900"), rank("Master", "", "100"), "EUW"))
+    assert(!may_duo(rank("Master", "", "100"), rank("Master", "", "100"), "KR"))
+    assert(!may_duo(rank("Grandmaster", "", "500"), rank("Master", "", "100"), "EUW"))
+}
+
+test "the lp bar is a share of the division" {
+    assert(rank("Gold", "I", "50").progress() == 0.5)
+    assert(rank("Master", "", "500").progress() == 0.5)
+    assert(rank("Gold", "I", "0").progress() == 0.03)
+    assert(rank("Unranked", "", "50").progress() == 0.0)
+}

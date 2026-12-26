@@ -1,0 +1,12 @@
+namespace la
+
+test "locales are read in any case and with dashes" {
+    assert normalize_locale("zh-my") == .Some("zh_MY")
+    assert normalize_locale(" ZH_MY ") == .Some("zh_MY")
+    assert normalize_locale("en_us") == .Some("en_US")
+    assert normalize_locale("xx_YY") == .None
+}
+
+test "only zh_CN needs the home page patch" {
+    for (code, _) in GAME_LOCALES { assert needs_homepage_patch(code) == (code == "zh_CN") }
+}

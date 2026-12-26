@@ -1,0 +1,239 @@
+/// Puts a downloaded version in place of the running program.
+///
+/// Windows lets a running program be renamed but not overwritten. So `<name>.exe` becomes
+/// `<name>.old.exe` and the download takes its place. A receipt written before that says which
+/// version was installed; the new version marks it healthy once its window is open, and the old
+/// copy is removed a day after that at the earliest.
+namespace la
+
+/// `--updated-from <process>`: the previous version started this one.
+pub const UPDATED_FROM: str = "--updated-from"
+/// Starts minimized whatever the settings say, as the window was before the restart.
+pub const MINIMIZED: str = "--minimized"
+const STALE_DOWNLOAD_MS: u64 = 3_600_000
+const ROLLBACK_MS: u64 = 86_400_000
+
+@derive(Eq, std.Json)
+pub struct Receipt { pub target_version: str, pub installed_at_ms: u64, pub healthy: bool }
+
+pub struct InstallPaths { pub exe: str, pub staged: str, pub old: str, pub receipt: str }
+
+pub fn InstallPaths.of(exe: str) -> InstallPaths {
+    let stem = if std.text.eq_ignore_ascii_case(exe[exe.len().saturating_sub(4)..], ".exe") { exe[..exe.len() - 4].clone() } else { exe.clone() }
+    InstallPaths { exe: exe.clone(), staged: "$exe.download", old: "$stem.old.exe", receipt: "$exe.receipt.json" }
+}
+
+fn Receipt.read(path: str) -> Option<Receipt> needs { std.sys.Fs } {
+    let text = (try std.sys.Fs.read_text(path)).ok()?
+    (try std.json.decode<Receipt>(text)).ok()
+}
+
+fn Receipt.save(r: Receipt, path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.write_atomic(path, std.json.encode(r))?
+}
+
+/// The old copy may go: the version after it has worked for a day.
+fn Receipt.aged(r: Receipt, now: u64) -> bool { r.healthy && r.installed_at_ms > 0 && now >= r.installed_at_ms + ROLLBACK_MS }
+
+fn there(path: str) -> bool needs { std.sys.Fs } { (try std.sys.Fs.exists(path)).ok() ?? false }
+
+fn refused(path: str) -> std.sys.IoError { std.sys.io_of(std.os.EACCES, path) }
+
+/// Swaps the program for the checked download. After any failure the program and the receipt are
+/// as they were.
+pub fn swap(paths: InstallPaths, version: str) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    if version.trim().is_empty() || !there(paths.staged) { fail refused(paths.staged) }
+    let previous = Receipt.read(paths.receipt)
+    let now = now_ms()
+    let has_old = there(paths.old)
+    // Within a day of an update, the old copy is the only version known to work.
+    if has_old && !(if previous is .Some(r) { r.aged(now) } else { false }) { fail refused(paths.old) }
+    let spare = "${paths.old}.spare"
+    Receipt { target_version: version.clone(), installed_at_ms: now, healthy: false }.save(paths.receipt)?
+    let step: u64 = 0
+    try {
+        if has_old { std.sys.Fs.rename(paths.old, spare)? }
+        step = 1
+        std.sys.Fs.rename(paths.exe, paths.old)?
+        step = 2
+        std.sys.Fs.rename(paths.staged, paths.exe)?
+    } catch {
+        std.sys.IoError { kind, path } => {
+            if step == 2 { std.sys.Fs.rename(paths.old, paths.exe)? }
+            if step >= 1 && has_old { std.sys.Fs.rename(spare, paths.old)? }
+            if previous is .Some(r) { r.save(paths.receipt)? } else { std.sys.Fs.remove(paths.receipt)? }
+            fail std.sys.IoError { kind, path }
+        }
+    }
+    if has_old { discard(spare) }
+}
+
+/// Removes a file that may be missing or still in use.
+fn discard(path: str) needs { std.sys.Fs } { try { std.sys.Fs.remove(path)? } catch { std.sys.IoError { .. } => () } }
+
+/// Removes what an update left: the old copy once the new one has worked for a day, and a
+/// download given up long enough ago that nothing still writes it.
+pub fn clean_up(paths: InstallPaths, after_update: bool) needs { std.sys.Fs, std.sys.Clock } {
+    let now = now_ms()
+    if Receipt.read(paths.receipt) is .Some(r) && r.aged(now) {
+        // A program that has just closed can stay locked for a moment.
+        let tries: u64 = if after_update { 10 } else { 1 }
+        for _ in 0..tries {
+            if !there(paths.old) { break }
+            discard(paths.old)
+            if there(paths.old) { std.sys.Clock.sleep(std.time.millis(200)) }
+        }
+    }
+    if (try std.sys.Fs.stat(paths.staged)).ok() is .Some(stat) && now > std.num.max(stat.modified.ns, 0).to_u64() / 1_000_000 + STALE_DOWNLOAD_MS { discard(paths.staged) }
+}
+
+/// The version the last update installed.
+pub fn installed_target(paths: InstallPaths) -> Option<str> needs { std.sys.Fs } {
+    if Receipt.read(paths.receipt) is .Some(r) { .Some(r.target_version.clone()) } else { .None }
+}
+
+/// Says that this version works, unless the receipt is about another one.
+pub fn mark_healthy(paths: InstallPaths) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if Receipt.read(paths.receipt) is .Some(r) && r.target_version == VERSION && !r.healthy {
+        Receipt { healthy: true, ..r }.save(paths.receipt)?
+    }
+}
+
+/// The process given with `--updated-from`.
+pub fn previous_process(args: [str]) -> Option<u64> {
+    for i in 0..args.len() { if args[i] == UPDATED_FROM && i + 1 < args.len() { return (try std.num.parse_u64(args[i + 1])).ok() } }
+    .None
+}
+
+/// What to start the new version with: the same arguments, without those of an earlier update.
+pub fn restart_args(args: [str], process: u64, minimized: bool) -> Vec<str> {
+    let kept: Vec<str> = []
+    let skip = false
+    for arg in args {
+        if skip { skip = false } else if arg == UPDATED_FROM { skip = true } else if arg != MINIMIZED { kept.push(arg.clone()) }
+    }
+    kept.push(UPDATED_FROM.clone())
+    kept.push("$process")
+    if minimized { kept.push(MINIMIZED.clone()) }
+    kept
+}
+
+test "a program's update files sit beside it" {
+    let p = InstallPaths.of("C:\\Apps\\League Accounts.EXE")
+    assert p.staged == "C:\\Apps\\League Accounts.EXE.download"
+    assert p.old == "C:\\Apps\\League Accounts.old.exe"
+    assert p.receipt == "C:\\Apps\\League Accounts.EXE.receipt.json"
+}
+
+test "a restart keeps the arguments but not those of an earlier update" {
+    let args = restart_args(["--autostart", "--updated-from", "12", "--minimized"], 77, true)
+    assert args == ["--autostart", "--updated-from", "77", "--minimized"]
+    assert previous_process(args) == .Some(77)
+    assert restart_args(["--updated-from"], 5, false) == ["--updated-from", "5"]
+    assert previous_process(["--updated-from"]).is_none()
+}
+
+test "an old copy may go only a day after its successor worked" {
+    let r = Receipt { target_version: "4.1.0", installed_at_ms: 1000, healthy: true }
+    assert !r.aged(1000 + ROLLBACK_MS - 1)
+    assert r.aged(1000 + ROLLBACK_MS)
+    assert !Receipt { healthy: false, ..r.clone() }.aged(1000 + ROLLBACK_MS)
+    assert !Receipt { installed_at_ms: 0, ..r }.aged(ROLLBACK_MS * 2)
+}
+
+/// A folder with the running program, and the paths of its update.
+fn update_folder(old: str, staged: str, receipt: Option<Receipt>) -> InstallPaths needs { std.sys.Fs } fails { std.sys.IoError } {
+    let p = InstallPaths.of("/data/My Accounts.exe")
+    std.sys.Fs.make_dir_all("/data")?
+    std.sys.Fs.write(p.exe, bytes_of("current"))?
+    if !old.is_empty() { std.sys.Fs.write(p.old, bytes_of(old))? }
+    if !staged.is_empty() { std.sys.Fs.write(p.staged, bytes_of(staged))? }
+    if receipt is .Some(r) { r.save(p.receipt)? }
+    p
+}
+
+test "an update takes the program's place and keeps the previous version" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        std.sys.Clock.sleep(std.time.millis(1000))
+        let p = update_folder("", "new", .None)?
+        swap(p, "9.9.9")?
+        assert std.sys.Fs.read_text(p.exe)? == "new"
+        assert std.sys.Fs.read_text(p.old)? == "current"
+        assert !there(p.staged)
+        assert installed_target(p) == .Some("9.9.9")
+        // Another version doesn't vouch for this one.
+        mark_healthy(p)?
+        assert Receipt.read(p.receipt).map({ move r => r.healthy }) == .Some(false)
+        let own = Receipt { target_version: VERSION.clone(), installed_at_ms: 1000, healthy: false }
+        own.save(p.receipt)?
+        mark_healthy(p)?
+        assert Receipt.read(p.receipt).map({ move r => r.healthy }) == .Some(true)
+    }
+}
+
+test "an update that can't be installed leaves everything as it was" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        std.sys.Clock.sleep(std.time.millis((ROLLBACK_MS * 3).to_i64()))
+        let now = now_ms()
+        let works = Receipt { target_version: "4.0.0", installed_at_ms: now - ROLLBACK_MS * 2, healthy: true }
+        let cases: Vec<(str, str, str, Option<Receipt>)> = [
+            ("", "", "9.9.9", .None), ("", "", "9.9.9", .Some(works.clone())), ("", "new", "  ", .None), ("rollback", "new", "9.9.9", .None)
+            ("rollback", "new", "9.9.9", .Some(Receipt { healthy: false, ..works.clone() }))
+            ("rollback", "new", "9.9.9", .Some(Receipt { installed_at_ms: now, ..works.clone() }))
+        ]
+        for (old, staged, version, receipt) in cases {
+            std.sys.Fs.remove_tree("/data")?
+            let p = update_folder(old, staged, receipt.clone())?
+            let done = try { swap(p, version)?; true } catch { std.sys.IoError { .. } => false }
+            assert !done
+            assert std.sys.Fs.read_text(p.exe)? == "current"
+            assert Receipt.read(p.receipt) == receipt
+            assert there(p.old) == !old.is_empty()
+            assert there(p.staged) == !staged.is_empty()
+        }
+        std.sys.Fs.remove_tree("/data")?
+        let p = update_folder("rollback", "new", .Some(works))?
+        swap(p, "9.9.9")?
+        assert std.sys.Fs.read_text(p.old)? == "current"
+        assert !there("${p.old}.spare")
+    }
+}
+
+test "an update that fails after the program was moved puts it back" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        std.sys.Clock.sleep(std.time.millis((ROLLBACK_MS * 3).to_i64()))
+        let works = Receipt { target_version: "4.0.0", installed_at_ms: now_ms() - ROLLBACK_MS * 2, healthy: true }
+        // A folder stands for the program, and the download is inside: it leaves with the program,
+        // so that only the last step fails.
+        let p = InstallPaths { exe: "/data/app", staged: "/data/app/new", old: "/data/app.old", receipt: "/data/receipt.json" }
+        for (has_old, receipt) in [(false, Option<Receipt>.None), (false, .Some(works.clone())), (true, .Some(works.clone()))] {
+            std.sys.Fs.remove_tree("/data")?
+            std.sys.Fs.make_dir_all(p.exe)?
+            std.sys.Fs.write(p.staged, bytes_of("new"))?
+            if has_old { std.sys.Fs.write(p.old, bytes_of("rollback"))? }
+            if receipt is .Some(r) { r.save(p.receipt)? }
+            let done = try { swap(p, "9.9.9")?; true } catch { std.sys.IoError { .. } => false }
+            assert !done
+            assert std.sys.Fs.read_text(p.staged)? == "new"
+            assert there(p.old) == has_old
+            if has_old { assert std.sys.Fs.read_text(p.old)? == "rollback" }
+            assert !there("${p.old}.spare")
+            assert Receipt.read(p.receipt) == receipt
+        }
+    }
+}
+
+test "only what an update no longer needs is removed" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        std.sys.Clock.sleep(std.time.millis((ROLLBACK_MS * 3).to_i64()))
+        let works = Receipt { target_version: "4.0.0", installed_at_ms: now_ms() - ROLLBACK_MS * 2, healthy: true }
+        let p = update_folder("rollback", "", .Some(Receipt { healthy: false, ..works.clone() }))?
+        std.sys.Fs.write("/data/notes.old.exe", bytes_of("keep"))?
+        clean_up(p, false)
+        assert there(p.old)
+        works.save(p.receipt)?
+        clean_up(p, false)
+        assert !there(p.old)
+        assert there(p.exe) && there("/data/notes.old.exe")
+    }
+}

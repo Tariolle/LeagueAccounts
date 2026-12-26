@@ -1,0 +1,43 @@
+namespace la
+
+test "a log line holds only fixed words" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        provide { Log.File("/logs", log_session(12, 34), MAX_LOG_BYTES) } {
+            Log.record(.LoginFailed, .AuthRejected)
+            assert Log.healthy() && Log.folder() == "/logs"
+        }
+        let text = std.sys.Fs.read_text("/logs/leagueaccounts-00000000000000000012-34-000000.log")?
+        assert text == "unix_ms=0 ERROR event=login_failed reason=auth_rejected app_version=$VERSION os=windows arch=x86_64\n"
+    }
+}
+
+test "the log tells when the client has loaded the button" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        provide { Log.File("/logs", log_session(12, 34), MAX_LOG_BYTES) } { Log.record(.ClientButtonLoaded, .None) }
+        assert std.sys.Fs.read_text("/logs/leagueaccounts-00000000000000000012-34-000000.log")?.contains(" INFO event=client_button_loaded reason=none ")
+    }
+}
+
+test "logs split at their size limit and only the newest are kept" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        std.sys.Fs.make_dir_all("/logs")?
+        std.sys.write_text("/logs/notes.log", "mine")?
+        provide { Log.File("/logs", log_session(1, 2), 1) } {
+            for _i in 0..30 { Log.record(.SessionStarted, .None) }
+        }
+        assert std.sys.Fs.exists("/logs/notes.log")?
+        assert !std.sys.Fs.exists("/logs/leagueaccounts-00000000000000000001-2-000009.log")?
+        assert std.sys.Fs.exists("/logs/leagueaccounts-00000000000000000001-2-000010.log")?
+        // The next start's file counts among the 20.
+        provide { Log.File("/logs", log_session(2, 2), 1) } { Log.record(.SessionStarted, .None) }
+        assert !std.sys.Fs.exists("/logs/leagueaccounts-00000000000000000001-2-000010.log")?
+        assert std.sys.Fs.exists("/logs/leagueaccounts-00000000000000000001-2-000011.log")?
+        assert std.sys.Fs.exists("/logs/leagueaccounts-00000000000000000001-2-000029.log")?
+    }
+}
+
+test "only the app's own log names are removed" {
+    assert is_log_filename("leagueaccounts-1-2-3.log")
+    let others: Vec<str> = ["leagueaccounts-1-2.log", "leagueaccounts--2-3.log", "leagueaccounts-a-2-3.log", "notes.log", "leagueaccounts-.log"]
+    for name in others { assert !is_log_filename(name) }
+}

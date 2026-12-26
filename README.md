@@ -20,6 +20,7 @@ One-click login, live ranks and ban countdowns, with passwords kept in Windows C
 - **One-click login** to LoL or TFT through the Riot Client, with a prompt before closing an open client or match.
 - **Live ranks** for both games via OP.GG (hover a rank for its last update time).
 - **Duo finder:** filter by [visible Solo/Duo ranks](https://support.riotgames.com/en-us/league-of-legends/gameplay/ranked-tiers-divisions-and-queues) on the same server (hidden MMR still applies; KR disallows Master duos).
+- **Switch from the client:** quitting League offers **Switch account** right under its own dialog, while the app stays hidden in the notification area. **Settings › Button inside the client**, also proposed at launch until declined, puts it in the dialog itself through [Pengu Loader](https://pengu.lol). The app brings the Pengu Loader core of [Rose](https://github.com/Alban1911/Rose) and sets it up, after one Windows permission prompt, then reloads the open client unless a match is near. Like Rose, it is normally on only while the app runs, so a client started without the app is left alone. If the app is stopped abruptly (a crash, Task Manager, a power cut), it stays on until the app is next opened and closed. An existing Pengu Loader or Rose is kept and only gets one more plugin. With more than six accounts, the list is a wheel that turns without end. Riot does not approve client mods and [its terms](https://www.riotgames.com/en/terms-of-service) forbid unauthorized ones, so this is at your own risk. Its switch in Settings turns it off without another prompt, and so does turning off the offer to switch accounts when quitting League. **Remove** uninstalls it; do that before deleting the app.
 - **Ban check & decay countdown:** see remaining ban time before launching, and track [Diamond+ decay](docs/rank-decay.md).
 - **Extras:** bulk add (`username--Name#TAG--password` or `username--password`), launch with Windows, keyboard shortcuts, import/export, automatic updates, 8 languages.
 
@@ -29,7 +30,7 @@ One-click login, live ranks and ban countdowns, with passwords kept in Windows C
 2. Place it in a user-writable folder (e.g. `Documents\LeagueAccounts`, not `Program Files`, so self-updates work) and run it.
 3. If SmartScreen warns *"Windows protected your PC"*, click **More info → Run anyway** (the binary is unsigned).
 
-Requires Windows 10 or 11 with [WebView2](https://developer.microsoft.com/microsoft-edge/webview2/) (preinstalled on current Windows). Updates are offered at launch and can be toggled in **Settings → Updates**.
+Requires Windows 10 or 11 with DirectX 12. Updates are offered at launch and can be toggled in **Settings → Updates**.
 
 <table>
   <tr>

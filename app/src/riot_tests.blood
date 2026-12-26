@@ -1,0 +1,119 @@
+namespace la
+
+fn queue(kind: str, tier: str, division: str, lp: u64, days: i64) -> str { "{\"queueType\":\"$kind\",\"tier\":\"$tier\",\"division\":\"$division\",\"leaguePoints\":$lp,\"wins\":30,\"losses\":20,\"warnings\":{\"daysUntilDecay\":$days}}" }
+fn bare(kind: str, tier: str) -> str { "{\"queueType\":\"$kind\",\"tier\":\"$tier\",\"division\":\"NA\",\"warnings\":null}" }
+fn decay_in(queues: [str], at: u64) -> Option<DecayReading> { decay_of(json_read("{\"queues\":[${joined(queues, ",")}]}"), at) }
+fn banked(days: u32) -> QueueDecay { .Banked { days } }
+
+fn ranked_in(queues: [str]) -> DecayRead {
+    if decay_in(queues, 1000) is .Some(.Ranked { read }) { return read }
+    assert false
+    DecayRead { observation: DecayObservation { read_at: 0 }, solo: .NoDecay, flex: .NoDecay, flex_limit: .None }
+}
+
+test "banked days count only for tiers that decay" {
+    let read = ranked_in([queue("RANKED_SOLO_5x5", "DIAMOND", "II", 57, 9), queue("RANKED_FLEX_SR", "MASTER", "NA", 120, 0), queue("RANKED_TFT", "CHALLENGER", "NA", 900, 3)])
+    // TFT games don't bank League days.
+    assert read == DecayRead { observation: DecayObservation { read_at: 1000, seen_at: 1000, games: .Some(100) }, solo: banked(9), flex: banked(0), flex_limit: .Some(10) }
+    let low = ranked_in([queue("RANKED_SOLO_5x5", "EMERALD", "I", 50, 28), queue("RANKED_FLEX_SR", "", "NA", 0, 0)])
+    assert low.solo == .NoDecay && low.flex == .NoDecay && low.flex_limit == .None
+    assert ranked_in([queue("RANKED_SOLO_5x5", "grandmaster", "NA", 300, -1)]).solo == .NoDecay
+    assert ranked_in([queue("RANKED_SOLO_5x5", "grandmaster", "NA", 300, 14)]).solo == banked(14)
+}
+
+test "a flex rank out of days is trusted until it surely leaves Diamond" {
+    for (tier, division, lp, days) in [("DIAMOND", "IV", 0u64, Option<u32>.Some(1)), ("DIAMOND", "I", 99, .Some(8)), ("MASTER", "NA", 0, .Some(9)), ("GRANDMASTER", "NA", 600, .Some(17)), ("EMERALD", "I", 50, .None)] {
+        assert days_in_diamond(json_read(queue("", tier, division, lp, 0))) == days
+    }
+}
+
+test "one ranked queue among unranked ones is enough" {
+    let read = ranked_in([queue("RANKED_SOLO_5x5", "MASTER", "NA", 64, 3), bare("JADE_RANKED_SOLO_5x5", ""), bare("RANKED_FLEX_SR", ""), bare("RANKED_TFT", "")])
+    assert read.solo == banked(3) && read.flex == .NoDecay && read.observation.games == .Some(50)
+}
+
+test "a Diamond queue without a count doesn't hold back the other one" {
+    let read = ranked_in([queue("RANKED_SOLO_5x5", "MASTER", "NA", 1121, 14), bare("RANKED_FLEX_SR", "DIAMOND")])
+    assert read.solo == banked(14) && read.flex == .Unavailable && read.flex_limit == .None
+    let other = ranked_in([bare("RANKED_SOLO_5x5", "DIAMOND"), queue("RANKED_FLEX_SR", "DIAMOND", "II", 40, 21)])
+    assert other.solo == .Unavailable && other.flex == banked(21)
+}
+
+test "ranks that are still loading aren't read as no decay" {
+    for body in ["{}", "{\"queues\":[]}", "{\"queues\":null}", "null"] { assert decay_of(json_read(body), 1).is_none() }
+    assert decay_in([bare("RANKED_SOLO_5x5", "DIAMOND"), bare("RANKED_FLEX_SR", "DIAMOND")], 1).is_none()
+    assert decay_in([bare("RANKED_SOLO_5x5", ""), "{\"queueType\":\"RANKED_FLEX_SR\",\"tier\":null}"], 1) == .Some(.NoTier)
+}
+
+fn says(text: str) -> Option<std.json.Value> { .Some(json_read(text)) }
+
+test "errors and checks at startup are never taken for a login form" {
+    assert session_of(.None) == .Unknown { why: .AuthUnavailable }
+    assert session_of(says("{}")) == .Unknown { why: .AuthUnavailable }
+    for state in ["PendingInitialization", "RestoreAuthorization", "PendingClientConfigData", "FutureState"] {
+        assert session_of(says("{\"loginState\":\"$state\",\"puuid\":\"\"}")) == .Unknown { why: .AuthStarting }
+    }
+    assert session_of(says("{\"loginState\":\"PendingAuthentication\",\"actionRequired\":true}")) == .Unknown { why: .AuthInteraction }
+    // A name always prevents typing, also in passing answers.
+    assert session_of(says("{\"loginState\":\"PendingLoginStrategy\",\"puuid\":\"player\"}")) == .SignedIn
+}
+
+test "only a finished session is handed to the game" {
+    for (state, action, why) in [
+        ("PendingProductContext", false, Reason.None), ("LoginTokenExchange", false, .SessionPending), ("PendingEulaData", false, .SessionPending)
+        ("PendingEulaAcceptance", true, .SessionActionRequired), ("PendingProductContext", true, .SessionActionRequired), ("PendingLoginStrategy", false, .SessionPending)
+    ] { assert session_ready(says("{\"loginState\":\"$state\",\"puuid\":\"player\",\"actionRequired\":$action}")) == why }
+    assert session_ready(.None) == .AuthUnavailable
+    // The login form needs an action too, but nobody is signed in.
+    assert session_ready(says("{\"loginState\":\"PendingLoginStrategy\",\"puuid\":\"\",\"actionRequired\":true}")) == .SessionEnded
+}
+
+fn restricted(kind: str, scope: str, until: u64) -> str { "{\"type\":\"$kind\",\"scope\":\"$scope\",\"dat\":{\"expirationMillis\":$until}}" }
+fn ban_in(list: [str]) -> Option<Ban> { league_ban(json_read("{\"ban\":{\"restrictions\":[${joined(list, ",")}]}}"), 1000) }
+
+test "only current suspensions from League count as bans" {
+    assert ban_in([restricted("TEXT_CHAT_RESTRICTION", "lol", 9000), restricted("REPUTATION_LIMIT", "lol", 0), restricted("TIME_BAN", "lol", 5000)]) == .Some(Ban { until: .Some(5000) })
+    assert ban_in([]) == .None
+    assert league_ban(json_read("{}"), 1000) == .None
+    assert ban_in([restricted("TIME_BAN", "lol", 1000)]) == .None
+    assert ban_in([restricted("TIME_BAN", "valorant", 5000)]) == .None
+    assert ban_in([restricted("TIME_BAN", "lol", 5000), restricted("TIME_BAN", "lol", 7000)]) == .Some(Ban { until: .Some(7000) })
+    assert ban_in([restricted("PERMANENT_BAN", "lol", 0), restricted("TIME_BAN", "lol", 7000)]) == .Some(Ban { until: .None })
+}
+
+fn plays_on(platforms: [str]) -> std.json.Value {
+    let entries: Vec<str> = []
+    for p in platforms { entries.push("{\"cpid\":\"$p\",\"active\":true}") }
+    json_read("{\"lol\":${entries[0]},\"lol_region\":[${joined(entries, ",")}]}")
+}
+
+test "Riot's region follows the account's own" {
+    let regions = json_read("{\"EUNE\":{\"rso_platform_id\":\"EUN1\"},\"EUW\":{\"rso_platform_id\":\"EUW1\"},\"KR\":{\"rso_platform_id\":\"KR\"},\"NA\":{\"rso_platform_id\":\"NA1\"}}")
+    assert league_region(plays_on(["EUW1"]), regions, "EUNE") == .Some("EUW")
+    assert league_region(plays_on(["EUW1"]), regions, "EUW") == .None
+    assert league_region(plays_on(["KR"]), regions, "EUW") == .Some("KR")
+    assert league_region(plays_on(["EUW1", "EUN1"]), regions, "EUNE") == .None
+    assert league_region(plays_on(["EUW1", "EUN1"]), regions, "NA") == .Some("EUW")
+    assert league_region(plays_on(["NA1"]), regions, "XX") == .Some("NA")
+    let moved = json_read("{\"lol\":{\"cpid\":\"EUW1\",\"active\":true},\"lol_region\":[{\"cpid\":\"EUN1\",\"active\":false},{\"cpid\":\"EUW1\",\"active\":true}]}")
+    assert league_region(moved, regions, "EUNE") == .Some("EUW")
+    assert league_region(json_read("{}"), regions, "EUNE") == .None
+    assert league_region(plays_on(["PBE1"]), regions, "EUNE") == .None
+    assert league_region(plays_on(["EUW1"]), json_read("{}"), "EUNE") == .None
+}
+
+test "a lockfile is read whole or not at all" {
+    let .Some(api) = LocalApi.parse("Riot Client:4312:51234:secret:https") else { assert false; return }
+    assert api.process == 4312 && api.port == 51234 && api.password == "secret"
+    for bad in ["Riot Client:none:51234:secret:https", "", "a:1:0:b:https", "a:1:70000:b:https"] { assert LocalApi.parse(bad).is_none() }
+}
+
+test "the Riot ID joins the name and its tag in capitals" {
+    assert riot_id_of(json_read("{\"gameName\":\" Player One \",\"tagLine\":\"euw\"}")) == .Some("Player One#EUW")
+    for bad in ["{}", "{\"gameName\":\"\",\"tagLine\":\"EUW\"}", "{\"gameName\":\"Player\"}"] { assert riot_id_of(json_read(bad)).is_none() }
+}
+
+test "League's folder is read from Riot's own settings" {
+    assert install_path("a: 1\nproduct_install_full_path: \"C:\\\\Riot Games\\\\League of Legends\"\n") == .Some("C:\\Riot Games\\League of Legends")
+    assert install_path("product_install_root: \"C:\"\n") == .None
+}

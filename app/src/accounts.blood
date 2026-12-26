@@ -1,0 +1,401 @@
+/// The account list: its file, its passwords and which rank results may still change it.
+namespace la
+
+/// Everything an account edit may change. An empty password keeps the stored one, so an untouched
+/// field cannot wipe it.
+pub struct AccountChanges {
+    pub name: str
+    pub description: str = ""
+    pub locale: Option<str> = .None
+    pub skip_profile_update: bool = false
+    pub password: str = ""
+}
+
+/// One account's admission to a rank refresh. Its ticket makes a late result invalid once the
+/// account is deleted, renamed or refreshed again.
+pub struct RankJob {
+    pub account: Account
+    ticket: u64
+}
+
+pub struct Added {
+    pub added: Vec<Account>
+    /// Positions in the input that were already there or whose password couldn't be stored.
+    pub skipped: Vec<u64>
+}
+
+/// A backup whose item `index` is unusable; the text never repeats its values.
+@derive(Copy, Eq, Show)
+pub enum BadItem {
+    Region { index: u64 }
+    Locale { index: u64 }
+}
+
+pub struct Accounts {
+    pub list: Vec<Account> = []
+    pub path: str
+    /// Set when the file could not be read or understood. Changes are refused until a load
+    /// succeeds, so a partial list can never replace a file the app failed to understand.
+    pub load_failed: bool = false
+    tickets_given: u64 = 0
+    /// The last write failed: what is in memory is still to be saved.
+    unsaved: bool = false
+    tickets: Map<AccountKey, u64> = Map.new()
+}
+
+pub fn Accounts.at(path: str) -> Accounts { Accounts { path: path.clone() } }
+
+/// `step` says how far the write went.
+priv fn save_failed(kind: std.sys.IoKind, step: Reason) -> Fault needs { Log } {
+    let reason = Reason.of_io(kind)
+    Log.record(.AccountsSaveFailed, reason)
+    Log.record(.AccountsSaveStopped, step)
+    Fault.of(reason)
+}
+
+pub fn Accounts.load(mut a: Accounts) needs { std.sys.Fs, Vault, Log } fails { Fault } {
+    let bytes = try { std.sys.Fs.read(a.path)? } catch {
+        std.sys.IoError { kind, .. } => {
+            if kind is .NotFound {
+                // A file that never existed is a new, empty, writable list.
+                a.list = []
+                a.tickets = Map.new()
+                a.load_failed = false
+                return
+            }
+            // Nothing was read, so there is nothing to back up.
+            a.load_failed = true
+            Log.record(.AccountsLoadFailed, Reason.of_io(kind))
+            fail Fault.of(Reason.of_io(kind))
+        }
+    }
+    let loaded = try { std.json.decode_bytes<Vec<Account>>(bytes)? } catch {
+        std.json.Bad { .. } => {
+            Log.record(.AccountsLoadFailed, .InvalidData)
+            try { back_up(a.path, bytes)? } catch { std.sys.IoError { .. } => () }
+            a.load_failed = true
+            fail Fault.of(.InvalidData)
+        }
+    }
+    for account in mut loaded {
+        if account.region_display.is_empty() { account.region_display = region_display(account.server) }
+        account.password = try { load_password(account.key().credential())? ?? "" } catch { Fault { .. } => "" }
+    }
+    sort_accounts(mut loaded)
+    a.list = move loaded
+    a.tickets = Map.new()
+    a.load_failed = false
+}
+
+/// Copies a damaged file beside itself under the first free `.corrupt` name.
+priv fn back_up(path: str, bytes: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let copy = "$path.corrupt"
+    let n: u64 = 0
+    while std.sys.Fs.exists(copy)? {
+        n += 1
+        copy = "$path.corrupt.$n"
+    }
+    std.sys.Fs.write_durable(copy, bytes, .Stable)?
+}
+
+/// The next state of the file, written beside it. Nothing is lost until it's committed.
+priv fn Accounts.prepare(a: Accounts, next: [Account]) -> std.sys.AtomicFile needs { std.sys.Fs, Log } fails { Fault } {
+    if a.load_failed {
+        Log.record(.AccountsSaveFailed, .Storage)
+        fail Fault.of(.Storage)
+    }
+    let stored: Vec<Account> = []
+    for account in next { stored.push(account.to_file()) }
+    let text = std.json.format_pretty(std.json.encode(stored)) catch { _e => fail Fault.of(.InvalidData) }
+    let step: Reason = .SaveFolder
+    try {
+        std.sys.Fs.make_dir_all(folder_of(a.path))?
+        step = .SaveCreate
+        let file = std.sys.AtomicFile.create(a.path, 0o600)?
+        errdefer std.sys.AtomicFile.abort(move file)
+        step = .SaveWrite
+        file.write_all(text)?
+        file
+    } catch {
+        std.sys.IoError { kind, .. } => fail save_failed(kind, step)
+    }
+}
+
+priv fn commit(move file: std.sys.AtomicFile) needs { std.sys.Fs, Log } fails { Fault } {
+    std.sys.AtomicFile.commit_durable_staged(move file, .Stable) catch {
+        std.sys.AtomicCommitError.Sync { error } => fail save_failed(error.kind, .SaveSync)
+        std.sys.AtomicCommitError.Close { error } => fail save_failed(error.kind, .SaveClose)
+        std.sys.AtomicCommitError.Rename { error } => fail save_failed(error.kind, .SaveRename)
+        // The new file is in place; only its folder could not be flushed.
+        std.sys.AtomicCommitError.SyncDir { .. } => ()
+    }
+}
+
+priv fn Accounts.write(a: Accounts) needs { std.sys.Fs, Log } fails { Fault } {
+    let file = a.prepare(a.list)?
+    commit(move file)?
+}
+
+/// Writes the file, at once a second time if the first failed. After that it stays `unsaved`, and
+/// keep_time tries again.
+pub fn Accounts.save(mut a: Accounts) needs { std.sys.Fs, Log } fails { Fault } {
+    a.unsaved = !a.load_failed
+    a.write() catch { Fault { .. } => a.write()? }
+    a.unsaved = false
+}
+
+pub fn Accounts.find(a: Accounts, key: AccountKey) -> Option<u64> {
+    for i in 0..a.list.len() {
+        if a.list[i].account_id == key.account_id && a.list[i].server == key.server { return .Some(i) }
+    }
+    .None
+}
+
+pub fn Accounts.get(a: Accounts, key: AccountKey) -> Option<Account> {
+    if a.find(key) is .Some(i) { .Some(a.list[i].clone()) } else { .None }
+}
+
+priv fn identity(account: Account) -> str { "${account.server}:${std.text.ascii_lower_str(account.account_id)}" }
+
+/// Adds accounts in one write, and to memory only once the file is replaced.
+pub fn Accounts.add(mut a: Accounts, accounts: [Account]) -> Added needs { std.sys.Fs, Vault, Log } fails { Fault } {
+    if a.load_failed { fail Fault.of(.Storage) }
+    let known: Set<str> = Set.new()
+    for account in a.list { known.insert(identity(account)) }
+    let added: Vec<Account> = []
+    let skipped: Vec<u64> = []
+    let changed: Vec<(str, PasswordSnapshot)> = []
+    for i in 0..accounts.len() {
+        let account = accounts[i].clone()
+        let id = identity(account)
+        if known.contains(id) { skipped.push(i); continue }
+        if !account.password.is_empty() {
+            let name = account.key().credential()
+            let stored = try {
+                let before = PasswordSnapshot.take(name)?
+                set_password(name, account.password)?
+                changed.push((name.clone(), move before))
+                true
+            } catch { Fault { .. } => false }
+            if !stored { skipped.push(i); continue }
+        }
+        known.insert(move id)
+        added.push(move account)
+    }
+    if added.len() > 0 {
+        let next = a.list.clone()
+        for account in added { next.push(account.clone()) }
+        sort_accounts(mut next)
+        try {
+            let file = a.prepare(next)?
+            commit(move file)?
+        } catch {
+            e => {
+                // Undo every password, even if one of them fails.
+                let undo: Option<Fault> = .None
+                for i in 0..changed.len() {
+                    let (name, before) = changed[changed.len() - 1 - i]
+                    before.restore(name) catch { worse => { if undo.is_none() { undo = .Some(worse) } } }
+                }
+                fail undo ?? e
+            }
+        }
+        a.list = move next
+    }
+    Added { added, skipped }
+}
+
+/// Changes one account, in memory only once both the file and the password are stored.
+/// Answers whether the Riot ID changed, which resets the rank.
+pub fn Accounts.update(mut a: Accounts, key: AccountKey, changes: AccountChanges) -> bool needs { std.sys.Fs, Vault, Log } fails { Fault } {
+    let .Some(at) = a.find(key) else { fail Fault.of(.NotFound) }
+    let updated = a.list[at].clone()
+    let renamed = updated.name != changes.name
+    updated.name = changes.name.clone()
+    updated.description = changes.description.clone()
+    updated.locale = changes.locale.clone()
+    updated.skip_profile_update = changes.skip_profile_update
+    if renamed { reset_rank(mut updated) }
+    let new_password = !changes.password.is_empty()
+    if new_password { updated.password = changes.password.clone() }
+    let next = a.list.clone()
+    next[at] = updated.clone()
+    // The file first: if it fails, the password in use must not have changed.
+    let file = a.prepare(next)?
+    let name = key.credential()
+    if new_password {
+        let before = replace_password(name, changes.password) catch { e => { std.sys.AtomicFile.abort(move file); fail e } }
+        commit(move file) catch { e => { before.restore(name)?; fail e } }
+    } else {
+        commit(move file)?
+    }
+    if renamed { let _ = a.tickets.remove(key) }
+    a.list = move next
+    renamed
+}
+
+/// Stores a password, and answers what was there before. A failed write is undone.
+priv fn replace_password(name: str, password: str) -> PasswordSnapshot needs { Vault, Log } fails { Fault } {
+    let before = PasswordSnapshot.take(name)?
+    set_password(name, password) catch { e => { before.restore(name)?; fail e } }
+    before
+}
+
+priv fn remove_password(name: str) -> PasswordSnapshot needs { Vault, Log } fails { Fault } {
+    let before = PasswordSnapshot.take(name)?
+    delete_password(name)?
+    before
+}
+
+/// A renamed account no longer matches the Riot ID its ranks were fetched for.
+priv fn reset_rank(mut account: Account) {
+    account.riot_id_not_found = false
+    RankInfo.unranked().apply_to(mut account)
+}
+
+pub fn Accounts.delete(mut a: Accounts, key: AccountKey) needs { std.sys.Fs, Vault, Log } fails { Fault } {
+    let .Some(at) = a.find(key) else { return }
+    let next: Vec<Account> = []
+    for i in 0..a.list.len() { if i != at { next.push(a.list[i].clone()) } }
+    let file = a.prepare(next)?
+    let name = key.credential()
+    let before = remove_password(name) catch { e => { std.sys.AtomicFile.abort(move file); fail e } }
+    commit(move file) catch { e => { before.restore(name)?; fail e } }
+    let _ = a.tickets.remove(key)
+    a.list = move next
+}
+
+/// Replaces the stored and the cached password together, or neither.
+pub fn Accounts.change_password(mut a: Accounts, key: AccountKey, password: str) needs { Vault, Log } fails { Fault } {
+    let .Some(at) = a.find(key) else { fail Fault.of(.NotFound) }
+    set_password(key.credential(), password)?
+    a.list[at].password = password.clone()
+}
+
+/// Admits an account to a refresh, which cancels its earlier tickets.
+pub fn Accounts.begin_refresh(mut a: Accounts, key: AccountKey) -> Option<RankJob> {
+    let account = a.get(key)?
+    a.tickets_given += 1
+    a.tickets.insert(key.clone(), a.tickets_given)
+    .Some(RankJob { account, ticket: a.tickets_given })
+}
+
+/// Applies a result only while its ticket is the newest for the same account and Riot ID.
+pub fn Accounts.apply_rank(mut a: Accounts, job: RankJob, info: RankInfo) -> bool {
+    let key = job.account.key()
+    if a.tickets.lookup(key) != .Some(job.ticket) { return false }
+    let .Some(at) = a.find(key) else { return false }
+    if a.list[at].name != job.account.name { return false }
+    info.apply_to(mut a.list[at])
+    true
+}
+
+/// Every field, passwords included, for an export the user asked for.
+pub fn Accounts.to_backup(mut a: Accounts) -> str needs { Vault, Log } fails { Fault } {
+    let backup: Vec<BackupAccount> = []
+    for account in mut a.list {
+        if account.password.is_empty() {
+            account.password = try { get_password(account.key().credential())? ?? "" } catch { Fault { .. } => "" }
+        }
+        backup.push(BackupAccount.of(account))
+    }
+    std.json.format_pretty(std.json.encode(backup)) catch {
+        _e => { Log.record(.ExportFailed, .InvalidData); fail Fault.of(.InvalidData) }
+    }
+}
+
+/// Imports a backup. Answers how many accounts were added and skipped.
+pub fn Accounts.import_backup(mut a: Accounts, json: str) -> (u64, u64) needs { std.sys.Fs, Vault, Log } fails { Fault, BadItem } {
+    let items = std.json.decode<Vec<BackupAccount>>(json) catch {
+        _e => { Log.record(.ImportFailed, .InvalidData); fail Fault.of(.InvalidData) }
+    }
+    let accounts: Vec<Account> = []
+    let blank: u64 = 0
+    for index in 0..items.len() {
+        let item = items[index].clone()
+        item.account_id = item.account_id.trim()
+        if item.account_id.is_empty() { blank += 1; continue }
+        let .Some(server) = import_region(item.server) else {
+            Log.record(.ImportFailed, .InvalidData)
+            fail BadItem.Region { index }
+        }
+        item.server = move server
+        if item.locale is .Some(locale) {
+            if has_control(locale) || !locale.trim().is_empty() && normalize_locale(locale).is_none() {
+                Log.record(.ImportFailed, .InvalidData)
+                fail BadItem.Locale { index }
+            }
+            item.locale = normalize_locale(locale)
+        }
+        accounts.push(item.to_account())
+    }
+    let result = a.add(accounts)?
+    (result.added.len(), blank + result.skipped.len())
+}
+
+priv fn has_control(text: str) -> bool {
+    for c in text.chars() { if c < 32 || c >= 127 && c < 160 { return true } }
+    false
+}
+
+/// A region's saved value from its code or display name, in any case.
+priv fn import_region(value: str) -> Option<str> {
+    if has_control(value) { return .None }
+    for (label, code) in REGIONS {
+        if std.text.eq_ignore_ascii_case(label, value.trim()) || std.text.eq_ignore_ascii_case(code, value.trim()) {
+            return .Some(code.clone())
+        }
+    }
+    .None
+}
+
+/// An account in a backup file. Suspension, phone and decay are left out: they are detected again.
+@derive(std.Json)
+priv struct BackupAccount {
+    account_id: str = ""
+    name: str = ""
+    riot_id_not_found: bool = false
+    @std.Json(rename: "region")
+    server: str = ""
+    region_display: str = ""
+    password: str = ""
+    description: str = ""
+    @std.Json(omit_empty: true)
+    locale: Option<str> = .None
+    skip_profile_update: bool = false
+    tier: str = ""
+    division: str = ""
+    lp: str = ""
+    level: str = ""
+    reached_last_season: str = ""
+    finished_last_season: str = ""
+    tft: TftRank = TftRank {}
+    rank_provenance: Option<RankProvenance> = .None
+    tft_provenance: Option<RankProvenance> = .None
+}
+
+priv fn BackupAccount.of(a: Account) -> BackupAccount {
+    let c = a.clone()
+    BackupAccount {
+        account_id: c.account_id, name: c.name, riot_id_not_found: c.riot_id_not_found
+        server: c.server, region_display: c.region_display, password: c.password
+        description: c.description, locale: c.locale, skip_profile_update: c.skip_profile_update
+        tier: c.tier, division: c.division, lp: c.lp, level: c.level
+        reached_last_season: c.reached_last_season, finished_last_season: c.finished_last_season
+        tft: c.tft, rank_provenance: c.rank_provenance, tft_provenance: c.tft_provenance
+    }
+}
+
+priv fn BackupAccount.to_account(b: BackupAccount) -> Account {
+    let c = b.clone()
+    Account {
+        account_id: c.account_id, name: c.name, riot_id_not_found: c.riot_id_not_found
+        region_display: text_or(c.region_display, region_display(c.server))
+        server: c.server, password: c.password, description: c.description
+        locale: c.locale, skip_profile_update: c.skip_profile_update
+        tier: text_or(c.tier, "Unranked"), division: c.division, lp: c.lp, level: c.level
+        reached_last_season: text_or(c.reached_last_season, "N/A")
+        finished_last_season: text_or(c.finished_last_season, "N/A")
+        tft: c.tft, rank_provenance: c.rank_provenance, tft_provenance: c.tft_provenance
+    }
+}

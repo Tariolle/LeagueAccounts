@@ -1,0 +1,427 @@
+/// The button in the League client: its script, its endpoint, and the core that loads it.
+namespace la
+
+const PAGE: str = "https://127.0.0.1:52011"
+const SHELF: str = "C:\\Program Files\\LeagueAccounts Client Button"
+
+struct Registry {
+    entry: str = ""
+    /// Each setting's name and value.
+    settings: Vec<(str, str)> = []
+    engine: Option<u64> = .Some(108)
+    allow: bool = true
+    /// Windows doesn't let the entry be read.
+    hidden: bool = false
+    /// What runs as administrator doesn't manage it.
+    breaks: bool = false
+    asked: Vec<str> = []
+}
+
+service Cabinet { fn registry(how: fn(mut Registry)); fn see() -> Registry; }
+
+fn new_registry(r: Registry) -> Shared<Mutex<Registry>> { Shared.new_mutex(r.clone()) }
+
+/// The registry and Windows' settings files. The administrator's step runs right here.
+layer Loader.Test(start: Registry): Loader, Cabinet needs { Assets, std.sys.Fs } {
+    let state: Shared<Mutex<Registry>> = new_registry(start)
+    fn registry(how: fn(mut Registry)) { Shared.with_mutex(state) { mut r => how(mut r) } }
+    fn see() -> Registry { Shared.with_mutex(state) { mut r => r.clone() } }
+    fn own_folder() -> str fails { la.win.WinError } { SHELF.clone() }
+    fn entry() -> str fails { la.win.WinError } {
+        let now = Shared.with_mutex(state) { mut r => r.clone() }
+        if now.hidden { fail la.win.WinError { code: 5 } }
+        now.entry
+    }
+    fn set_entry(text: str) fails { la.win.WinError } { Shared.with_mutex(state) { mut r => r.entry = text.clone() } }
+    fn clear_entry() fails { la.win.WinError } { Shared.with_mutex(state) { mut r => r.entry = "" } }
+    fn setting(_file: str, name: str) -> str { Shared.with_mutex(state) { mut r => r.setting(name) } }
+    fn set_setting(_file: str, name: str, value: Option<str>) -> bool { Shared.with_mutex(state) { mut r => r.keep(name, value) }; true }
+    fn major_version(_file: str) -> Option<u64> { Shared.with_mutex(state) { mut r => r.engine } }
+    fn elevate(_window: u64, argument: str) -> bool fails { la.win.WinError } {
+        let now = Shared.with_mutex(state) { mut r => r.asked.push(argument.clone()); r.clone() }
+        if !now.allow { return false }
+        if now.breaks { fail la.win.WinError { code: STEP_FAILED.to_u32() } }
+        try {
+            if argument == BUTTON_ON { let _ = write_core(SHELF)?; Shared.with_mutex(state) { mut r => r.entry = activation(SHELF) } }
+            else { Shared.with_mutex(state) { mut r => r.entry = "" }; let _ = remove_core(SHELF)? }
+            true
+        } catch { std.sys.IoError { .. } => false }
+    }
+    fn delete_at_restart(path: str) { Shared.with_mutex(state) { mut r => r.asked.push("later $path") } }
+}
+
+fn Registry.setting(r: Registry, name: str) -> str {
+    for (n, v) in r.settings { if n == name { return v.clone() } }
+    ""
+}
+
+fn Registry.keep(mut r: Registry, name: str, value: Option<str>) {
+    let left: Vec<(str, str)> = []
+    for (n, v) in r.settings { if n != name { left.push((n.clone(), v.clone())) } }
+    if value is .Some(v) { left.push((name.clone(), v.clone())) }
+    r.settings = left
+}
+
+/// News waits here for a test to read it, without a window.
+layer Hub.Test: Hub {
+    let news_: Shared<Mutex<Vec<News>>> = Shared.new_mutex<Vec<News>>([])
+    let jobs_: Shared<Mutex<Vec<Job>>> = Shared.new_mutex<Vec<Job>>([])
+    let login_: Atomic<u64> = Atomic.new<u64>(LOGIN_NONE)
+    fn ask(job: Job) { Shared.with_mutex(jobs_) { mut j => j.push(job.clone()) } }
+    fn next_job() -> Option<Job> { Shared.with_mutex(jobs_) { mut j => let next: Option<Job> = try j.remove(0); next } }
+    fn tell(news: News) { Shared.with_mutex(news_) { mut n => n.push(news.clone()) } }
+    fn hear() -> Option<News> { Shared.with_mutex(news_) { mut n => let next: Option<News> = try n.remove(0); next } }
+    fn window_is(_window: u64) { () }
+    fn stop() { () }
+    fn stopping() -> bool { false }
+    fn rest(_ms: u64) -> bool { true }
+    fn begin_login() -> bool { swap_login(login_, LOGIN_NONE, LOGIN_RUNS) }
+    fn end_login() { login_.store(LOGIN_NONE, .Release) }
+    fn login_running() -> bool { login_.load(.Acquire) != LOGIN_NONE }
+    fn cancel_login() { let _ = swap_login(login_, LOGIN_RUNS, LOGIN_STOPS) }
+    fn login_cancelled() -> bool { login_.load(.Acquire) == LOGIN_STOPS }
+}
+
+fn button_core() -> Mutex<Core> { Mutex.new(Core { accounts: Accounts { path: "C:\\APPDATA\\accounts.json", list: [] }, settings: Settings {}, settings_path: "/data/settings.json", program: "C:\\app.exe" }) }
+
+fn heard_change() -> Option<(bool, ButtonChange)> needs { Hub } {
+    let found: Option<(bool, ButtonChange)> = .None
+    while Hub.hear() is .Some(news) { if move news is .Button { change, .. } { found = change } }
+    found
+}
+
+fn question(method: str, path: str, origin: str, token: str, body: str) -> str { "$method $path HTTP/1.1\r\nHost: 127.0.0.1:47653\r\nOrigin: $origin\r\nAuthorization: Bearer $token\r\nContent-Length: ${body.len()}\r\n\r\n$body" }
+
+fn put_to(text: str, token: str) -> Result<(str, Question), u64> {
+    if arrival(bytes_of(text)) is .Whole { head, body } { check_question(head, body, 47653, token) } else { .Err(0) }
+}
+
+test "the button's questions are understood" {
+    assert put_to(question("POST", "/accounts", PAGE, "secret", "Main01"), "secret") == .Ok((PAGE.clone(), .Accounts { current: "Main01" }))
+    assert put_to(question("POST", "/switch", PAGE, "secret", "ab12"), "secret") == .Ok((PAGE.clone(), .Switch { account: "ab12" }))
+    assert put_to(question("OPTIONS", "/switch", PAGE, "", ""), "secret") == .Ok((PAGE.clone(), .Preflight))
+    let answer = reply_text(PAGE, 200, "{}")
+    assert answer.starts_with("HTTP/1.1 200")
+    assert answer.contains("Access-Control-Allow-Origin: $PAGE\r\n")
+    assert answer.ends_with("\r\n\r\n{}")
+}
+
+test "the button's endpoint refuses everyone else" {
+    for (origin, token, status) in [
+        (PAGE, "wrong", 401u64), (PAGE, "", 401u64)
+        ("https://example.com", "secret", 403u64), ("https://127.0.0.1:52011.example.com", "secret", 403u64)
+        ("https://127.0.0.1:", "secret", 403u64), ("http://127.0.0.1:52011", "secret", 403u64), ("null", "secret", 403u64)
+    ] { assert put_to(question("POST", "/switch", origin, token, "x"), "secret") == .Err(status) }
+    // Another name for this machine.
+    assert put_to("POST /switch HTTP/1.1\r\nHost: example.com\r\nOrigin: $PAGE\r\nAuthorization: Bearer secret\r\n\r\n", "secret") == .Err(403)
+    // Not installed.
+    assert put_to(question("POST", "/accounts", PAGE, "", ""), "") == .Err(404)
+    assert put_to(question("GET", "/accounts", PAGE, "secret", ""), "secret") == .Err(404)
+    assert !reply_text("", 401, "{}").contains("Access-Control")
+}
+
+test "a request is read once it is whole" {
+    let text = question("POST", "/switch", PAGE, "secret", "é")
+    let whole = bytes_of(text)
+    assert arrival(whole[..whole.len() - 1]) == .Wait
+    assert arrival(whole[..20]) == .Wait
+    assert arrival(whole) is .Whole { .. }
+    assert arrival(bytes_of("POST / HTTP/1.1\r\nContent-Length: 16385\r\n\r\n")) == .Broken
+    assert arrival(bytes_of("POST / HTTP/1.1\r\nContent-Length: -1\r\n\r\n")) == .Broken
+}
+
+test "an account is never named by its login" {
+    let euw = account_ref("secret", AccountKey { account_id: "login01", server: "euw" })
+    assert euw.len() == 24
+    assert euw != account_ref("secret", AccountKey { account_id: "login01", server: "na" })
+    assert euw != account_ref("other", AccountKey { account_id: "login01", server: "euw" })
+}
+
+test "the plugin's script is ours alone to change" {
+    provide { std.sys.SystemFs } { provide { Assets.Folder("la/assets") } { provide { std.sys.MemFs, std.sys.Random.Live } {
+        let plugins = "C:\\plugins"
+        assert !install_plugin(plugins, "old", true)
+        std.sys.Fs.make_dir_all(plugins)?
+        let token = new_token() ?? ""
+        assert token.len() == 64
+        assert install_plugin(plugins, "old", true)
+        // The client's starting screen is the app's only with the app's own core.
+        assert std.sys.Fs.read_text("$plugins\\LeagueAccounts\\index.js")?.contains("function intro(")
+        assert install_plugin(plugins, token, false)
+        let file = "$plugins\\LeagueAccounts\\index.js"
+        let text = std.sys.Fs.read_text(file)?
+        assert text.starts_with(PLUGIN_MARK)
+        assert text.contains("const TOKEN = \"$token\";")
+        assert text.contains("const PORTS = [47653, 47654, 47655];")
+        assert text.contains("const OWN = false;")
+        assert !text.contains("@@")
+        assert !text.contains("function intro(")
+        assert text.contains("function wheel(")
+        assert text.split("export ").len() == 2
+        assert remove_plugin(plugins)
+        assert !there("$plugins\\LeagueAccounts")
+        assert remove_plugin(plugins)
+        std.sys.Fs.make_dir_all("$plugins\\LeagueAccounts")?
+        std.sys.Fs.write(file, bytes_of("// someone else's"))?
+        assert !install_plugin(plugins, token, false)
+        assert remove_plugin(plugins)
+        assert there(file)
+    } } }
+}
+
+test "whose activation is in place" {
+    let ours = activation(SHELF)
+    assert identify("", SHELF) == .Nothing
+    assert identify("  ", SHELF) == .Nothing
+    assert identify(ours, SHELF) == .Own
+    assert identify(std.text.ascii_upper_str(ours).trim(), SHELF) == .Own
+    assert identify("rundll32 \"D:\\Pengu Loader\\core.dll\", #6000 ", SHELF) == .Pengu { folder: "D:\\Pengu Loader" }
+    for other in ["C:\\Tools\\windbg.exe", "rundll32 \"C:\\x\\other.dll\", #1", "é\"C:\\x\\core.dll\"", "rundll32"] { assert identify(other, SHELF) == .Other }
+}
+
+test "the core is written, repaired and removed whole" {
+    provide { std.sys.SystemFs } { provide { Assets.Folder("la/assets") } { provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("C:\\Program Files")?
+        assert write_core(SHELF)?.is_empty()
+        assert digest_of("$SHELF\\core.dll") == CORE_SHA256
+        std.sys.Fs.write("$SHELF\\core.dll", bytes_of("damaged"))?
+        let _ = write_core(SHELF)?
+        assert digest_of("$SHELF\\core.dll") == CORE_SHA256
+        // Left over from an earlier removal while the client was open.
+        std.sys.Fs.write("$SHELF\\core.1.old", [])?
+        assert remove_core(SHELF)?.is_empty()
+        assert !there(SHELF)
+        assert remove_core(SHELF)?.is_empty()
+    } } }
+}
+
+test "the loader's folder keeps what others put there" {
+    provide { std.sys.MemFs } {
+        let folder = "C:\\Éloïse"
+        assert plugins_of(folder) == "$folder\\plugins"
+        let plugins = write_loader_folder(folder)?
+        assert plugins == "$folder\\plugins"
+        std.sys.Fs.write("$plugins\\mine.js", [])?
+        remove_loader_folder(folder)
+        assert there("$plugins\\mine.js")
+        std.sys.Fs.remove("$plugins\\mine.js")?
+        remove_loader_folder(folder)
+        assert !there(folder)
+        std.sys.Fs.make_dir_all(folder)?
+        std.sys.Fs.write("$folder\\config", bytes_of("OptimizeClient=1\nplugins_dir = mine \n"))?
+        assert plugins_of(folder) == "$folder\\mine"
+    }
+}
+
+test "the core is switched in the user's files" {
+    let start = Registry {}
+    let world = World {}
+    provide { std.sys.SystemFs } { provide { Assets.Folder("la/assets") } { provide { std.sys.MemFs } { provide { Loader.Test(start), Computer(world) } {
+        let loader = "C:\\Éloïse 李\\client-button"
+        assert !core_is_on(loader)
+        switch_core_off(loader)
+        assert !there(rose_settings())
+        assert switch_core_on(loader)
+        assert core_is_on(loader)
+        switch_core_off(loader)
+        assert !core_is_on(loader)
+        // The path stays: without one the core deletes itself.
+        assert Cabinet.see().setting("loaderpath") == loader
+        forget_core(loader)
+        assert !there(rose_folder())
+        // Rose's own settings are not ours to change.
+        Cabinet.registry { mut r => r.settings = [("loaderpath", "C:\\Rose"), ("disabled", "0")] }
+        switch_core_off(loader)
+        forget_core(loader)
+        assert Cabinet.see().setting("loaderpath") == "C:\\Rose"
+        assert Cabinet.see().setting("disabled") == "0"
+        assert rose_plugins().is_none()
+    } } } }
+}
+
+test "the button is turned on, paused, resumed and removed" {
+    let start = Registry {}
+    let world = World {}
+    provide { std.sys.SystemFs } { provide { Assets.Folder("la/assets") } { provide { std.sys.MemFs, Log.Null, Hub.Test, std.sys.Random.Live, std.sys.Clock.Test } { provide { Loader.Test(start), Computer(world) } {
+        std.sys.Fs.make_dir_all("C:\\APPDATA")?
+        std.sys.Fs.make_dir_all("C:\\Program Files")?
+        let core = button_core()
+        defer { let _ = Mutex.into_inner(move core) }
+        assert button_status(core) == .Off
+        enable_button(core, 0)
+        assert heard_change() == .Some((true, .Done { reloaded: false }))
+        assert button_status(core) == .On
+        assert core_intact() && core_is_on(loader_folder())
+        pause_button(core)
+        assert !core_is_on(loader_folder())
+        start_button(core)
+        assert core_is_on(loader_folder())
+        // Turned on again, it keeps its token.
+        let token = (installed_button(core) ?? ClientPlugin { plugins: "", token: "", own: false }).token.clone()
+        enable_button(core, 0)
+        assert (installed_button(core) ?? ClientPlugin { plugins: "", token: "", own: false }).token == token
+        std.sys.Fs.remove("$SHELF\\core.dll")?
+        assert button_status(core) == .Broken
+        remove_button(core, 0)
+        assert heard_change() == .Some((false, .Done { reloaded: false }))
+        assert button_status(core) == .Off
+        assert installed_button(core).is_none()
+        assert Cabinet.see().entry == ""
+        assert !there(SHELF) && !there(loader_folder()) && !there(rose_folder())
+    } } } }
+}
+
+/// Changes one of the three settings that the button depends on, as the Settings window does.
+fn turn(core: Mutex<Core>, which: u64, on: bool) needs { Hub, Loader, Pc, Http, Assets, Log, std.sys.Fs } {
+    let before = button_wanted(core)
+    let _ = change_settings(core) { mut s =>
+        if which == 0 { s.client_button = on }
+        if which == 1 { s.switch_on_quit = on }
+        if which == 2 { s.login_method = if on { .Riot } else { .Previous } }
+    }
+    follow_settings(core, before)
+}
+
+test "the button is a switch: off, nothing is loaded and nothing is asked again" {
+    let start = Registry {}
+    let world = World {}
+    provide { std.sys.SystemFs } { provide { Assets.Folder("la/assets") } { provide { std.sys.MemFs, Log.Null, Hub.Test, std.sys.Random.Live, std.sys.Clock.Test } { provide { Loader.Test(start), Computer(world) } {
+        std.sys.Fs.make_dir_all("C:\\APPDATA")?
+        std.sys.Fs.make_dir_all("C:\\Program Files")?
+        let core = button_core()
+        defer { let _ = Mutex.into_inner(move core) }
+        enable_button(core, 0)
+        let asked = Cabinet.see().asked.len()
+        // Its own switch, the offer when quitting League, and the other way to sign in.
+        for i in 0..3 {
+            turn(core, i, false)
+            assert !core_is_on(loader_folder())
+            assert button_status(core) == .On
+            // Opening the app again leaves it off.
+            start_button(core)
+            assert !core_is_on(loader_folder())
+            // Lost settings: without a path the core would delete itself.
+            Cabinet.registry { mut r => r.settings = [] }
+            start_button(core)
+            assert !core_is_on(loader_folder())
+            assert Cabinet.see().setting("loaderpath") == loader_folder()
+            turn(core, i, true)
+            assert core_is_on(loader_folder())
+        }
+        assert Cabinet.see().asked.len() == asked
+        remove_button(core, 0)
+        // In the user's own Pengu Loader, only our plugin goes.
+        Cabinet.registry { mut r => r.entry = "rundll32 \"D:\\Pengu\\core.dll\", #6000 " }
+        enable_button(core, 0)
+        let plugin = "D:\\Pengu\\plugins\\LeagueAccounts\\index.js"
+        assert there(plugin)
+        let _ = change_settings(core) { mut s => s.client_button = false }
+        follow_settings(core, true)
+        assert !there(plugin)
+        start_button(core)
+        assert !there(plugin)
+        let _ = change_settings(core) { mut s => s.client_button = true }
+        follow_settings(core, false)
+        assert there(plugin)
+        // Turned on from Settings while it has nothing to offer, it waits.
+        let _ = change_settings(core) { mut s => s.switch_on_quit = false }
+        follow_settings(core, true)
+        enable_button(core, 0)
+        assert !there(plugin)
+        assert Cabinet.see().entry.contains("Pengu")
+    } } } }
+}
+
+test "our core can be removed when the settings no longer know it" {
+    let start = Registry {}
+    let world = World {}
+    provide { std.sys.SystemFs } { provide { Assets.Folder("la/assets") } { provide { std.sys.MemFs, Log.Null, Hub.Test, std.sys.Random.Live, std.sys.Clock.Test } { provide { Loader.Test(start), Computer(world) } {
+        std.sys.Fs.make_dir_all("C:\\APPDATA")?
+        std.sys.Fs.make_dir_all("C:\\Program Files")?
+        let core = button_core()
+        defer { let _ = Mutex.into_inner(move core) }
+        enable_button(core, 0)
+        assert change_settings(core) { mut s => s.client_plugin = .None }
+        assert button_status(core) == .Broken
+        remove_button(core, 0)
+        assert heard_change() == .Some((false, .Done { reloaded: false }))
+        assert button_status(core) == .Off
+        assert !there(SHELF) && !there(loader_folder()) && !there(rose_folder())
+    } } } }
+}
+
+test "a refused question or another tool changes nothing" {
+    let start = Registry { allow: false }
+    let world = World {}
+    provide { std.sys.SystemFs } { provide { Assets.Folder("la/assets") } { provide { std.sys.MemFs, Log.Null, Hub.Test, std.sys.Random.Live, std.sys.Clock.Test } { provide { Loader.Test(start), Computer(world) } {
+        std.sys.Fs.make_dir_all("C:\\APPDATA")?
+        std.sys.Fs.make_dir_all("C:\\Program Files")?
+        let core = button_core()
+        defer { let _ = Mutex.into_inner(move core) }
+        enable_button(core, 0)
+        assert heard_change() == .Some((true, .Refused))
+        assert installed_button(core).is_none()
+        assert !core_is_on(loader_folder())
+        Cabinet.registry { mut r => r.allow = true; r.breaks = true }
+        enable_button(core, 0)
+        assert heard_change() == .Some((true, NOT_DONE))
+        assert installed_button(core).is_none()
+        Cabinet.registry { mut r => r.breaks = false; r.entry = "C:\\Tools\\windbg.exe" }
+        enable_button(core, 0)
+        assert heard_change() == .Some((true, .Failed { conflict: true, incompatible: false }))
+        assert Cabinet.see().entry == "C:\\Tools\\windbg.exe"
+        // The user's own Pengu Loader loads one more plugin, without an administrator.
+        let asked = Cabinet.see().asked.len()
+        Cabinet.registry { mut r => r.entry = "rundll32 \"D:\\Pengu\\core.dll\", #6000 " }
+        enable_button(core, 0)
+        assert heard_change() == .Some((true, .Done { reloaded: false }))
+        assert there("D:\\Pengu\\plugins\\LeagueAccounts\\index.js")
+        assert button_status(core) == .On
+        remove_button(core, 0)
+        assert !there("D:\\Pengu\\plugins\\LeagueAccounts")
+        assert Cabinet.see().asked.len() == asked
+    } } } }
+}
+
+test "the administrator's step never replaces another tool" {
+    let start = Registry {}
+    provide { std.sys.SystemFs } { provide { Assets.Folder("la/assets") } { provide { std.sys.MemFs } { provide { Loader.Test(start) } {
+        std.sys.Fs.make_dir_all("C:\\Program Files")?
+        assert elevated_step(["--minimized"]).is_none()
+        assert elevated_step([BUTTON_ON]) == .Some(0)
+        assert Cabinet.see().entry == activation(SHELF)
+        // An entry that can't be read may be ours: neither step goes on.
+        Cabinet.registry { mut r => r.hidden = true }
+        assert elevated_step([BUTTON_OFF]) == .Some(STEP_FAILED)
+        assert elevated_step([BUTTON_ON]) == .Some(STEP_FAILED)
+        assert there("$SHELF\\core.dll")
+        Cabinet.registry { mut r => r.hidden = false }
+        assert Cabinet.see().entry == activation(SHELF)
+        assert elevated_step([BUTTON_OFF]) == .Some(0)
+        assert Cabinet.see().entry == "" && !there(SHELF)
+        Cabinet.registry { mut r => r.entry = "C:\\Tools\\windbg.exe" }
+        assert elevated_step([BUTTON_ON]) == .Some(STEP_FAILED)
+        assert elevated_step([BUTTON_OFF]) == .Some(0)
+        assert Cabinet.see().entry == "C:\\Tools\\windbg.exe"
+    } } } }
+}
+
+test "the button lists the other accounts, best first" {
+    let list = [
+        Account { account_id: "one", server: "euw", region_display: "EUW", name: "One#EUW", tier: "Gold", division: "II", lp: "10" }
+        Account { account_id: "two", server: "euw", region_display: "EUW", name: "Two#EUW", tier: "Master", division: "I", lp: "100" }
+        Account { account_id: "now", server: "euw", region_display: "EUW", name: "Now#EUW", tier: "Challenger", division: "I", lp: "900" }
+    ]
+    provide { std.sys.SystemFs } { provide { Assets.Folder("la/assets") } {
+        let words = Words.read(.En, asset_text("lang/en.json"), asset_text("lang/en.json"))
+        let answer = json_read(accounts_answer(list, "secret", " NOW ", words))
+        let accounts = json_items(answer, ["accounts"])
+        assert accounts.len() == 2
+        assert json_text(accounts[0], ["tier"]) == "master"
+        assert json_text(accounts[0], ["rank"]) == "Master"
+        assert json_text(accounts[1], ["rank"]) == "Gold II"
+        assert json_text(accounts[0], ["id"]) == account_ref("secret", list[1].key())
+        assert !accounts_answer(list, "secret", "now", words).contains("\"two\"")
+        assert !json_text(answer, ["labels", "switch"]).is_empty()
+    } }
+}

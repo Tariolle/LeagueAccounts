@@ -1,0 +1,226 @@
+/// The interface's keyboard, lists and texts, without a window.
+namespace la
+
+struct Screen { scene: ui.Scene<la.view.Msg>, shell: ui.FakeShell, state: la.view.State }
+
+fn english_words() -> Words { Words.read(.En, "{}", "{}") }
+
+fn screen(move state: la.view.State) -> Screen {
+    let s = Screen { scene: ui.Scene.open<la.view.Msg>(4096, 1440.0, 810.0), shell: ui.FakeShell {}, state: move state }
+    s.settle()
+    s
+}
+
+fn Screen.settle(mut s: Screen) {
+    for _turn in 0..3 { let _ = s.scene.step_outline_with(s.state, mut s.shell, ui.TestText.default_fractional().as_outline(), { state, v => la.view.draw(state, mut v) }) }
+}
+
+fn Screen.does(mut s: Screen, ev: ui.Input) {
+    s.scene.input_with(mut s.state, ev, { state, v => la.view.draw(state, mut v) }, { state, move m, move c =>
+        let c = move c
+        state.answer(move m, mut c)
+        move c
+    })
+    s.settle()
+}
+
+fn Screen.press(mut s: Screen, key: ui.KeyIn) { s.does(.Key { key }) }
+
+fn Screen.focused(s: Screen) -> ui.Id { s.scene.eph.focus }
+
+fn two_accounts() -> la.view.State {
+    la.view.State { accounts: [Account { account_id: "one", name: "One#EUW", server: "euw", region_display: "EUW" }, Account { account_id: "two", name: "Two#KR", server: "kr", region_display: "KR" }], words: english_words(), now: 1_798_203_900_000 }
+}
+
+fn Screen.with(mut s: Screen, dialog: la.view.Dialog) { s.state.dialogs.push(dialog.clone()); s.scene.invalidate(); s.settle() }
+
+fn Screen.type(mut s: Screen, text: str) { for c in text.chars() { s.press(.Char { ch: c }) } }
+
+fn Screen.ctrl(mut s: Screen, ch: u32) { s.does(.Key { key: .Char { ch }, mods: ui.Mods { cmd: true } }) }
+
+/// Presses Tab until the control `path` ends with has the keyboard.
+fn Screen.tab_to(mut s: Screen, id: ui.Id) -> bool {
+    for _press in 0..80 { s.press(.Tab); if s.focused() == id { return true } }
+    false
+}
+
+fn id_of(path: [str]) -> ui.Id { let id = ui.key("root"); for part in path { id = id.child(part) }; id }
+
+const FILTERS: [str; 5] = ["page", "body", "inner", "toolbar", "filters"]
+
+fn filter(name: str) -> ui.Id { id_of(FILTERS).child(name).child("hit") }
+
+test "escape closes the dialog on top, and the list over it first" {
+    let s = screen(two_accounts())
+    s.with(.Settings)
+    s.state.popup = .Some(la.view.Popup { what: .Language, at: ui.Rect { x: 400.0, y: 300.0, w: 176.0, h: 30.0 } })
+    s.scene.invalidate()
+    s.settle()
+    s.press(.Escape)
+    assert s.state.popup.is_none() && s.state.dialogs.len() == 1
+    s.press(.Escape)
+    assert s.state.dialogs.is_empty()
+}
+
+test "enter accepts an ordinary dialog and cancels a dangerous one" {
+    let s = screen(two_accounts())
+    s.with(.PluginOffer { offer: false })
+    s.press(.Enter)
+    assert s.state.dialogs.is_empty() && s.state.work.contains(.EnablePlugin)
+    let key = s.state.accounts[0].key()
+    for dialog in [la.view.Dialog.Delete { key: key.clone() }, .Banned { key: key.clone() }, .Export, .CloseLeague { key: key.clone(), in_game: true, launch_banned: false }] {
+        s.state.work.clear()
+        s.with(dialog)
+        s.press(.Enter)
+        assert s.state.dialogs.is_empty() && s.state.work.is_empty() && s.state.login.is_none()
+    }
+}
+
+test "enter presses the button that has the keyboard" {
+    let s = screen(two_accounts())
+    s.with(.Delete { key: s.state.accounts[0].key() })
+    let docked = id_of(["dialog-0", "middle", "box", "foot", "docked"])
+    assert s.tab_to(docked.child("yes").child("hit"))
+    s.press(.Enter)
+    assert s.state.work.contains(.Delete { key: s.state.accounts[0].key() })
+    s.with(.PluginOffer { offer: false })
+    s.state.work.clear()
+    assert s.tab_to(docked.child("no").child("hit"))
+    s.press(.Enter)
+    assert s.state.dialogs.is_empty() && s.state.work.is_empty()
+}
+
+test "escape and enter work in the panel that adds accounts" {
+    let s = screen(two_accounts())
+    s.ctrl('n')
+    assert s.state.adding == .Some(false)
+    s.press(.Enter)
+    assert s.state.form.missing
+    s.press(.Escape)
+    assert s.state.adding.is_none()
+}
+
+fn Screen.later(mut s: Screen, ms: u64) { s.state.now += ms; s.state.tick(); s.scene.invalidate(); s.settle() }
+
+fn Screen.height(s: Screen, path: [str]) -> f32 { if s.scene.rect_of(id_of(path)) is .Some(r) { r.h } else { 0.0 } }
+
+test "a list unfolds, or opens at once without animations" {
+    let s = screen(two_accounts())
+    assert s.tab_to(filter("sort"))
+    s.press(.Enter)
+    let last: f32 = 0.0
+    for frame in 0..10 {
+        assert s.state.opening()
+        s.later(if frame == 0 { 0 } else { 18 })
+        let now = s.height(["popup", "place", "edge"])
+        assert if frame == 0 { now < 1.0 } else { now > last + 0.1 }
+        // Most of it comes at first.
+        if frame == 5 { assert now > 110.0 }
+        last = now
+    }
+    s.later(18)
+    assert !s.state.opening() && s.height(["popup", "place", "edge"]) == 142.0
+    s.press(.Escape)
+    s.state.still = true
+    s.press(.Enter)
+    assert s.state.popup.is_some() && !s.state.opening()
+}
+
+test "a click reaches the card under a tooltip, and hides it" {
+    let s = screen(la.tools.demo.state(1_798_203_900_000))
+    let cards = s.scene.rect_of(id_of(["page", "body", "inner", "accounts"])) ?? ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+    // On the first card's rank, which has a tooltip.
+    let (x, y) = (cards.x + 150.0, cards.y + 100.0)
+    s.does(.Move { x, y })
+    s.later(500)
+    assert s.state.tip is .Some(t) && t.shown
+    s.does(.Down { x, y })
+    assert s.state.selected.is_some() && s.state.tip.is_none()
+}
+
+test "a list is opened, walked and picked from with the keyboard" {
+    let s = screen(two_accounts())
+    assert s.tab_to(filter("sort"))
+    s.press(.Enter)
+    assert s.state.popup is .Some(_)
+    s.press(.Down)
+    s.press(.Down)
+    s.press(.Enter)
+    assert s.state.popup.is_none() && s.state.sort == .Name
+    // The keyboard is still on the list.
+    s.press(.Space)
+    s.press(.End)
+    s.press(.Enter)
+    assert s.state.sort == .Server
+    s.press(.Down)
+    s.press(.Escape)
+    assert s.state.popup.is_none() && s.state.sort == .Server
+}
+
+test "a long list follows the keyboard and the wheel" {
+    let s = screen(two_accounts())
+    s.state.popup = .Some(la.view.Popup { what: .FormLocale, at: ui.Rect { x: 400.0, y: 300.0, w: 300.0, h: 42.0 } })
+    s.scene.invalidate()
+    s.settle()
+    s.press(.End)
+    let last = la.GAME_LOCALES.len()
+    assert s.state.popup is .Some(p) && p.lit == .Some(last) && p.first > 0
+    s.press(.Home)
+    assert s.state.popup is .Some(p) && p.lit == .Some(0) && p.first == 0
+    s.does(.Wheel { x: 500.0, y: 400.0, dy: 100.0 })
+    assert s.state.popup is .Some(p) && p.first == 1
+}
+
+test "a list also opens with the mouse" {
+    let s = screen(two_accounts())
+    s.does(.Move { x: 600.0, y: 95.0 })
+    for x in 0..10 { if s.state.popup.is_none() { let at = 385.0 + x.to_f32() * 10.0; s.does(.Down { x: at, y: 95.0 }); s.does(.Up { x: at, y: 95.0 }) } }
+    assert s.state.popup is .Some(p) && p.what == .Servers
+}
+
+test "control and F goes to the search box" {
+    let s = screen(two_accounts())
+    s.ctrl('f')
+    s.type("tw")
+    assert s.state.search == "tw"
+}
+
+test "the menu of an account opens with the keyboard" {
+    let s = screen(two_accounts())
+    let opened = false
+    for _press in 0..60 {
+        s.press(.Tab)
+        if opened { break }
+        s.press(.Down)
+        if s.state.popup is .Some(p) && p.what is .Menu { .. } { opened = true; break }
+        if s.state.popup.is_some() { s.press(.Escape) }
+    }
+    assert opened
+    s.press(.End)
+    s.press(.Enter)
+    assert s.state.dialogs.len() == 1 && s.state.dialogs[0] is .Delete { .. }
+}
+
+test "a message stays while the pointer is on it" {
+    let state = two_accounts()
+    state.toast(.Info, "Saved", "")
+    state.update(.HoldToast { id: 1, on: true })
+    state.now += 60_000
+    state.tick()
+    assert state.toasts.len() == 1
+    state.update(.HoldToast { id: 1, on: false })
+    state.now += 2_001
+    state.tick()
+    assert state.toasts.is_empty()
+}
+
+test "a password with any character is hidden" {
+    assert la.view.mask_covers("Aé#€ж")
+    for text in ["密码", "🔑"] { assert !la.view.mask_covers(text) }
+}
+
+test "without animations the wheel turns at once" {
+    let state = la.view.State { still: true, now: 5 }
+    state.panel_act(.Turn { by: 2.0 })
+    assert !state.panel.moving()
+}

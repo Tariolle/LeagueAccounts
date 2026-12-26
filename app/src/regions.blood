@@ -1,0 +1,80 @@
+/// Regions, rank order and the one-line form accounts are imported in.
+namespace la
+
+/// Display name and saved value of every region.
+pub const REGIONS: [(str, str); 15] = [
+    ("EUW", "euw"), ("EUNE", "eune"), ("NA", "na"), ("KR", "kr"), ("BR", "br"),
+    ("JP", "jp"), ("OCE", "oce"), ("RU", "ru"), ("TR", "tr"), ("LAN", "lan"),
+    ("LAS", "las"), ("ME", "me"), ("SEA", "sea"), ("TW", "tw"), ("VN", "vn"),
+]
+
+/// Highest first.
+pub const TIERS: [str; 12] = [
+    "Challenger", "Grandmaster", "Master", "Diamond", "Emerald", "Platinum",
+    "Gold", "Silver", "Bronze", "Iron", "Unranked", "Error",
+]
+
+pub fn region_from_display(display: str) -> Option<str> {
+    for (label, value) in REGIONS { if label == display { return .Some(value.clone()) } }
+    .None
+}
+
+pub fn region_display(server: str) -> str {
+    for (label, value) in REGIONS { if value == server { return label.clone() } }
+    server.clone()
+}
+
+/// The fields of one imported line.
+@derive(Eq)
+pub struct ImportLine {
+    pub account_id: str
+    pub name: str
+    pub password: str
+}
+
+/// Splits `account--password` or `account--Name#TAG--password`.
+///
+/// The separator is the literal `--`, not a run of dashes, so a password that starts with one dash
+/// survives: `user---abc` is `user` and `-abc`. Every empty field is refused, so a password that
+/// starts with `--` fails to import instead of silently losing its dashes. Keep it that way:
+/// trimming dashes is how a password gets corrupted without anyone noticing.
+///
+/// The middle field must look like a Riot ID. Otherwise `user--pa--ss`, or a line in the old `---`
+/// form, would import another account with a cut password.
+pub fn parse_account_line(line: str) -> Option<ImportLine> {
+    let parts = line.split("--")
+    let (id, name, password) = match parts.len() {
+        2 => (parts[0].trim(), "", parts[1].trim())
+        3 => {
+            let middle = parts[1].trim()
+            if !middle.contains("#") || middle.starts_with("-") { return .None }
+            (parts[0].trim(), middle, parts[2].trim())
+        }
+        _ => return .None
+    }
+    if id.is_empty() || password.is_empty() { return .None }
+    .Some(ImportLine { account_id: id, name, password })
+}
+
+/// Orders accounts: highest tier first, then division I to IV, then most LP.
+@derive(Copy, Eq, Ord)
+pub struct RankKey { tier: u64, division: u64, lp: i64 }
+
+pub fn rank_sort_key(tier: str, division: str, lp: str) -> RankKey {
+    let tier_at = TIERS.len()
+    for i in 0..TIERS.len() { if std.text.eq_ignore_ascii_case(TIERS[i], tier) { tier_at = i; break } }
+    let division_at: u64 = match std.text.ascii_upper_str(division.trim()) {
+        "I" | "1" => 0
+        "II" | "2" => 1
+        "III" | "3" => 2
+        "IV" | "4" => 3
+        _ => 9
+    }
+    RankKey { tier: tier_at, division: division_at, lp: -(std.num.parse_i64(lp.trim()) ?? 0) }
+}
+
+pub fn sort_accounts(mut accounts: Vec<Account>) {
+    accounts.sort_by { a, b =>
+        rank_sort_key(a.tier, a.division, a.lp).cmp(rank_sort_key(b.tier, b.division, b.lp))
+    }
+}

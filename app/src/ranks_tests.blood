@@ -1,0 +1,169 @@
+namespace la
+
+const SCRIPT_URL: str = "https://c-lol-web.op.gg/build/_next/static/chunks/actions.js"
+const EPOCH_PLUS: u64 = 1_800_000_000_000
+
+fn bundle() -> str {
+    let a = std.text.repeat("a", 40)
+    let b = std.text.repeat("b", 40)
+    "x=createServerReference)(\"$b\",s.callServer,void 0,s.map,\"renewalStatus\"),y=(0,s.createServerReference)(\"$a\",s.callServer,void 0,s.map,\"renewal\")"
+}
+
+fn iso(ms: u64) -> str { std.time.format_rfc3339(std.time.Timestamp { ns: (ms * 1_000_000).to_i64() }) }
+
+/// A profile page last updated at `updated`, which may be renewed.
+fn league_html(updated: u64, lp: u64) -> str {
+    "<meta name=\"description\" content=\"P#T / Gold 1 ${lp}LP / 1Win\"><script src=\"$SCRIPT_URL\"></script><img src=\"profile_icons/profileIcon1.jpg\">{\"puuid\":\"own\",\"initUpdatedAt\":\"${iso(updated)}\",\"initRenewableAt\":\"${iso(updated)}\"}"
+}
+fn finished_at(ms: u64) -> str { "0:{\"a\":1}\n1:{\"status\":\"RENEWAL_FINISH\",\"lastUpdatedAt\":\"${iso(ms)}\"}\n" }
+
+fn tft_ok() -> Canned { Canned { request: "op.gg/tft/", body: "profile_icons/profileIcon1.jpg {\"entry\":{}}" } }
+fn player() -> Account { Account { account_id: "id", name: "P#T", server: "kr", region_display: "KR" } }
+
+/// Fetches with these answers, one hour after OP.GG last updated the profile.
+fn fetch_with(move answers: Vec<Canned>) -> (RankInfo, Vec<str>) needs { std.sys.Clock, std.sys.Clock.TestControl, Renewals } {
+    provide { Http.Script(move answers), Log.Null } {
+        let info = fetch_ranks(player(), .Manual)
+        (info, Script.seen())
+    }
+}
+
+fn hour_later() needs { std.sys.Clock.TestControl } { std.sys.Clock.Test.advance(std.time.seconds(1_800_000_000 + 3600)) }
+
+test "a renewal polls, then reads the new page" {
+    provide { std.sys.Clock.Test, Renewals.Live } {
+        hour_later()
+        let now = EPOCH_PLUS + 3_600_000
+        let (info, seen) = fetch_with([
+            Canned { request: "GET https://op.gg/lol/summoners/kr/P-T", body: league_html(EPOCH_PLUS, 10) }
+            Canned { request: "GET $SCRIPT_URL", body: bundle() }
+            Canned { request: "POST https://op.gg/lol/", body: "1:{\"status\":\"RENEWING\",\"delay\":10}\n" }
+            Canned { request: "POST https://op.gg/lol/", body: finished_at(now) }
+            Canned { request: "GET https://op.gg/lol/", body: league_html(now, 25) }
+            tft_ok()
+        ])
+        assert info.lp == "25"
+        let .Some(p) = info.provenance else { fail Fault.of(.Other) }
+        assert p.renewal_succeeded && p.freshness == .Fresh && p.error.is_none()
+        assert seen[2].ends_with("[{\"region\":\"kr\",\"puuid\":\"own\",\"isPremiumPrimary\":false}]")
+        assert seen[3].ends_with("[{\"region\":\"kr\",\"puuid\":\"own\"}]")
+    }
+}
+
+test "a finished renewal with the old page stays stale" {
+    provide { std.sys.Clock.Test, Renewals.Live } {
+        hour_later()
+        let (info, _) = fetch_with([
+            Canned { request: "op.gg/lol/", body: league_html(EPOCH_PLUS, 10) }
+            Canned { request: SCRIPT_URL, body: bundle() }
+            Canned { request: "POST", body: finished_at(EPOCH_PLUS + 3_600_000) }
+            Canned { request: "op.gg/lol/", body: league_html(EPOCH_PLUS, 10) }
+            tft_ok()
+        ])
+        let .Some(p) = info.provenance else { fail Fault.of(.Other) }
+        assert !p.renewal_succeeded && p.freshness == .Stale && p.error == .Some(.RenewalFailed)
+    }
+}
+
+test "a refused renewal keeps the standing, then pauses without blocking reads" {
+    provide { std.sys.Clock.Test, Renewals.Live } {
+        hour_later()
+        let (info, _) = fetch_with([
+            Canned { request: "op.gg/lol/", body: league_html(EPOCH_PLUS, 10) }
+            Canned { request: SCRIPT_URL, body: bundle() }
+            Canned { request: "POST", status: 429, retry_after: "120" }
+            tft_ok()
+        ])
+        let .Some(p) = info.provenance else { fail Fault.of(.Other) }
+        assert info.lp == "10" && p.renewal_attempted && p.error == .Some(.RateLimited) && Renewals.cooling()
+        let (next, _) = fetch_with([Canned { request: "op.gg/lol/", body: league_html(EPOCH_PLUS, 11) }, tft_ok()])
+        let .Some(q) = next.provenance else { fail Fault.of(.Other) }
+        assert next.lp == "11" && !q.renewal_attempted && q.error == .Some(.RateLimited)
+    }
+}
+
+test "a recent page is not renewed" {
+    provide { std.sys.Clock.Test, Renewals.Live } {
+        hour_later()
+        let (info, _) = fetch_with([Canned { request: "op.gg/lol/", body: league_html(EPOCH_PLUS + 3_590_000, 10) }, tft_ok()])
+        let .Some(p) = info.provenance else { fail Fault.of(.Other) }
+        assert !p.renewal_attempted && p.fresh_until.is_some()
+    }
+}
+
+test "failing to find the actions is not an attempt, and is remembered for a minute" {
+    provide { std.sys.Clock.Test, Renewals.Live } {
+        hour_later()
+        let page = Canned { request: "op.gg/lol/", body: league_html(EPOCH_PLUS, 10) }
+        let (info, _) = fetch_with([page.clone(), Canned { request: SCRIPT_URL, body: "nothing" }, tft_ok()])
+        let .Some(p) = info.provenance else { fail Fault.of(.Other) }
+        assert !p.renewal_attempted && p.error == .Some(.ParsingFailed)
+        let _ = fetch_with([page.clone(), tft_ok()])
+        assert Renewals.admit("https://op.gg/lol/summoners/kr/P-T")
+    }
+}
+
+test "a Riot ID is missing only when both pages say so" {
+    let cases: Vec<(u64, u64, Option<bool>)> = [
+        (404, 404, .Some(true)), (403, 404, .None), (404, 429, .None), (503, 503, .None)
+        (404, 200, .Some(false)), (200, 404, .Some(false)), (200, 200, .Some(false))
+    ]
+    for (lol, tft, expected) in cases {
+        provide { std.sys.Clock.Test, Renewals.Live } {
+            let body = "<meta name=\"description\" content=\"Player / Lv. 83\"><img src=\"profile_icons/profileIcon6.jpg\">{\"entry\":{}}"
+            let (info, _) = fetch_with([Canned { request: "/lol/", status: lol, body: body.clone() }, Canned { request: "/tft/", status: tft, body }])
+            assert info.riot_id_not_found == expected
+        }
+    }
+}
+
+test "an account without a Riot ID is not looked up" {
+    provide { std.sys.Clock.Test, Renewals.Live, Http.Script([]), Log.Null } {
+        assert fetch_ranks(Account { name: "  ", ..player() }, .Manual) == RankInfo.unranked()
+    }
+}
+
+test "attempts, cooldowns and remembered actions have limits" {
+    provide { std.sys.Clock.Test, Renewals.Live } {
+        assert Renewals.admit("a") && !Renewals.admit("a") && Renewals.admit("b")
+        std.sys.Clock.Test.advance(std.time.seconds(61))
+        assert Renewals.admit("a")
+        assert cooldown_ms(.None) == 60_000 && cooldown_ms(.Some(0)) == 1_000 && cooldown_ms(.Some(120)) == 120_000
+        assert cooldown_ms(.Some(std.u64.MAX)) == 900_000
+        assert Renewals.enter() && Renewals.enter() && !Renewals.enter()
+        Renewals.leave()
+        assert Renewals.enter()
+        let found = KnownActions { build: "b", script: "s", actions: .Some(Actions { renewal: "r", status: "t" }) }
+        Renewals.keep(found, 7)
+        let (none, seen) = Renewals.known("b", ["s"])
+        assert none.is_none()
+        Renewals.keep(found, seen)
+        let (some, _) = Renewals.known("b", ["s"])
+        let (moved, _) = Renewals.known("b", ["other"])
+        assert some.is_some() && moved.is_none()
+        Renewals.forget("older")
+        let (kept, _) = Renewals.known("b", ["s"])
+        assert kept.is_some()
+        Renewals.forget("t")
+        let (gone, _) = Renewals.known("b", ["s"])
+        assert gone.is_none()
+    }
+}
+
+test "Retry-After is a number or a date" {
+    assert retry_after("120", 0) == .Some(120)
+    assert retry_after("Thu, 01 Jan 1970 00:02:00 GMT", 30_000) == .Some(90)
+    assert retry_after("Thu, 01 Jan 1970 00:00:01 GMT", 30_000) == .Some(1)
+    assert retry_after("soon", 0) == .None
+}
+
+test "the captured scripts and answers of OP.GG are understood" {
+    provide { std.sys.Host } {
+        let .Some(actions) = Actions.parse(fixture("opgg-actions.js")?) else { fail Fault.of(.Other) }
+        assert actions.status == "400c02bdfd8c90756a329b312a7455e73880ad43ec"
+        assert actions.renewal == "405a04669583947dc03eb8c7f367adf28c8f714e86"
+        assert parse_answer(fixture("opgg-renewal-finish.txt")?)? is .Finished { .. }
+        assert (try parse_answer("1:{\"status\":\"TOO_MANY_RENEWALS\"}")).err() == .Some(RenewalFault { error: .RateLimited })
+        assert (try parse_answer("hello")).err() == .Some(RenewalFault { error: .ParsingFailed })
+    }
+}

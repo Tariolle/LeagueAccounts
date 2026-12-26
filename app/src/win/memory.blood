@@ -1,0 +1,102 @@
+/// Native memory for the Win32 calls that keep or return pointers inside structures.
+///
+/// Blood never hands out the address of its own buffers, so a structure that holds a pointer to a
+/// string is built in a `Pad`: zeroed memory from Windows, freed (and wiped) in one go.
+namespace la.win
+
+pub shareable extern service Mem {
+    fn alloc(flags: u32, size: u64) -> u64 = "LocalAlloc";
+    fn free(block: u64) -> u64 = "LocalFree";
+    fn copy_in(target: u64, source: [u8]) = "RtlMoveMemory";
+    fn copy_out(@ptr mut target: [u8], source: u64, size: u64) = "RtlMoveMemory";
+    fn last_error() -> u32 = "GetLastError";
+}
+
+/// A Win32 call that failed, with its `GetLastError` code. Codes hold no user data.
+@derive(Copy, Eq, Show)
+pub struct WinError { pub code: u32 }
+
+const ZEROED: u32 = 0x40
+
+/// Zeroed native memory, handed out front to back.
+pub linear struct Pad {
+    priv base: u64
+    priv size: u64
+    priv used: u64
+}
+
+pub fn Pad.new(size: u64) -> Pad needs { Mem } {
+    let base = Mem.alloc(ZEROED, size)
+    assert base != 0
+    Pad { base, size, used: 0 }
+}
+
+/// Reserves `size` bytes, aligned to 8, and returns their address.
+pub fn Pad.reserve(mut p: Pad, size: u64) -> u64 {
+    let start = (p.used + 7) / 8 * 8
+    assert start + size <= p.size
+    p.used = start + size
+    p.base + start
+}
+
+pub fn Pad.bytes(mut p: Pad, data: [u8]) -> u64 needs { Mem } {
+    let at = p.reserve(data.len() + 2)
+    if data.len() > 0 { Mem.copy_in(at, data) }
+    at
+}
+
+/// `text` as NUL-terminated UTF-16.
+pub fn Pad.wide(mut p: Pad, text: str) -> u64 needs { Mem } {
+    let raw = std.bytes.Bytes.new()
+    for unit in std.utf16.utf8_to_utf16(text) { raw.push_u16_le(unit) }
+    p.bytes(raw)
+}
+
+pub fn Pad.put_u32(mut _p: Pad, at: u64, value: u32) needs { Mem } {
+    let raw = std.bytes.Bytes.new()
+    raw.push_u32_le(value)
+    Mem.copy_in(at, raw)
+}
+
+pub fn Pad.put_u64(mut _p: Pad, at: u64, value: u64) needs { Mem } {
+    let raw = std.bytes.Bytes.new()
+    raw.push_u64_le(value)
+    Mem.copy_in(at, raw)
+}
+
+/// Wipes and frees the memory: it may have held a password.
+pub fn Pad.close(move p: Pad) needs { Mem } {
+    let Pad { base, size, used: _ } = p
+    let zeros: Vec<u8> = Vec.filled(size, 0)
+    Mem.copy_in(base, zeros)
+    let _ = Mem.free(base)
+}
+
+/// Copies `size` bytes Windows wrote at `at`.
+pub fn read_bytes(at: u64, size: u64) -> Vec<u8> needs { Mem } {
+    let out: Vec<u8> = Vec.filled(size, 0)
+    if size > 0 { Mem.copy_out(mut out, at, size) }
+    out
+}
+
+pub fn read_u32(at: u64) -> u32 needs { Mem } {
+    let b = read_bytes(at, 4)
+    b[0].to_u32() | b[1].to_u32() << 8 | b[2].to_u32() << 16 | b[3].to_u32() << 24
+}
+
+pub fn read_u64(at: u64) -> u64 needs { Mem } {
+    read_u32(at).to_u64() | read_u32(at + 4).to_u64() << 32
+}
+
+/// The NUL-terminated UTF-16 text at `at`, at most `limit` units.
+pub fn read_wide(at: u64, limit: u64) -> str needs { Mem } {
+    let units: Vec<u16> = []
+    if at == 0 { return "" }
+    for i in 0..limit {
+        let b = read_bytes(at + i * 2, 2)
+        let unit = b[0].to_u16() | b[1].to_u16() << 8
+        if unit == 0 { break }
+        units.push(unit)
+    }
+    std.utf16.utf16_to_utf8_lossy(units)
+}

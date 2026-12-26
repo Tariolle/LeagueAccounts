@@ -1,0 +1,69 @@
+name: Blood
+
+# Tests and builds the app on Windows, then opens it with made-up accounts.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: blood-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # `check` is a required status, so it always reports.
+  check:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Install Blood
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/install-blood.ps1
+      - name: Build and test
+        shell: pwsh
+        run: ./scripts/build.ps1 -Test
+      # The two scripts that run inside Riot's own clients.
+      - name: Test the clients' scripts
+        shell: pwsh
+        run: |
+          npm ci
+          npm test | Tee-Object -Variable lines
+          if ($LASTEXITCODE) {
+            $why = ($lines | Select-String '^\s*(not ok|error:|expected:|actual:|\+ |- )' | Select-Object -First 25) -join '%0A'
+            "::error title=scripts::$why"
+            exit 1
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LeagueAccounts-blood
+          path: LeagueAccounts.exe
+
+  open:
+    needs: check
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        show: ['', '-Panel', '-SignIn']
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: LeagueAccounts-blood
+          path: exe
+      - name: Picture
+        shell: pwsh
+        run: ./tests/picture.ps1 -Exe exe/LeagueAccounts.exe ${{ matrix.show }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: picture${{ matrix.show }}
+          path: picture.png

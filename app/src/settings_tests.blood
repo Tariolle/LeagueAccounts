@@ -1,0 +1,24 @@
+namespace la
+
+test "settings from the Rust version are read" {
+    provide { std.sys.MemFs, Log.Null } {
+        std.sys.write_text("s.json", "{\"autoRefresh\":false,\"intervalMinutes\":2,\"loginMethod\":\"previous\",\"checkUpdates\":false,\"uiScale\":900,\"clientPlugin\":{\"plugins\":\"C:/p\",\"token\":\"t\"},\"lastFullRefresh\":7}")?
+        let s = Settings.load("s.json")
+        assert !s.auto_refresh
+        assert s.interval_minutes == 5
+        assert s.login_method == .Previous
+        assert !s.auto_update
+        assert s.ui_scale == 200
+        assert s.client_plugin == .Some(ClientPlugin { plugins: "C:/p", token: "t" })
+        s.save("s.json")?
+        assert Settings.load("s.json") == s
+    }
+}
+
+test "missing or damaged settings give the defaults" {
+    provide { std.sys.MemFs } {
+        assert Settings.load("none.json") == Settings {}
+        std.sys.write_text("bad.json", "{")?
+        assert Settings.load("bad.json") == Settings {}
+    }
+}

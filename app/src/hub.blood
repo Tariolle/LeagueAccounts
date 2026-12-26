@@ -1,0 +1,167 @@
+/// What the window and the background work share. The window never waits for a file, the network
+/// or Windows' credential store: it hands out a `Job` and later hears `News`.
+namespace la
+
+pub enum Job {
+    Load
+    Refresh { mode: RefreshMode }
+    /// A few accounts, after adding or renaming them.
+    RefreshSome { keys: Vec<AccountKey> }
+    Add { account: Account }
+    AddMany { text: str, server: str, locale: str }
+    Edit { key: AccountKey, changes: AccountChanges }
+    Delete { key: AccountKey }
+    CopyPassword { key: AccountKey }
+    ReadSettings { open: bool }
+    SaveSettings { settings: Settings, startup: bool, lang: Lang }
+    SaveLanguage { lang: Lang }
+    Import { path: str }
+    Export { path: str }
+    /// `asked`: from Settings, so say when it fails.
+    CheckUpdate { asked: bool }
+    InstallUpdate
+    RestartUpdate { minimized: bool }
+    CheckLeague { key: AccountKey, launch_banned: bool }
+    Login { request: LoginRequest }
+    EnableButton { window: u64 }
+    RemoveButton { window: u64 }
+    /// The offer of the button was declined, and isn't made again.
+    DeclineButton
+    CatchUp
+    WhoPlays
+    RememberSignIn { key: AccountKey, info: SignInInfo }
+    /// The window is open: this version works.
+    Opened
+}
+
+pub enum News {
+    Accounts { list: Vec<Account>, failed: bool, first: bool }
+    Changed { account: Account }
+    Pending { keys: Vec<AccountKey> }
+    RefreshStarted { total: u64 }
+    Ranked { account: Account }
+    /// `error` is empty when the ranks were saved. `full`: every account.
+    Refreshed { error: str, full: bool }
+    /// When the next refresh is due may have changed.
+    Schedule { settings: Settings }
+    Added { account: Account }
+    AddedMany { added: u64, left: str, skipped: u64 }
+    Edited { account: Account }
+    Deleted { key: AccountKey }
+    /// A form's work failed; `title` is the text when `code` says nothing useful.
+    FormFailed { title: str, code: str }
+    PasswordCopied
+    Settings { settings: Settings, startup: bool, riot_found: bool, open: bool }
+    SettingsSaved { settings: Settings, startup: bool, lang: Lang }
+    LanguageSaved { settings: Settings, lang: Lang }
+    Imported { added: u64, skipped: u64 }
+    Exported
+    Update { status: la.view.UpdateView, asked: bool }
+    /// Close, then start the new version.
+    Restart { minimized: bool }
+    /// `ask`: a game that isn't surely this account's is open.
+    LeagueChecked { key: AccountKey, ask: bool, in_game: bool, launch_banned: bool }
+    LoginStep { step: la.view.Step }
+    LoginUpdate { progress: Option<UpdateProgress> }
+    /// `code` says why, without an `outcome`.
+    LoginEnded { outcome: Option<LoginOutcome>, code: str, ban: Option<Ban> }
+    /// The button in the League client. `change`: it was just turned on (or off), and how that went.
+    /// `offer`: the app has just started.
+    Button { status: la.view.PluginStatus, change: Option<(bool, ButtonChange)>, offer: bool }
+    /// The League client's "Quit?" dialog came, moved or went. `near`: a client is open.
+    QuitDialog { near: bool, dialog: Option<QuitDialog> }
+    /// Who is signed in to the client, empty when that isn't known.
+    Playing { name: str }
+    /// An account was picked in the League client.
+    SwitchTo { key: AccountKey }
+    /// Something failed outside of a form.
+    Failed { title: str, code: str }
+}
+
+pub struct Core {
+    pub accounts: Accounts
+    pub settings: Settings
+    /// Where the settings are saved, and where this program is.
+    pub settings_path: str
+    pub program: str
+    /// Every rank is being read.
+    pub refreshing: bool = false
+    pub update: la.view.UpdateView = la.view.UpdateView {}
+    /// The program of the version on offer.
+    pub download: Option<Download> = .None
+    /// An update is being looked for or installed.
+    pub updating: bool = false
+    /// When to look for one again, on the clock that never goes back.
+    pub check_at: u64 = 0
+    /// When the button in the League client last asked something, on the same clock. 0: never.
+    pub button_seen: u64 = 0
+    /// Clients that were open before the button worked, and when to look at them again.
+    pub catch_up: Option<(Vec<u32>, u64)> = .None
+    /// Who the client said is signed in, and whether it is being asked.
+    pub player: str = ""
+    pub asking_player: bool = false
+    /// The password last copied, until it is wiped.
+    pub copied: Option<(str, u64)> = .None
+}
+
+/// Passes jobs and news between the window and the work.
+pub shareable service Hub {
+    fn ask(job: Job);
+    /// Waits for a job. `.None` when the app closes.
+    fn next_job() -> Option<Job>;
+    /// Tells the window something, and wakes it.
+    fn tell(news: News);
+    fn hear() -> Option<News>;
+    /// Says which window to wake.
+    fn window_is(window: u64);
+    /// The app closes: no more jobs, and nothing waits any longer.
+    fn stop();
+    fn stopping() -> bool;
+    /// Waits `ms`. False when the app closes, which ends the wait at once.
+    fn rest(ms: u64) -> bool;
+    /// False when a login is already running.
+    fn begin_login() -> bool;
+    fn end_login();
+    fn login_running() -> bool;
+    fn cancel_login();
+    /// The running login must stop, also because the app closes.
+    fn login_cancelled() -> bool;
+}
+
+const LOGIN_NONE: u64 = 0
+const LOGIN_RUNS: u64 = 1
+const LOGIN_STOPS: u64 = 2
+
+pub layer Hub.Windows: Hub needs { la.win.User } {
+    let jobs: std.sync.Channel<Job> = std.sync.Channel.unbounded<Job>()
+    let news_: std.sync.Channel<News> = std.sync.Channel.unbounded<News>()
+    let closing: std.sync.WaitFlag = std.sync.WaitFlag.new()
+    let window_: Atomic<u64> = Atomic.new<u64>(0)
+    let login_: Atomic<u64> = Atomic.new<u64>(LOGIN_NONE)
+    defer end_hub(move jobs, move news_, move closing)
+    fn ask(job: Job) { let _ = jobs.send(job.clone()) }
+    fn next_job() -> Option<Job> { take_job(jobs) }
+    fn tell(news: News) { let _ = news_.send(news.clone()); la.win.wake(window_.load(.Acquire)) }
+    fn hear() -> Option<News> { news_.try_recv().ok() }
+    fn window_is(window: u64) { window_.store(window, .Release) }
+    fn stop() { stop_hub(jobs, closing) }
+    fn stopping() -> bool { closing.is_set() }
+    fn rest(ms: u64) -> bool { !closing.wait_timeout(ms * 1_000_000) }
+    fn begin_login() -> bool { swap_login(login_, LOGIN_NONE, LOGIN_RUNS) }
+    fn end_login() { login_.store(LOGIN_NONE, .Release) }
+    fn login_running() -> bool { login_.load(.Acquire) != LOGIN_NONE }
+    fn cancel_login() { let _ = swap_login(login_, LOGIN_RUNS, LOGIN_STOPS) }
+    fn login_cancelled() -> bool { login_.load(.Acquire) == LOGIN_STOPS || closing.is_set() }
+}
+
+priv fn end_hub(move jobs: std.sync.Channel<Job>, move news: std.sync.Channel<News>, move closing: std.sync.WaitFlag) {
+    std.sync.Channel.release(move jobs)
+    std.sync.Channel.release(move news)
+    std.sync.WaitFlag.close(move closing)
+}
+
+priv fn swap_login(login: Atomic<u64>, from: u64, to: u64) -> bool { let (_, won) = login.compare_exchange(from, to, .AcqRel, .Acquire); won }
+
+priv fn take_job(jobs: std.sync.Channel<Job>) -> Option<Job> { let next: Option<Job> = try jobs.recv(); next }
+
+priv fn stop_hub(jobs: std.sync.Channel<Job>, closing: std.sync.WaitFlag) { closing.notify_all(); std.sync.Channel.close(jobs) }

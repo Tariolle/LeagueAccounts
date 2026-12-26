@@ -1,0 +1,91 @@
+/// The Win32 calls about windows, the notification area, the clipboard and the registry.
+namespace la.win
+
+@repr(C) @derive(Copy, Eq)
+pub struct Rect { pub left: i32 = 0, pub top: i32 = 0, pub right: i32 = 0, pub bottom: i32 = 0 }
+pub fn Rect.w(r: Rect) -> i32 { r.right - r.left }
+pub fn Rect.h(r: Rect) -> i32 { r.bottom - r.top }
+
+@repr(C) @derive(Copy, Eq)
+pub struct Point { pub x: i32 = 0, pub y: i32 = 0 }
+
+/// Names the C signature of `window_proc`.
+@repr(C)
+pub struct WindowProc { priv tag: u8 }
+
+/// Pointers and handles are plain numbers here; a structure with pointers in it is built in a `Pad`.
+pub shareable extern service User {
+    @c_symbol("la_window_proc")
+    fn window_proc_sym() -> std.ffi.CFn<WindowProc>;
+    fn set_proc(window: u64, index: i32, proc: std.ffi.CFn<WindowProc>) -> u64 = "SetWindowLongPtrW";
+    fn call_proc(proc: u64, window: u64, message: u32, w: u64, l: u64) -> u64 = "CallWindowProcW";
+    fn default_proc(window: u64, message: u32, w: u64, l: u64) -> u64 = "DefWindowProcW";
+    fn send(window: u64, message: u32, w: u64, l: u64) -> u64 = "SendMessageW";
+    fn send_within(window: u64, message: u32, w: u64, l: u64, flags: u32, ms: u32, result: u64) -> u64 = "SendMessageTimeoutW";
+    fn post(window: u64, message: u32, w: u64, l: u64) -> i32 = "PostMessageW";
+    fn register_message(name: u64) -> u32 = "RegisterWindowMessageW";
+    fn set_prop(window: u64, key: u64, value: u64) -> i32 = "SetPropW";
+    fn prop(window: u64, key: u64) -> u64 = "GetPropW";
+    fn find(class: u64, title: u64) -> u64 = "FindWindowW";
+    fn find_in(parent: u64, after: u64, class: u64, title: u64) -> u64 = "FindWindowExW";
+    fn window_thread(window: u64, mut process: u32) -> u32 = "GetWindowThreadProcessId";
+    fn show(window: u64, how: i32) -> i32 = "ShowWindow";
+    fn place(window: u64, after: u64, x: i32, y: i32, w: i32, h: i32, flags: u32) -> i32 = "SetWindowPos";
+    fn window_rect(window: u64, mut rect: Rect) -> i32 = "GetWindowRect";
+    fn rect_in(mut target: Rect, source: u64, size: u64) = "RtlMoveMemory";
+    fn rect_out(target: u64, source: Rect, size: u64) = "RtlMoveMemory";
+    fn is_zoomed(window: u64) -> i32 = "IsZoomed";
+    fn is_iconic(window: u64) -> i32 = "IsIconic";
+    fn is_visible(window: u64) -> i32 = "IsWindowVisible";
+    fn is_window(window: u64) -> i32 = "IsWindow";
+    fn dpi(window: u64) -> u32 = "GetDpiForWindow";
+    fn metric(index: i32, dpi: u32) -> i32 = "GetSystemMetricsForDpi";
+    fn monitor(window: u64, flags: u32) -> u64 = "MonitorFromWindow";
+    fn monitor_info(monitor: u64, info: u64) -> i32 = "GetMonitorInfoW";
+    fn foreground() -> u64 = "GetForegroundWindow";
+    fn set_foreground(window: u64) -> i32 = "SetForegroundWindow";
+    fn allow_foreground(process: u32) -> i32 = "AllowSetForegroundWindow";
+    fn cursor_at(mut point: Point) -> i32 = "GetCursorPos";
+    fn load_icon(module: u64, name: u64, kind: u32, w: i32, h: i32, flags: u32) -> u64 = "LoadImageW";
+    fn module(name: u64) -> u64 = "GetModuleHandleW";
+    fn menu() -> u64 = "CreatePopupMenu";
+    fn menu_add(menu: u64, flags: u32, id: u64, text: u64) -> i32 = "AppendMenuW";
+    fn menu_pick(menu: u64, flags: u32, x: i32, y: i32, reserved: i32, window: u64, area: u64) -> i32 = "TrackPopupMenu";
+    fn menu_drop(menu: u64) -> i32 = "DestroyMenu";
+    fn tray(action: u32, data: u64) -> i32 = "Shell_NotifyIconW";
+    fn dwm_set(window: u64, attribute: u32, value: u64, size: u32) -> i32 = "DwmSetWindowAttribute";
+    fn open(window: u64, verb: u64, file: u64, args: u64, folder: u64, show: i32) -> u64 = "ShellExecuteW";
+    fn clip_open(window: u64) -> i32 = "OpenClipboard";
+    fn clip_close() -> i32 = "CloseClipboard";
+    fn clip_empty() -> i32 = "EmptyClipboard";
+    fn clip_set(format: u32, block: u64) -> u64 = "SetClipboardData";
+    fn clip_get(format: u32) -> u64 = "GetClipboardData";
+    fn clip_format(name: u64) -> u32 = "RegisterClipboardFormatW";
+    fn global_alloc(flags: u32, size: u64) -> u64 = "GlobalAlloc";
+    fn global_free(block: u64) -> u64 = "GlobalFree";
+    fn global_lock(block: u64) -> u64 = "GlobalLock";
+    fn global_unlock(block: u64) -> i32 = "GlobalUnlock";
+    fn global_size(block: u64) -> u64 = "GlobalSize";
+    fn mutex(security: u64, owned: i32, name: u64) -> u64 = "CreateMutexW";
+    fn close(handle: u64) -> i32 = "CloseHandle";
+    fn sleep(ms: u32) = "Sleep";
+    fn languages(name: u64, size: i32) -> i32 = "GetUserDefaultLocaleName";
+    fn time_zone(info: u64) -> u32 = "GetTimeZoneInformation";
+    fn parameter(action: u32, param: u32, mut value: i32, change: u32) -> i32 = "SystemParametersInfoW";
+    fn find_resource(module: u64, name: u64, kind: u64) -> u64 = "FindResourceW";
+    fn load_resource(module: u64, resource: u64) -> u64 = "LoadResource";
+    fn lock_resource(data: u64) -> u64 = "LockResource";
+    fn reg_open(root: u64, path: u64, options: u32, access: u32, mut key: u64) -> i32 = "RegOpenKeyExW";
+    fn reg_create(root: u64, path: u64, reserved: u32, class: u64, options: u32, access: u32, security: u64, mut key: u64, disposition: u64) -> i32 = "RegCreateKeyExW";
+    fn reg_get(key: u64, name: u64, reserved: u64, mut kind: u32, data: u64, mut size: u32) -> i32 = "RegQueryValueExW";
+    fn reg_set(key: u64, name: u64, reserved: u32, kind: u32, data: u64, size: u32) -> i32 = "RegSetValueExW";
+    fn reg_delete(key: u64, name: u64) -> i32 = "RegDeleteValueW";
+    fn reg_close(key: u64) -> i32 = "RegCloseKey";
+}
+
+/// Writing files into another program, to build this one.
+pub extern service Stamp {
+    fn begin(program: u64, clear: i32) -> u64 = "BeginUpdateResourceW";
+    fn put(update: u64, kind: u64, number: u64, language: u32, data: u64, size: u32) -> i32 = "UpdateResourceW";
+    fn end(update: u64, discard: i32) -> i32 = "EndUpdateResourceW";
+}

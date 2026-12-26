@@ -19,14 +19,13 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      # Node from mise.toml. No caches in the release job, so nothing restored
-      # from another workflow can reach the published executable.
-      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
-        with:
-          install_args: node
-          cache: false
-      - name: Install stable Rust
-        run: rustup toolchain install stable --profile minimal
+      # No caches in the release job, so nothing restored from another workflow can reach the
+      # published executable.
+      - name: Install Blood
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/install-blood.ps1
       - name: Check the tag and version files
         shell: bash
         run: |
@@ -41,24 +40,18 @@ jobs:
               exit 1
             fi
           }
-          check package.json "$(node -p "require('./package.json').version")"
-          check src-tauri/tauri.conf.json "$(node -p "require('./src-tauri/tauri.conf.json').version")"
-          check Cargo.toml "$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
-          check src-tauri/Cargo.toml "$(sed -n 's/^version = "\(.*\)"/\1/p' src-tauri/Cargo.toml | head -1)"
-      - name: Install frontend dependencies
-        run: npm ci
-      - name: Unit and regression tests
-        run: cargo +stable test --locked --workspace --all-targets
-      # Builds the UI first (beforeBuildCommand), then the portable executable.
-      - name: Release build
-        run: npx tauri build --no-bundle
+          check app/package.blood "$(sed -n 's/^ *version: "\(.*\)"/\1/p' app/package.blood | head -1)"
+          check app/src/base.blood "$(sed -n 's/^pub const VERSION: str = "\(.*\)"/\1/p' app/src/base.blood)"
+      - name: Build and test
+        shell: pwsh
+        run: ./scripts/build.ps1 -Test
       - name: Create a draft release
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "$GITHUB_REF_NAME" --draft --verify-tag --generate-notes \
-            --title "$GITHUB_REF_NAME" target/release/LeagueAccounts.exe
+            --title "$GITHUB_REF_NAME" LeagueAccounts.exe
       # Apps install an update only if it matches the SHA-256 digest GitHub
       # reports for the asset.
       - name: Check GitHub's digest of the uploaded executable
@@ -66,7 +59,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          expected="sha256:$(sha256sum target/release/LeagueAccounts.exe | cut -d' ' -f1)"
+          expected="sha256:$(sha256sum LeagueAccounts.exe | cut -d' ' -f1)"
           actual=$(gh api "repos/$GITHUB_REPOSITORY/releases" --jq \
             ".[] | select(.tag_name == \"$GITHUB_REF_NAME\") | .assets[] | select(.name == \"LeagueAccounts.exe\") | .digest")
           if [ "$actual" != "$expected" ]; then

@@ -2,61 +2,59 @@
 
 ## Building from source
 
-Requirements: [Rust](https://rustup.rs) (MSVC toolchain), [Node.js](https://nodejs.org) 22+, and the Visual Studio C++ Build Tools.
+The app is written in [Blood](https://github.com/anomalyco/blood), a language that is still in development, and follows its latest version. A new release of it can break the build: `app/src/` or the patches in `app/patches/` then need an update. You also need the Visual Studio C++ Build Tools, Python 3 and Git.
 
-With [mise](https://mise.jdx.dev), `mise install` sets up Node and Rust at the
-versions CI uses, and `mise tasks` lists shortcuts for the commands below
-(`mise run dev`, `mise run test`, `mise run lint`, ...).
-
-`rust-toolchain.toml` pins the MSVC toolchain. A GNU toolchain also compiles,
-but it links `WebView2Loader.dll` dynamically: that exe only starts next to the
-DLL the build leaves in `target/release`. MSVC links the loader statically, so
-the exe is portable on its own.
-
-```bash
-npm install
-npx tauri dev                # run with hot reload
-npx tauri build --no-bundle  # build target/release/LeagueAccounts.exe
+```powershell
+./scripts/build.ps1         # builds LeagueAccounts.exe
+./scripts/build.ps1 -Test   # and runs the tests
+./scripts/build.ps1 -Dev    # builds LeagueAccounts-dev.exe, with made-up accounts
 ```
 
 To use a local build, close the app and replace the `LeagueAccounts.exe` you
 run, keeping the previous exe beside it as `LeagueAccounts.exe.bak-YYYYMMDD`.
 Account data lives in `%APPDATA%\LeagueAccounts` and is untouched.
 
-| Folder | Contents |
+`LeagueAccounts-dev.exe` is for looking at the interface: sign-ins, ranks and updates are simulated, and it reads no account, password or Riot program. What is changed in it is forgotten when it closes.
+
+| Place | Contents |
 |---|---|
-| `src/` | Rust core: storage, Credential Manager, OP.GG parsing, Riot Client integration, auto-type |
-| `src-tauri/` | Tauri shell: commands, auto refresh scheduler, settings, automatic updates |
-| `ui/` | Web interface (TypeScript + CSS); translations live in `ui/src/i18n.ts` |
+| `app/src/` | Accounts, OP.GG, ranks, Riot login, updates, the button inside the client. Tests are in `*_tests.blood`, or under the code they check |
+| `app/src/view/` | The interface: `state.blood` holds what is shown and what each action does, the others draw it |
+| `app/src/win/` | Everything that calls Windows |
+| `app/src/tools/` | Packing files into the program, drawing screens to pictures, and the app with made-up accounts |
+| `app/assets/` | Texts, pictures, fonts, and the two scripts that run inside Riot's clients |
+| `app/patches/` | A change to Blood's interface package |
 
-## Browser preview
+`scripts/blood-workspace.py` lays the app and its packages out in one work folder, because Blood refuses the C files of a downloaded interface package on Windows. It also applies `app/patches/ui.patch`: without it the whole window is drawn again for each change, which takes about a quarter of a processor core on a computer without a graphics card while the refresh countdown shows. The patch also shows a hand over what can be clicked, passes on right clicks, and draws right-to-left text (such as Arabic and Hebrew) in the right order, which the package does not do on Windows. `app/patches/pictures.patch` lets the app notice that the graphics card was reset, so that it loads its pictures again. When Blood or that package is updated, check whether all of this is still needed.
 
-`npm run dev` serves the interface at **http://localhost:1420** with 11 synthetic accounts (one per rank from Iron to Challenger, plus Unranked, in LoL and TFT). A **DEV DATA** badge marks the preview. Login, refresh, edits and settings are simulated in memory: no real accounts, credentials, files or Riot Client connections are used. **Reset demo** restores the sample data.
+Version 3 was written in Rust and TypeScript; its last commit is `f9a6178`.
 
-`?scene=` opens a specific screen: `tft`, `list`, `settings`, `add`, `menu`, `login`, `update` (update offered at launch), `update-manual` (one the app can't install), `restart` (update installed, ready to restart) and `loading` (holds the startup screen).
+## Screens without Windows
+
+`blood run la.tools.shot.main -- app/assets out main settings panel-list` draws screens with made-up accounts into `out/`, on Linux too. The scenes are listed in `app/src/tools/shot.blood`. The pictures in `docs/screenshots/` come from there, except the animation, which shows version 3.
+
+## The button inside the client
+
+`app/assets/client_plugin.js` is the optional plugin for the League client. The app writes it to Pengu Loader's plugins folder with a token, and serves it on `127.0.0.1` (`app/src/client_plugin.blood`): names and ranks out, the picked account in. Passwords must never go through it. `wheel.js` beside it is copied into the plugin, so it cannot import anything. With the core that the app brings, it also draws the client's starting screen (`app/assets/intro.js`).
+
+`app/assets/pengu/core.dll` loads that plugin. It is the signed library that Rose ships, made from Pengu Loader 1.1.6 and pinned by its SHA-256 in `app/src/pengu.blood`. Rose does not publish the source of its changes. The app copies it to `Program Files\LeagueAccounts Client Button` and registers it the way Pengu Loader does, in an elevated run of itself that does only this. When the client starts, the library reads `%LOCALAPPDATA%\Rose\config.ini`: the app sets `disabled=0` when it starts and `disabled=1` when it closes, without elevation. Never empty `loaderpath` there while the library is registered: it then tries to delete itself, and League cannot start without it. It works only with clients built on Chromium 108 (`libcef.dll`); after a client engine update, both the library and the expected version need a change. Never hide it from Riot or Vanguard.
 
 ## Translations
 
-Every dictionary lives in `ui/src/i18n.ts`. English (`en`) is the reference:
-`MessageKey` is derived from it, and each other dictionary is typed `Dict`, so
-a missing, misspelled or extra key fails `tsc` instead of showing a raw key at
-runtime.
+Every language is a file in `app/assets/lang/`. English (`en.json`) is the reference: a text
+missing elsewhere is shown in English.
 
 To add a language:
 
-1. Copy the `en` object to `const <lang>: Dict = { … }` and translate every
-   value. Keep the `{placeholders}` exactly as they are.
-2. Add it to `LANGUAGES`, to `DICTS`, and to `HTML_LANG` (a real BCP-47 tag —
-   `zh-TW`, not `zhTw`).
-3. Run `npx tsc --noEmit`.
+1. Copy `en.json` and translate every value. Keep the `{placeholders}` exactly as they are.
+2. Add it to `Lang` and `LANGUAGES` in `app/src/words.blood`, with the Windows languages that
+   should pick it.
 
-Chinese also needs the fallback glyphs: `node scripts/cjk-font.mjs` regenerates
-the bundled subsets from the characters the interface can render. Run it after
-changing any string.
+Chinese also needs its characters in the fonts: `python app/scripts/chinese-fonts.py FOLDER`
+cuts them out of the whole fonts. Run it after changing any text.
 
-Chinese needs two entries: `zh` (`zh-CN`) and `zhTw` (`zh-TW`). The browser
-language is matched in `fromBrowser`, where `zh-HK`/`zh-MO`/`zh-Hant` map to
-Traditional.
+Chinese has two files: `zh` (`zh-CN`) and `zhTw` (`zh-TW`). `zh-HK`, `zh-MO` and `zh-Hant`
+read Traditional.
 
 ### Terminology
 
@@ -77,10 +75,8 @@ Agreed wording, so the same concept reads the same everywhere:
 
 ### Localization platform
 
-Not integrated, deliberately: no Crowdin, Weblate or Transifex configuration
-exists. Those platforms sync against one file per language, so adding one later
-means splitting the dictionaries back out and writing the tool's config — worth
-doing only if translations are actually delegated.
+Not integrated: no Crowdin, Weblate or Transifex configuration exists. There is one file per
+language, which is what those platforms work with.
 
 Weblate is the first choice when that happens: open-source projects can be
 hosted free on `libre.weblate.org`, and its translations land as ordinary Git
@@ -90,26 +86,19 @@ commits, which matches how this repository already works.
 
 | Command | Covers |
 |---|---|
-| `cargo test --locked --workspace --all-targets` | Rust core and shell (build the UI first: `npm ci && npm run build`) |
-| `cargo clippy --locked --workspace --all-targets -- -D warnings` | Lints |
-| `npm test` | Riot renderer authentication regressions |
-| `npm run test:ui` | The interface in headless Chrome: startup, filters, crests, keyboard navigation, dropdowns, Settings, adding accounts, login progress, motion and update screens |
+| `./scripts/build.ps1 -Test` | The app, against simulated services, files and Riot clients |
+| `npm ci; npm test` | The scripts that run inside the Riot Client and the League client. Needs Node 22 and Chrome |
 
-See [tests/README.md](tests/README.md) for what the Rust suites cover.
-
-## Screenshots
-
-`npm run screenshots` regenerates the README's PNGs and GIFs from the real interface with synthetic accounts (`npm run screenshots -- demo` for one scene). The **Screenshots** workflow runs it on every release tag (or from the Actions tab) and opens a pull request with the new captures. Locally it needs Chrome and ffmpeg on `PATH`; set `CHROME_PATH` for another Chromium browser (e.g. Edge) or `BASE_URL` to reuse a running preview.
+GitHub also opens the built app with made-up accounts (`.github/workflows/blood.yml`). See [tests/README.md](tests/README.md) for the checks to make by hand.
 
 ## Client assets
 
-Client assets are bundled locally and pinned to patch 16.20. `npm run assets:verify` checks their hashes (builds run it); `node scripts/league-assets.mjs --fetch` restores missing ones. See [THIRD_PARTY_ASSETS.md](THIRD_PARTY_ASSETS.md) for provenance and rights.
+They are bundled and pinned to patch 16.20. See [THIRD_PARTY_ASSETS.md](THIRD_PARTY_ASSETS.md) for provenance and rights.
 
 ## Releasing
 
-1. Set the new version in `package.json`, `src-tauri/tauri.conf.json`, `Cargo.toml` and `src-tauri/Cargo.toml`, run `npm install` and `cargo check` to update the lock files, and merge.
-2. Push a matching tag, for example `git tag v3.1.0 && git push origin v3.1.0`.
+1. Set the new version in `app/package.blood` and `app/src/base.blood`, and merge.
+2. Push a matching tag, for example `git tag v4.0.0 && git push origin v4.0.0`.
 3. The **Release** workflow builds `LeagueAccounts.exe` and creates a draft release. Write the notes and publish it; apps update only from published releases.
-4. The **Screenshots** workflow opens a pull request with refreshed README captures; merge it if they look right.
 
 Every installed copy updates to whatever is published here, so keep two-factor authentication on the GitHub account. See [the automatic updates design note](docs/automatic-updates.md).

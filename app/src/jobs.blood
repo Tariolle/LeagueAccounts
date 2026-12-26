@@ -1,0 +1,404 @@
+/// The background work behind the window.
+namespace la
+
+/// Copied passwords are wiped from the clipboard after this long.
+pub const PASSWORD_LASTS_MS: u64 = 30_000
+const REFRESH_AT_ONCE: u64 = 4
+
+/// Carries out jobs until the app closes.
+pub fn work(core: Mutex<Core>) needs { Hub, Loader, Pc, Assets, la.win.User, la.win.Mem, Http, Renewals, Vault, Log, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
+    loop {
+        match Hub.next_job() {
+            .Some(job) => if !Hub.stopping() { carry_out(core, move job) }
+            .None => return
+        }
+    }
+}
+
+fn carry_out(core: Mutex<Core>, move job: Job) needs { Hub, Loader, Pc, Assets, la.win.User, la.win.Mem, Http, Renewals, Vault, Log, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
+    match move job {
+        .Load => {
+            let news = core.with { mut c =>
+                if c.accounts.load_failed { c.accounts.load() catch { Fault { .. } => () } }
+                News.Accounts { list: c.accounts.list.clone(), failed: c.accounts.load_failed, first: false }
+            }
+            Hub.tell(news)
+            confirm_update(core)
+        }
+        .Refresh { mode } => refresh(core, .None, mode)
+        .RefreshSome { keys } => refresh(core, .Some(keys), .Manual)
+        .Add { account } => add(core, account)
+        .AddMany { text, server, locale } => add_many(core, text, server, locale)
+        .Edit { key, changes } => edit(core, key, changes)
+        .Delete { key } => {
+            let failed = core.with { mut c => try { c.accounts.delete(key)?; "" } catch { Fault { .. } => "delete_failed" } }
+            Hub.tell(if failed.is_empty() { .Deleted { key } } else { .Failed { title: "toast.deleteFailed", code: failed } })
+        }
+        .CopyPassword { key } => copy_password(core, key)
+        .ReadSettings { open } => {
+            let settings = core.with { mut c => c.settings.clone() }
+            Hub.tell(.Settings { settings, startup: la.win.starts_with_windows(), riot_found: riot_client_path().is_some(), open })
+        }
+        .SaveSettings { settings, startup, lang } => save_settings(core, settings, startup, lang)
+        .SaveLanguage { lang } => {
+            let saved = change_settings(core) { mut s => s.ui_language = lang.code() }
+            let settings = core.with { mut c => c.settings.clone() }
+            Hub.tell(if saved { .LanguageSaved { settings, lang } } else { .Failed { title: "toast.settingsFailed", code: "" } })
+        }
+        .Import { path } => import_from(core, path)
+        .Export { path } => export_to(core, path)
+        .CheckUpdate { asked } => check_update(core, asked)
+        .InstallUpdate => install_update(core)
+        .RestartUpdate { minimized } => restart_update(core, minimized)
+        .CheckLeague { key, launch_banned } => check_league(core, key, launch_banned)
+        .Login { request } => login(core, request)
+        .EnableButton { window } => enable_button(core, window)
+        .RemoveButton { window } => remove_button(core, window)
+        .DeclineButton => { let _ = change_settings(core) { mut s => s.client_button_declined = true } }
+        .CatchUp => catch_up(core)
+        .WhoPlays => who_plays(core)
+        .RememberSignIn { key, info } => remember_sign_in(core, key, info)
+        .Opened => {
+            start_button(core)
+            Hub.tell(.Button { status: button_status(core), change: .None, offer: true })
+            confirm_update(core)
+        }
+    }
+}
+
+/// This version works: its window is open and it has read the accounts. Until then the previous
+/// version is kept, since it may still read them.
+fn confirm_update(core: Mutex<Core>) needs { Log, std.sys.Fs } {
+    let (program, failed) = core.with { mut c => (c.program.clone(), c.accounts.load_failed) }
+    if failed { return }
+    mark_healthy(InstallPaths.of(program)) catch { std.sys.IoError { kind, .. } => Log.record(.UpdateFailed, Reason.of_io(kind)) }
+}
+
+/// Changes the saved settings, in memory only once they are on disk.
+pub fn change_settings(core: Mutex<Core>, change: |mut Settings| -> ()) -> bool needs { Log, std.sys.Fs } {
+    core.with { mut c =>
+        let next = c.settings.clone()
+        change(mut next)
+        let saved = try { next.save(c.settings_path)?; true } catch { Fault { .. } => false }
+        if saved { c.settings = next }
+        saved
+    }
+}
+
+fn add(core: Mutex<Core>, account: Account) needs { Hub, Http, Renewals, Vault, Log, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    let outcome: Result<Account, str> = core.with { mut c =>
+        for known in c.accounts.list {
+            if known.server == account.server && std.text.eq_ignore_ascii_case(known.account_id, account.account_id) { return .Err("duplicate") }
+        }
+        try {
+            let result = c.accounts.add([account.clone()])?
+            if result.added.is_empty() { .Err("password_save") } else { .Ok(result.added[0].clone()) }
+        } catch { Fault { .. } => .Err("save_failed") }
+    }
+    match outcome {
+        .Ok(added) => { Hub.tell(.Added { account: added.clone() }); refresh(core, .Some([added.key()]), .Manual) }
+        .Err(code) => Hub.tell(.FormFailed { title: "toast.addFailed", code })
+    }
+}
+
+pub fn new_account(id: str, name: str, server: str, password: str, description: str, locale: str, skip_profile: bool) -> Option<Account> {
+    let code = region_from_display(server)?
+    .Some(Account {
+        account_id: id.trim().clone(), name: name.trim().clone(), server: code, region_display: server.clone()
+        password: password.trim().clone(), description: description.trim().clone(), locale: normalize_locale(locale)
+        skip_profile_update: skip_profile, tier: "Unranked", reached_last_season: "N/A", finished_last_season: "N/A"
+    })
+}
+
+fn add_many(core: Mutex<Core>, text: str, server: str, locale: str) needs { Hub, Http, Renewals, Vault, Log, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    let lines = text.replace("\r\n", "\n").split("\n")
+    let found: Vec<Account> = []
+    let from: Vec<u64> = []
+    let left: Vec<u64> = []
+    for i in 0..lines.len() {
+        if lines[i].trim().is_empty() { continue }
+        match parse_account_line(lines[i]) {
+            .Some(l) => if new_account(l.account_id, l.name, server, l.password, "", locale, false) is .Some(a) { found.push(a); from.push(i) }
+            .None => left.push(i)
+        }
+    }
+    let result: Option<Added> = core.with { mut c => (try c.accounts.add(found)).ok() }
+    let .Some(done) = move result else { Hub.tell(.FormFailed { title: "toast.multiFailed", code: "" }); return }
+    for i in done.skipped { left.push(from[i]) }
+    left.sort()
+    let rest = ""
+    for i in left { if !rest.is_empty() { rest.push("\n") }; rest.push(lines[i]) }
+    let keys: Vec<AccountKey> = []
+    for a in done.added { keys.push(a.key()) }
+    let list = core.with { mut c => c.accounts.list.clone() }
+    Hub.tell(.Accounts { list, failed: false, first: false })
+    Hub.tell(.AddedMany { added: keys.len(), left: rest, skipped: left.len() })
+    refresh(core, .Some(keys), .Manual)
+}
+
+fn edit(core: Mutex<Core>, key: AccountKey, changes: AccountChanges) needs { Hub, Http, Renewals, Vault, Log, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    let outcome: Option<(bool, Option<Account>)> = core.with { mut c =>
+        try { let renamed = c.accounts.update(key, changes)?; Option<(bool, Option<Account>)>.Some((renamed, c.accounts.get(key))) } catch { Fault { .. } => .None }
+    }
+    if outcome is .Some((renamed, account)) && account is .Some(a) {
+        Hub.tell(.Edited { account: a.clone() })
+        if renamed { refresh(core, .Some([key.clone()]), .Manual) }
+    } else { Hub.tell(.FormFailed { title: "toast.saveFailed", code: "" }) }
+}
+
+/// The password of an account, from memory or Windows' credential store. Empty when unknown.
+pub fn password_of(account: Account) -> str needs { Vault, Log } {
+    if !account.password.is_empty() { return account.password.clone() }
+    try { get_password(account.key().credential())? ?? "" } catch { Fault { .. } => "" }
+}
+
+fn copy_password(core: Mutex<Core>, key: AccountKey) needs { Hub, la.win.User, la.win.Mem, Vault, Log, std.sys.Clock } {
+    let account = core.with { mut c => c.accounts.get(key) }
+    let password = if account is .Some(a) { password_of(a) } else { "" }
+    if password.is_empty() { Hub.tell(.Failed { title: "toast.passFailed", code: "no_password" }); return }
+    if !la.win.copy_text(password) {
+        Log.record(.ClipboardFailed, .Other)
+        Hub.tell(.Failed { title: "toast.passFailed", code: "clipboard" })
+        return
+    }
+    let until = std.sys.Clock.now() / 1_000_000 + PASSWORD_LASTS_MS
+    core.with { mut c => c.copied = .Some((password.clone(), until)) }
+    Hub.tell(.PasswordCopied)
+}
+
+/// Wipes a copied password when its time is over, unless something else was copied since.
+fn wipe_password(core: Mutex<Core>, now: u64) needs { Hub, la.win.User, la.win.Mem } {
+    let due: Option<str> = core.with { mut c =>
+        if c.copied is .Some((password, until)) && (now >= until || Hub.stopping()) {
+            let password = password.clone()
+            c.copied = .None
+            return .Some(password)
+        }
+        .None
+    }
+    if due is .Some(password) && la.win.clipboard_text() == .Some(password.clone()) { la.win.clear_clipboard() }
+}
+
+fn save_settings(core: Mutex<Core>, settings: Settings, startup: bool, lang: Lang) needs { Hub, Loader, Pc, Http, Assets, la.win.User, la.win.Mem, Log, std.sys.Fs } {
+    let program = core.with { mut c => c.program.clone() }
+    let (before, button_before) = (la.win.starts_with_windows(), button_wanted(core))
+    if before != startup {
+        let done = try { la.win.start_with_windows(program, startup)?; true } catch { la.win.WinError { .. } => false }
+        if !done { Hub.tell(.FormFailed { title: "toast.settingsFailed", code: "autostart_failed" }); return }
+    }
+    let saved = change_settings(core) { mut s =>
+        // Only what the dialog shows: a refresh or an update may have changed the rest meanwhile.
+        s.auto_refresh = settings.auto_refresh
+        s.interval_minutes = settings.interval_minutes
+        s.start_minimized = settings.start_minimized
+        s.login_method = settings.login_method
+        s.launch_game = settings.launch_game
+        s.hide_after_login = settings.hide_after_login
+        s.switch_on_quit = settings.switch_on_quit
+        s.client_button = settings.client_button
+        s.auto_update = settings.auto_update
+        s.ui_scale = settings.ui_scale
+        s.ui_language = lang.code()
+    }
+    if !saved {
+        if before != startup { la.win.start_with_windows(program, before) catch { la.win.WinError { .. } => () } }
+        Hub.tell(.FormFailed { title: "toast.settingsFailed", code: "" })
+        return
+    }
+    let now = core.with { mut c => c.settings.clone() }
+    Hub.tell(.SettingsSaved { settings: now, startup, lang })
+    follow_settings(core, button_before)
+}
+
+fn import_from(core: Mutex<Core>, path: str) needs { Hub, Vault, Log, std.sys.Fs } {
+    let text = (try std.sys.Fs.read_text(path)).ok()
+    let result: Option<(u64, u64)> = if text is .Some(json) { core.with { mut c => let r: Option<(u64, u64)> = try c.accounts.import_backup(json); r } } else {
+        Log.record(.ImportFailed, .Other)
+        .None
+    }
+    let .Some((added, skipped)) = result else { Hub.tell(.Failed { title: "toast.importFailed", code: "" }); return }
+    let list = core.with { mut c => c.accounts.list.clone() }
+    Hub.tell(.Accounts { list, failed: false, first: false })
+    Hub.tell(.Imported { added, skipped })
+}
+
+fn export_to(core: Mutex<Core>, path: str) needs { Hub, Vault, Log, std.sys.Fs } {
+    let done = try {
+        let json = core.with { mut c => c.accounts.to_backup()? }
+        std.sys.Fs.write_atomic(path, json)?
+        true
+    } catch {
+        Fault { .. } => false
+        std.sys.IoError { kind, .. } => { Log.record(.ExportFailed, Reason.of_io(kind)); false }
+    }
+    Hub.tell(if done { .Exported } else { .Failed { title: "toast.exportFailed", code: "" } })
+}
+
+/// Reads ranks, a few at a time, and shows each as it comes. Without `keys`, every account's:
+/// only one such refresh runs at once.
+pub fn refresh(core: Mutex<Core>, keys: Option<Vec<AccountKey>>, mode: RefreshMode) needs { Hub, Http, Renewals, Log, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    let full = keys.is_none()
+    let jobs: Vec<RankJob> = core.with { mut c =>
+        let jobs: Vec<RankJob> = []
+        if full { if c.refreshing { return jobs }; c.refreshing = true }
+        let wanted: Vec<AccountKey> = []
+        match keys { .Some(some) => { for k in some { wanted.push(k.clone()) } }, .None => { for a in c.accounts.list { wanted.push(a.key()) } } }
+        for key in wanted { if c.accounts.begin_refresh(key) is .Some(job) { jobs.push(job) } }
+        // Without `full`, the refresh of every account that may be running goes on.
+        if full && jobs.is_empty() { c.refreshing = false }
+        jobs
+    }
+    if jobs.is_empty() { if full { Hub.tell(.Refreshed { error: "", full }) }; return }
+    if full { Hub.tell(.RefreshStarted { total: jobs.len() }) }
+    Log.record(if mode == .Auto { .AutoRefreshStarted } else { .RankRefreshStarted }, .None)
+    let pending: Vec<AccountKey> = []
+    for job in jobs { pending.push(job.account.key()) }
+    Hub.tell(.Pending { keys: pending })
+    let next = Atomic.new<u64>(0)
+    std.tasks.for_n_unordered(std.num.min(REFRESH_AT_ONCE, jobs.len()), REFRESH_AT_ONCE) { _ => fetch_queue(core, jobs, next, mode) }
+    let complete = !Hub.stopping()
+    let error = core.with { mut c =>
+        sort_accounts(mut c.accounts.list)
+        try { c.accounts.save()?; "" } catch { Fault { .. } => "save_failed" }
+    }
+    if error.is_empty() && complete { Log.record(.RankRefreshCompleted, .None) }
+    if full && complete {
+        let now = now_ms()
+        let saved = change_settings(core) { mut s => s.last_full_refresh = now }
+        if !saved { error = "save_failed" }
+    }
+    if full { core.with { mut c => c.refreshing = false } }
+    let settings = core.with { mut c => c.settings.clone() }
+    Hub.tell(.Refreshed { error, full })
+    if full { Hub.tell(.Schedule { settings }) }
+}
+
+fn fetch_queue(core: Mutex<Core>, jobs: [RankJob], next: Atomic<u64>, mode: RefreshMode) needs { Hub, Http, Renewals, Log, std.sys.Clock } {
+    while !Hub.stopping() {
+        let i = next.fetch_add(1, .AcqRel)
+        if i >= jobs.len() { return }
+        let info = fetch_ranks(jobs[i].account, mode)
+        let account: Option<Account> = core.with { mut c => if c.accounts.apply_rank(jobs[i], info) { c.accounts.get(jobs[i].account.key()) } else { Option<Account>.None } }
+        if account is .Some(a) { Hub.tell(.Ranked { account: a }) }
+    }
+}
+
+/// Watches the clock: starts the automatic refresh and wipes copied passwords.
+pub fn keep_time(core: Mutex<Core>) needs { Hub, la.win.User, la.win.Mem, Log, std.sys.Clock, std.sys.Fs } {
+    // Gives the window a moment before the first burst of requests.
+    let first = std.sys.Clock.now() / 1_000_000 + 8_000
+    let looked: u64 = 0
+    while Hub.rest(1000) {
+        let now = std.sys.Clock.now() / 1_000_000
+        wipe_password(core, now)
+        let late = core.with { mut c => if c.catch_up is .Some((clients, at)) && now >= at { c.catch_up = .Some((clients.clone(), now + CATCH_UP_MS)); true } else { false } }
+        if late { Hub.ask(.CatchUp) }
+        if now < first || now < looked + 15_000 { continue }
+        looked = now
+        // A write that failed, for example because another program had the file open.
+        core.with { mut c => if c.accounts.unsaved { c.accounts.save() catch { Fault { .. } => () } } }
+        let wall = now_ms()
+        let due = core.with { mut c => !c.refreshing && !c.accounts.list.is_empty() && c.settings.next_refresh_at() is .Some(at) && wall >= at }
+        if due { Hub.ask(.Refresh { mode: .Auto }) }
+        let check = core.with { mut c => c.settings.auto_update && !c.updating && c.update.phase != .Ready && c.update.phase != .Restarting && now >= c.check_at }
+        if check { Hub.ask(.CheckUpdate { asked: false }) }
+    }
+    wipe_password(core, 0)
+    core.with { mut c => if c.accounts.unsaved { c.accounts.save() catch { Fault { .. } => () } } }
+}
+
+const CHECK_EVERY_MS: u64 = 21_600_000
+/// After a check that failed, such as before the PC is online.
+const CHECK_AGAIN_MS: u64 = 900_000
+
+fn show_update(core: Mutex<Core>, asked: bool) needs { Hub } { let status = core.with { mut c => c.update.clone() }; Hub.tell(.Update { status, asked }) }
+
+fn set_phase(core: Mutex<Core>, phase: la.view.UpdatePhase) needs { Hub } { core.with { mut c => c.update.phase = phase }; show_update(core, false) }
+
+/// Looks for a newer version, and offers it. Nothing is downloaded yet.
+fn check_update(core: Mutex<Core>, asked: bool) needs { Hub, Http, Log, std.sys.Clock } {
+    let before: Option<la.view.UpdatePhase> = core.with { mut c =>
+        if c.updating || c.update.phase == .Ready || c.update.phase == .Restarting { return .None }
+        c.updating = true
+        .Some(c.update.phase)
+    }
+    let .Some(phase) = before else { show_update(core, asked); return }
+    set_phase(core, .Checking)
+    let found: Result<Option<Release>, Reason> = try { Result<Option<Release>, Reason>.Ok(latest_release()?) } catch { Fault { reason } => .Err(reason) }
+    let now = std.sys.Clock.now() / 1_000_000
+    match move found {
+        .Ok(latest) => core.with { mut c =>
+            c.updating = false
+            c.check_at = now + CHECK_EVERY_MS
+            c.download = .None
+            c.update = la.view.UpdateView { phase: .UpToDate }
+            if latest is .Some(release) {
+                let newer = is_newer(release.version, VERSION)
+                // A release that turned out to be an older program is only offered as a link.
+                let installable = newer && release.executable.is_some() && c.settings.mislabeled_release != .Some(release.version.clone())
+                c.update = la.view.UpdateView { phase: if newer { .Available } else { .UpToDate }, version: release.version.clone(), url: release.url.clone(), installable }
+                if installable { c.download = release.executable.clone() }
+            }
+        }
+        .Err(reason) => {
+            Log.record(.UpdateCheckFailed, reason)
+            // A version already on offer stays there.
+            core.with { mut c => c.updating = false; c.check_at = now + CHECK_AGAIN_MS; c.update.phase = phase }
+            if asked { Hub.tell(.Failed { title: "toast.updateFailed", code: "" }) }
+        }
+    }
+    show_update(core, asked)
+}
+
+/// Downloads the version on offer and puts it in place.
+fn install_update(core: Mutex<Core>) needs { Hub, Http, Log, std.sys.Fs, std.sys.Clock } {
+    let wanted: Option<(Download, str)> = core.with { mut c =>
+        if c.updating || c.update.phase != .Available && c.update.phase != .Failed || !c.update.installable { return .None }
+        let .Some(download) = c.download.clone() else { return .None }
+        c.updating = true
+        c.update.phase = .Downloading
+        c.update.received = 0
+        c.update.total = download.size
+        .Some((download, c.program.clone()))
+    }
+    let .Some((download, program)) = wanted else { Hub.tell(.Failed { title: "toast.updateInstallFailed", code: "update_not_ready" }); return }
+    show_update(core, false)
+    let paths = InstallPaths.of(program)
+    let failed: Option<(Event, Reason)> = try { fetch_update(core, download, paths)?; .None } catch {
+        Fault { reason } => .Some((if reason == .Checksum { Event.UpdateVerificationFailed } else { Event.UpdateFailed }, reason))
+        std.sys.IoError { kind, .. } => .Some((Event.UpdateFailed, Reason.of_io(kind)))
+    }
+    if failed is .Some((event, reason)) {
+        Log.record(event, reason)
+        // Keep the download if the program itself could not be put back.
+        if (try std.sys.Fs.exists(paths.exe)).ok() == .Some(true) { try { std.sys.Fs.remove(paths.staged)? } catch { std.sys.IoError { .. } => () } }
+    } else { Log.record(.UpdateInstalled, .None) }
+    core.with { mut c => c.updating = false }
+    set_phase(core, if failed.is_some() { .Failed } else { .Ready })
+}
+
+fn fetch_update(core: Mutex<Core>, download: Download, paths: InstallPaths) needs { Hub, Http, Log, std.sys.Fs, std.sys.Clock } fails { Fault, std.sys.IoError } {
+    // Fails now rather than after the download when the folder can't be written.
+    std.sys.Fs.write(paths.staged, [])?
+    let whole: Vec<u8> = []
+    while whole.len() < download.size {
+        if Hub.stopping() { fail Fault.of(.Cancelled) }
+        let received = download_part(download, mut whole)?
+        core.with { mut c => c.update.received = received }
+        show_update(core, false)
+    }
+    std.sys.Fs.write(paths.staged, whole)?
+    Log.record(.UpdateDownloaded, .None)
+    // The bytes on disk are the ones that will run.
+    if sha256_hex(std.sys.Fs.read(paths.staged)?) != download.sha256 { fail Fault.of(.Checksum) }
+    let version = core.with { mut c => c.update.version.clone() }
+    swap(paths, version)?
+}
+
+fn restart_update(core: Mutex<Core>, minimized: bool) needs { Hub } {
+    let ready = core.with { mut c => c.update.phase == .Ready }
+    if !ready { Hub.tell(.Failed { title: "toast.updateInstallFailed", code: "update_not_ready" }); return }
+    if Hub.login_running() { Hub.tell(.Failed { title: "toast.updateInstallFailed", code: "login_busy" }); return }
+    set_phase(core, .Restarting)
+    Hub.tell(.Restart { minimized })
+}

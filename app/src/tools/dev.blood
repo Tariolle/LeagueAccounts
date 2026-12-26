@@ -1,0 +1,228 @@
+/// The app with made-up accounts, to look at it: no file of the user's, password or Riot program
+/// is touched, and nothing goes out to the network. What is changed is forgotten when it closes.
+/// `scripts/build.ps1 -Dev` makes a program of it; releases don't have it.
+namespace la.tools.dev
+
+const NEW_VERSION: str = "99.0.0"
+const NEW_SIZE: u64 = 14_680_064
+
+/// What the made-up accounts became since the start.
+struct Demo { accounts: Vec<la.Account>, settings: la.Settings, startup: bool = false }
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, la.win.User, la.win.Mem, la.win.Kernel, la.win.HttpApi, la.win.Gdi } {
+        provide { la.Log.Null, la.Hub.Windows, la.Assets.Program, ui.WindowHost, ui.desktop.Host.Live, std.tasks.PoolTasks } {
+            let folder = "${la.read_folders().lookup("LOCALAPPDATA") ?? ""}\\LeagueAccounts\\dev"
+            try { std.sys.Fs.make_dir_all(folder)? } catch { std.sys.IoError { .. } => () }
+            let restart = start("$folder\\interface.json")
+            if restart is .Some(_) { let _ = la.win.start_program((try std.sys.Process.self_path()).ok() ?? "", []) }
+        }
+    }
+    0
+}
+
+fn start(prefs: str) -> Option<bool> needs {
+    la.Hub, la.Log, la.Assets, la.win.User, la.win.Mem, ui.WindowHost, ui.desktop.Host
+    std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Process, std.tasks.Tasks
+} {
+    let state = la.tools.demo.state(la.now_ms())
+    // The window stays, and its cross closes the app: there is no League client to come back from.
+    state.settings.hide_after_login = false
+    state.settings.switch_on_quit = false
+    la.app.Prefs.load(prefs).apply(mut state)
+    la.app.speak(mut state, .En)
+    state.zone = la.win.time_zone()
+    state.still = !la.win.animated()
+    let demo = Mutex.new(Demo { accounts: state.accounts.clone(), settings: state.settings.clone() })
+    let result: Option<bool> = .None
+    scope {
+        let one = fork { work(demo) }
+        // A login or a refresh takes a while: the rest goes on.
+        let two = fork { work(demo) }
+        let three = fork { work(demo) }
+        result = la.window(mut state, prefs, .Shown).1
+        la.Hub.stop()
+        std.tasks.Task.join_ok(move one)
+        std.tasks.Task.join_ok(move two)
+        std.tasks.Task.join_ok(move three)
+    }
+    let _ = Mutex.into_inner(move demo)
+    result
+}
+
+fn work(demo: Mutex<Demo>) needs { la.Hub, std.sys.Clock } {
+    loop {
+        match la.Hub.next_job() {
+            .Some(job) => if !la.Hub.stopping() { answer(demo, move job) }
+            .None => return
+        }
+    }
+}
+
+fn answer(demo: Mutex<Demo>, move job: la.Job) needs { la.Hub, std.sys.Clock } {
+    match move job {
+        .Load => {
+            let list = demo.with { mut d => d.accounts.clone() }
+            la.Hub.tell(.Accounts { list, failed: false, first: false })
+        }
+        .Refresh { .. } => {
+            let (keys, list): (Vec<la.AccountKey>, Vec<la.Account>) = ([], demo.with { mut d => d.accounts.clone() })
+            for a in list { keys.push(a.key()) }
+            la.Hub.tell(.RefreshStarted { total: keys.len() })
+            read_ranks(demo, keys, true)
+        }
+        .RefreshSome { keys } => read_ranks(demo, keys, false)
+        .Add { account } => {
+            if !put_new(demo, account) { la.Hub.tell(.FormFailed { title: "toast.addFailed", code: "duplicate" }); return }
+            la.Hub.tell(.Added { account: account.clone() })
+            read_ranks(demo, [account.key()], false)
+        }
+        .AddMany { text, server, locale } => add_many(demo, text, server, locale)
+        .Edit { key, changes } => edit(demo, key, changes)
+        .Delete { key } => {
+            demo.with { mut d =>
+                let kept: Vec<la.Account> = []
+                for a in d.accounts { if a.key() != key { kept.push(a.clone()) } }
+                d.accounts = kept
+            }
+            la.Hub.tell(.Deleted { key })
+        }
+        .CopyPassword { .. } => la.Hub.tell(.PasswordCopied)
+        .ReadSettings { open } => {
+            let (settings, startup) = demo.with { mut d => (d.settings.clone(), d.startup) }
+            la.Hub.tell(.Settings { settings, startup, riot_found: true, open })
+        }
+        .SaveSettings { settings, startup, lang } => {
+            let next = la.Settings { ui_language: lang.code(), ..settings.clone() }
+            demo.with { mut d => d.settings = next.clone(); d.startup = startup }
+            la.Hub.tell(.SettingsSaved { settings: next, startup, lang })
+        }
+        .SaveLanguage { lang } => {
+            let settings = demo.with { mut d => d.settings.ui_language = lang.code(); d.settings.clone() }
+            la.Hub.tell(.LanguageSaved { settings, lang })
+        }
+        .Import { .. } => la.Hub.tell(.Imported { added: 0, skipped: 0 })
+        .Export { .. } => la.Hub.tell(.Exported)
+        .CheckUpdate { asked } => {
+            tell_update(la.view.UpdateView { phase: .Checking }, false)
+            let _ = la.Hub.rest(400)
+            tell_update(la.view.UpdateView { phase: .Available, version: NEW_VERSION, url: "https://github.com/Tariolle/LeagueAccounts/releases", installable: true }, asked)
+        }
+        .InstallUpdate => {
+            for part in 0..31 {
+                tell_update(la.view.UpdateView { phase: .Downloading, version: NEW_VERSION, received: NEW_SIZE * part / 30, total: NEW_SIZE }, false)
+                if !la.Hub.rest(200) { return }
+            }
+            tell_update(la.view.UpdateView { phase: .Ready, version: NEW_VERSION }, false)
+        }
+        .RestartUpdate { minimized } => la.Hub.tell(.Restart { minimized })
+        .CheckLeague { key, launch_banned } => la.Hub.tell(.LeagueChecked { key, ask: false, in_game: false, launch_banned })
+        .Login { .. } => sign_in(demo)
+        .EnableButton { .. } => la.Hub.tell(.Button { status: .On, change: .Some((true, .Done { reloaded: false })), offer: false })
+        .RemoveButton { .. } => la.Hub.tell(.Button { status: .Off, change: .Some((false, .Done { reloaded: false })), offer: false })
+        .DeclineButton | .CatchUp | .WhoPlays | .RememberSignIn { .. } | .Opened => {}
+    }
+}
+
+fn put_new(demo: Mutex<Demo>, account: la.Account) -> bool {
+    demo.with { mut d =>
+        for a in d.accounts { if a.key() == account.key() { return false } }
+        d.accounts.push(account.clone())
+        true
+    }
+}
+
+/// Shows ranks one after the other, as they come from OP.GG. An account without one gets some.
+fn read_ranks(demo: Mutex<Demo>, keys: [la.AccountKey], full: bool) needs { la.Hub, std.sys.Clock } {
+    let pending: Vec<la.AccountKey> = []
+    for key in keys { pending.push(key.clone()) }
+    la.Hub.tell(.Pending { keys: pending })
+    if !la.Hub.rest(500) { return }
+    for key in keys {
+        let found: Option<la.Account> = demo.with { mut d =>
+            for i in 0..d.accounts.len() {
+                if d.accounts[i].key() != key { continue }
+                if d.accounts[i].level.is_empty() && !d.accounts[i].name.is_empty() {
+                    d.accounts[i] = la.Account { level: "30", tier: "Silver", division: "II", lp: "45", reached_last_season: "Bronze I", ..d.accounts[i].clone() }
+                }
+                return .Some(d.accounts[i].clone())
+            }
+            .None
+        }
+        if found is .Some(account) { la.Hub.tell(.Ranked { account: account.clone() }) }
+        if !la.Hub.rest(260) { return }
+    }
+    la.Hub.tell(.Refreshed { error: "", full })
+    if full {
+        let now = la.now_ms()
+        let settings = demo.with { mut d => d.settings.last_full_refresh = now; d.settings.clone() }
+        la.Hub.tell(.Schedule { settings })
+    }
+}
+
+fn add_many(demo: Mutex<Demo>, text: str, server: str, locale: str) needs { la.Hub, std.sys.Clock } {
+    let (left, skipped): (str, u64) = ("", 0)
+    let keys: Vec<la.AccountKey> = []
+    for line in text.replace("\r\n", "\n").split("\n") {
+        if line.trim().is_empty() { continue }
+        if la.parse_account_line(line) is .Some(l) && la.new_account(l.account_id, l.name, server, l.password, "", locale, false) is .Some(a) && put_new(demo, a) { keys.push(a.key()); continue }
+        if skipped > 0 { left.push("\n") }
+        left.push(line)
+        skipped += 1
+    }
+    let list = demo.with { mut d => d.accounts.clone() }
+    la.Hub.tell(.Accounts { list, failed: false, first: false })
+    la.Hub.tell(.AddedMany { added: keys.len(), left, skipped })
+    read_ranks(demo, keys, false)
+}
+
+fn edit(demo: Mutex<Demo>, key: la.AccountKey, changes: la.AccountChanges) needs { la.Hub, std.sys.Clock } {
+    let done: Option<(la.Account, bool)> = demo.with { mut d =>
+        for i in 0..d.accounts.len() {
+            if d.accounts[i].key() != key { continue }
+            let renamed = d.accounts[i].name != changes.name
+            let next = la.Account { name: changes.name.clone(), description: changes.description.clone(), locale: changes.locale.clone(), skip_profile_update: changes.skip_profile_update, ..d.accounts[i].clone() }
+            if renamed { next.level = ""; next.tier = "Unranked"; next.division = ""; next.lp = ""; next.reached_last_season = "N/A" }
+            d.accounts[i] = next.clone()
+            return .Some((next, renamed))
+        }
+        .None
+    }
+    let .Some((account, renamed)) = done else { la.Hub.tell(.FormFailed { title: "toast.saveFailed", code: "" }); return }
+    la.Hub.tell(.Edited { account })
+    if renamed { read_ranks(demo, [key.clone()], false) }
+}
+
+fn tell_update(status: la.view.UpdateView, asked: bool) needs { la.Hub } { la.Hub.tell(.Update { status: status.clone(), asked }) }
+
+/// Goes through the steps of a sign-in that works, a game update included.
+fn sign_in(demo: Mutex<Demo>) needs { la.Hub } {
+    let launches = demo.with { mut d => d.settings.launch_game }
+    let steps: [(la.view.Step, u64); 5] = [(.OpenClient, 700), (.SignOut, 700), (.SignIn, 1400), (.LaunchGame, 700), (.Updating, 0)]
+    for (step, lasts) in steps {
+        if !launches && (step == .LaunchGame || step == .Updating) { continue }
+        la.Hub.tell(.LoginStep { step })
+        if !go_on(lasts) { return }
+        if step != .Updating { continue }
+        for percent in [18u64, 42, 67, 91] {
+            la.Hub.tell(.LoginUpdate { progress: .Some(la.UpdateProgress { permille: .Some(percent * 10), remaining_ms: .Some((100 - percent) * 1200) }) })
+            if !go_on(400) { return }
+        }
+        la.Hub.tell(.LoginUpdate { progress: .None })
+        la.Hub.tell(.LoginStep { step: .LaunchGame })
+        if !go_on(700) { return }
+    }
+    la.Hub.tell(.LoginStep { step: .Done })
+    la.Hub.end_login()
+    la.Hub.tell(.LoginEnded { outcome: .Some(.SignedIn), code: "", ban: .None })
+}
+
+/// Waits, unless the sign-in is cancelled: then says so and answers false.
+fn go_on(ms: u64) -> bool needs { la.Hub } {
+    let left = ms
+    while left > 0 && !la.Hub.login_cancelled() { let _ = la.Hub.rest(50); left = left - std.num.min(left, 50) }
+    if !la.Hub.login_cancelled() { return true }
+    la.Hub.end_login()
+    la.Hub.tell(.LoginEnded { outcome: .None, code: "login_cancelled", ban: .None })
+    false
+}

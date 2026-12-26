@@ -1,0 +1,267 @@
+/// The Pengu Loader core this app brings along, and the files it needs.
+///
+/// Pengu Loader (MIT, https://github.com/PenguLoader/PenguLoader) runs plugins inside the League
+/// client. The core is the one of Rose (MIT, https://github.com/Alban1911/Rose): it reads a switch
+/// in the user's own files each time the client starts, so this app
+/// turns it on when it opens and off when it closes, without asking for administrator rights again. An
+/// app that is ended by force can't turn it off: it stays on until the app next closes. Windows starts it instead of the client's
+/// interface, through an entry for `LeagueClientUx.exe`, and it then starts that interface itself:
+/// Pengu Loader's own activation, unchanged. The entry is for the whole computer, so the library
+/// it names is kept in a folder only administrators can write to.
+namespace la
+
+/// Rose's `core.dll`, made from Pengu Loader 1.1.6 and signed by Rose's author.
+const CORE_SHA256: str = "280c894f800d4c00ae2363ccf2f55e63456cd6de67341aa7b2709c737487679a"
+/// The one of earlier test versions: Pengu Loader's own, always on.
+const PREVIOUS_SHA256: str = "d56fcf8f182dd5d392214eb989869c53e6cb7e0bc2a2d111ea0a3b9d3c0a506f"
+/// The Chromium version that core was built for. With another one it only shows an error each time
+/// the client starts.
+const CHROMIUM: u64 = 108
+
+const BUTTON_ON: str = "--client-button-on"
+const BUTTON_OFF: str = "--client-button-off"
+const STEP_FAILED: u8 = 20
+
+/// What Windows keeps about programs started in place of others, and what only an administrator
+/// may change.
+pub shareable service Loader {
+    /// This app's folder among the installed programs. Asked from Windows: the environment belongs
+    /// to the user, and must not decide where an administrator writes.
+    fn own_folder() -> str fails { la.win.WinError };
+    /// The entry for the League client's interface, empty without one.
+    fn entry() -> str fails { la.win.WinError };
+    fn set_entry(text: str) fails { la.win.WinError };
+    fn clear_entry() fails { la.win.WinError };
+    fn setting(file: str, name: str) -> str;
+    /// Changes one setting, or removes it. The others stay.
+    fn set_setting(file: str, name: str, value: Option<str>) -> bool;
+    fn major_version(file: str) -> Option<u64>;
+    /// Runs this program again as administrator, and waits for it. False when Windows' question
+    /// was refused.
+    fn elevate(window: u64, argument: str) -> bool fails { la.win.WinError };
+    /// For files a running client still uses.
+    fn delete_at_restart(path: str);
+}
+
+/// Whose activation is in place.
+@derive(Eq)
+pub enum Active {
+    Nothing
+    /// The core this app installed.
+    Own
+    /// The user's own Pengu Loader, in this folder.
+    Pengu { folder: str }
+    /// Some other tool.
+    Other
+}
+
+/// What Windows runs in place of the client's interface.
+fn activation(folder: str) -> str { "rundll32 \"$folder\\core.dll\", #6000 " }
+
+fn identify(entry: str, own: str) -> Active {
+    let text = entry.trim().clone()
+    if text.is_empty() { return .Nothing }
+    if std.text.eq_ignore_ascii_case(text, activation(own).trim()) { return .Own }
+    if text.len() < 8 || !std.text.ascii_lower_str(text).starts_with("rundll32") { return .Other }
+    let parts = text.split("\"")
+    if parts.len() < 2 { return .Other }
+    let library = parts[1].clone()
+    let (_, name) = split_path(library)
+    if name == "core.dll" && library.contains("\\") || library.contains("/") && name == "core.dll" { .Pengu { folder: parent_of(library) } } else { .Other }
+}
+
+/// Where the Pengu Loader in `folder` looks for plugins.
+fn plugins_of(folder: str) -> str needs { std.sys.Fs } {
+    let text = (try std.sys.Fs.read_text("$folder\\config")).ok() ?? ""
+    for line in lines_of(text) {
+        let at = (try line.find("=")).ok()
+        if at is .Some(i) && line[..i].trim() == "plugins_dir" {
+            let value = line[i + 1..].trim().clone()
+            if value.is_empty() { continue }
+            return if value.contains(":") || value.starts_with("\\") || value.starts_with("/") { value } else { "$folder\\$value" }
+        }
+    }
+    "$folder\\plugins"
+}
+
+/// Prepares the folder our core loads from, in the user's files: only our plugins, and no change
+/// to the client itself. Answers the plugins folder.
+fn write_loader_folder(folder: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let plugins = plugins_of(folder)
+    std.sys.Fs.make_dir_all(plugins)?
+    std.sys.Fs.write("$folder\\config", bytes_of("OptimizeClient=false\n"))?
+    plugins
+}
+
+fn is_empty_folder(path: str) -> bool needs { std.sys.Fs } { if (try std.sys.Fs.list(path)).ok() is .Some(entries) { entries.is_empty() } else { false } }
+
+fn remove_if_empty(path: str) needs { std.sys.Fs } { if is_empty_folder(path) { try { std.sys.Fs.remove_tree(path)? } catch { std.sys.IoError { .. } => () } } }
+
+/// Undoes `write_loader_folder`. What someone else put there stays.
+fn remove_loader_folder(folder: str) needs { std.sys.Fs } {
+    discard("$folder\\config")
+    remove_if_empty("$folder\\plugins")
+    remove_if_empty(folder)
+}
+
+fn digest_of(path: str) -> str needs { std.sys.Fs } { if (try std.sys.Fs.read(path)).ok() is .Some(bytes) { sha256_hex(bytes) } else { "" } }
+
+/// Writes the core. A running client keeps an older one open, so that one is moved aside and
+/// answered, to delete later.
+fn write_core(folder: str) -> Vec<str> needs { Assets, std.sys.Fs } fails { std.sys.IoError } {
+    let core = (try Assets.read("pengu/core.dll")).ok() ?? []
+    if sha256_hex(core) != CORE_SHA256 { fail refused(folder) }
+    let license = "Pengu Loader\n\n${asset_text("pengu/LICENSE")}\n\nRose\n\n${asset_text("pengu/LICENSE-ROSE")}"
+    std.sys.Fs.make_dir_all(folder)?
+    std.sys.Fs.write("$folder\\LICENSE.txt", bytes_of(license))?
+    let aside: Vec<str> = []
+    // Earlier test versions kept their settings here.
+    if put_away("$folder\\config")? is .Some(path) { aside.push(path) }
+    if digest_of("$folder\\core.dll") != CORE_SHA256 {
+        if put_away("$folder\\core.dll")? is .Some(path) { aside.push(path) }
+        std.sys.Fs.write("$folder\\core.dll", core)?
+    }
+    aside
+}
+
+fn asset_text(name: str) -> str needs { Assets } { std.text.from_utf8_lossy((try Assets.read(name)).ok() ?? []) }
+
+/// Removes what `write_core` wrote. Answers what a running client still uses.
+fn remove_core(folder: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let left: Vec<str> = []
+    for name in ["core.dll", "config", "LICENSE.txt"] { if put_away("$folder\\$name")? is .Some(path) { left.push(path) } }
+    for entry in (try std.sys.Fs.list(folder)).ok() ?? [] {
+        let path = "$folder\\${entry.name}"
+        if !path.ends_with(".old") || left.contains(path) { continue }
+        discard(path)
+        if there(path) { left.push(path) }
+    }
+    remove_if_empty(folder)
+    if there(folder) { left.push(folder.clone()) }
+    left
+}
+
+/// Deletes a file. Windows can rename a library in use, but not delete it: it is never left under
+/// its own name, where a later installation would expect it.
+fn put_away(file: str) -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !there(file) { return .None }
+    discard(file)
+    if !there(file) { return .None }
+    let number: u64 = 1
+    let stem = if (try file.rfind(".")).ok() is .Some(at) { file[..at].clone() } else { file.clone() }
+    while there("$stem.$number.old") { number += 1 }
+    let aside = "$stem.$number.old"
+    std.sys.Fs.rename(file, aside)?
+    .Some(aside)
+}
+
+pub fn active_loader() -> Active needs { Loader, Pc, std.sys.Fs } fails { la.win.WinError } {
+    let found = identify(Loader.entry()?, Loader.own_folder()?)
+    if found != .Nothing { return found }
+    // Pengu Loader's other activation: a link in the client's own folder.
+    let league = league_folder() ?? ""
+    if !league.is_empty() && (try std.sys.Fs.read_link("$league\\version.dll")).ok() is .Some(core) { return .Pengu { folder: parent_of(core) } }
+    .Nothing
+}
+
+/// Our core is complete. Without its file the client would not start at all.
+fn core_intact() -> bool needs { Loader, std.sys.Fs } { if (try Loader.own_folder()).ok() is .Some(folder) { digest_of("$folder\\core.dll") == CORE_SHA256 } else { false } }
+
+/// Our core is the one of an earlier test version. It still works.
+fn core_outdated() -> bool needs { Loader, std.sys.Fs } { if (try Loader.own_folder()).ok() is .Some(folder) { digest_of("$folder\\core.dll") == PREVIOUS_SHA256 } else { false } }
+
+/// Files of ours are among the installed programs, activated or not.
+fn core_present() -> bool needs { Loader, std.sys.Fs } { if (try Loader.own_folder()).ok() is .Some(folder) { there(folder) } else { false } }
+
+/// Whether the client's engine is the one our core was built for. A client that can't be found is
+/// given the benefit of the doubt.
+fn core_compatible() -> bool needs { Loader, Pc, std.sys.Fs } {
+    let league = league_folder() ?? ""
+    if league.is_empty() { return true }
+    if Loader.major_version("$league\\libcef.dll") is .Some(major) { major == CHROMIUM } else { true }
+}
+
+/// Rose's folder in the user's files. The core looks for its settings there, whoever installed it.
+fn rose_folder() -> str needs { Pc } { "${Pc.folder("LOCALAPPDATA")}\\Rose" }
+
+/// The plugins of Rose, when the user has it. It then manages the core itself.
+fn rose_plugins() -> Option<str> needs { Pc, std.sys.Fs } {
+    let plugins = "${rose_folder()}\\Pengu Loader\\plugins"
+    if there(plugins) { .Some(plugins) } else { .None }
+}
+
+fn rose_settings() -> str needs { Pc } { "${rose_folder()}\\config.ini" }
+
+fn loads(loader: str) -> bool needs { Loader, Pc } { std.text.eq_ignore_ascii_case(Loader.setting(rose_settings(), "loaderpath"), loader) }
+
+/// Whether the core loads `loader`'s plugins when the client starts.
+fn core_is_on(loader: str) -> bool needs { Loader, Pc } { loads(loader) && Loader.setting(rose_settings(), "disabled") == "0" }
+
+/// From now on, a client that starts loads the plugins of `loader`.
+fn switch_core_on(loader: str) -> bool needs { Loader, Pc, std.sys.Fs } {
+    let file = rose_settings()
+    let ready = try {
+        std.sys.Fs.make_dir_all(rose_folder())?
+        if !there(file) {
+            // Windows keeps a file's encoding, and any user name fits in this one.
+            let start = std.bytes.Bytes.new()
+            for unit in std.utf16.utf8_to_utf16("\u{FEFF}[General]\r\n") { start.push_u16_le(unit) }
+            let whole: Vec<u8> = []
+            whole.push_bytes(start)
+            std.sys.Fs.write(file, whole)?
+        }
+        true
+    } catch { std.sys.IoError { .. } => false }
+    ready && Loader.set_setting(file, "loaderpath", .Some(loader.clone())) && Loader.set_setting(file, "disabled", .Some("0"))
+}
+
+/// From now on, a client that starts is left alone. Never by emptying the loader's path: the core
+/// then tries to delete itself, and without its file the client would not start.
+fn switch_core_off(loader: str) needs { Loader, Pc } { if loads(loader) { let _ = Loader.set_setting(rose_settings(), "disabled", .Some("1")) } }
+
+/// Leaves the core installed but off. It is first told where its plugins are when it doesn't know:
+/// without a path it would delete itself.
+fn rest_core(loader: str) needs { Loader, Pc, std.sys.Fs } {
+    if Loader.setting(rose_settings(), "loaderpath").is_empty() { let _ = switch_core_on(loader) }
+    switch_core_off(loader)
+}
+
+/// Takes our settings out again, once the core is removed.
+fn forget_core(loader: str) needs { Loader, Pc, std.sys.Fs } {
+    if !loads(loader) { return }
+    let file = rose_settings()
+    let _ = Loader.set_setting(file, "loaderpath", .None)
+    let _ = Loader.set_setting(file, "disabled", .None)
+    let kept: Vec<u8> = []
+    for b in (try std.sys.Fs.read(file)).ok() ?? [] { if b > 32 && b < 127 { kept.push(b) } }
+    if std.text.from_utf8_lossy(kept) != "[General]" { return }
+    let folder = rose_folder()
+    for name in ["config.ini", "core.log", "core.log.old"] { discard("$folder\\$name") }
+    remove_if_empty(folder)
+}
+
+/// The administrator's part, when this process was started for it.
+pub fn elevated_step(args: [str]) -> Option<u8> needs { Loader, Assets, std.sys.Fs } {
+    if args.is_empty() || args[0] != BUTTON_ON && args[0] != BUTTON_OFF { return .None }
+    .Some(try { if args[0] == BUTTON_ON { install_core()? } else { uninstall_core()? }; 0 } catch { la.win.WinError { .. } | std.sys.IoError { .. } => STEP_FAILED })
+}
+
+fn install_core() needs { Loader, Assets, std.sys.Fs } fails { la.win.WinError, std.sys.IoError } {
+    let folder = Loader.own_folder()?
+    // Never replace another tool's entry.
+    let found = identify(Loader.entry()?, folder)
+    if found != .Nothing && found != .Own { fail refused(folder) }
+    let done = try {
+        for path in write_core(folder)? { Loader.delete_at_restart(path) }
+        Loader.set_entry(activation(folder))?
+        true
+    } catch { la.win.WinError { .. } | std.sys.IoError { .. } => false }
+    if !done { uninstall_core()?; fail refused(folder) }
+}
+
+/// The entry goes first: it must never name a file that is gone.
+fn uninstall_core() needs { Loader, std.sys.Fs } fails { la.win.WinError, std.sys.IoError } {
+    let folder = Loader.own_folder()?
+    if identify(Loader.entry()?, folder) == .Own { Loader.clear_entry()? }
+    for path in remove_core(folder)? { Loader.delete_at_restart(path) }
+}

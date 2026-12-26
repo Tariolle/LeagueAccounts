@@ -1,0 +1,166 @@
+/// "Switch account" inside the League client, as a Pengu Loader plugin, and the local endpoint it
+/// talks to.
+///
+/// Loading the plugin is Pengu Loader's job (pengu.blood); this part writes one script to its
+/// plugins folder. The endpoint listens on 127.0.0.1, answers only the League client's own pages
+/// carrying the plugin's token, and knows two things: the names to list, and which one was picked.
+/// Passwords never go through it. A login name does in two cases: the client tells which account
+/// is signed in, and an account without a Riot ID has no other name to show.
+namespace la
+
+/// First words of the script: a file without them isn't ours to touch.
+const PLUGIN_MARK: str = "// League Accounts:"
+/// The first free one is used; the plugin tries them in this order.
+pub const PLUGIN_PORTS: [u64; 3] = [47653, 47654, 47655]
+pub const MAX_REQUEST: u64 = 16_384
+
+/// The script's text for this installation. `own`: it is loaded by the core this app brought.
+fn plugin_script(token: str, own: bool) -> str needs { Assets } {
+    let ports = ""
+    for p in PLUGIN_PORTS { if !ports.is_empty() { ports.push(", ") }; ports.push("$p") }
+    asset_text("client_plugin.js").replace("\r\n", "\n")
+        .replace("@@WHEEL@@", asset_text("wheel.js").replace("\r\n", "\n").replace("export ", ""))
+        .replace("@@TOKEN@@", token).replace("@@PORTS@@", ports).replace("@@OWN@@", if own { "true" } else { "false" })
+        .replace("@@INTRO@@", if own { asset_text("intro.js").replace("\r\n", "\n").replace("export ", "") } else { "" })
+}
+
+fn new_token() -> Option<str> needs { std.sys.Random } {
+    let bytes: Option<Vec<u8>> = try std.sys.Random.bytes(32)
+    let random = bytes?
+    // Any 32 bytes are as good as their digest, which is already written as text.
+    .Some(sha256_hex(random))
+}
+
+/// Writes the plugin, or updates it. Someone else's file of the same name is kept.
+fn install_plugin(plugins: str, token: str, own: bool) -> bool needs { Assets, std.sys.Fs } {
+    if !there(plugins) { return false }
+    let file = "$plugins\\LeagueAccounts\\index.js"
+    let text = plugin_script(token, own)
+    if there(file) {
+        let .Some(now) = (try std.sys.Fs.read_text(file)).ok() else { return false }
+        if now == text { return true }
+        if !now.starts_with(PLUGIN_MARK) { return false }
+    }
+    try { std.sys.Fs.make_dir_all("$plugins\\LeagueAccounts")?; std.sys.Fs.write(file, bytes_of(text))?; true } catch { std.sys.IoError { .. } => false }
+}
+
+fn remove_plugin(plugins: str) -> bool needs { std.sys.Fs } {
+    let folder = "$plugins\\LeagueAccounts"
+    let file = "$folder\\index.js"
+    if there(file) {
+        let .Some(now) = (try std.sys.Fs.read_text(file)).ok() else { return false }
+        if !now.starts_with(PLUGIN_MARK) { return true }
+        discard(file)
+        if there(file) { return false }
+    }
+    // Only when nothing else was put there.
+    remove_if_empty(folder)
+    true
+}
+
+/// Stands for an account in the plugin, instead of its login name.
+fn account_ref(token: str, key: AccountKey) -> str { sha256_hex(bytes_of("$token\n${key.server}\n${key.account_id}"))[..24].clone() }
+
+@derive(Eq)
+pub enum Question {
+    /// Only asks whether it may ask.
+    Preflight
+    /// The accounts to list, except the one with this login name.
+    Accounts { current: str }
+    Switch { account: str }
+}
+
+/// A request's head and body, once all of it is there.
+@derive(Eq)
+pub enum Arrival { Wait, Broken, Whole { head: str, body: str } }
+
+pub fn arrival(data: [u8]) -> Arrival {
+    let end: Option<u64> = .None
+    for i in 3..data.len() { if data[i] == 10 && data[i - 1] == 13 && data[i - 2] == 10 && data[i - 3] == 13 { end = .Some(i + 1); break } }
+    let .Some(at) = end else { return if data.len() > 2 * MAX_REQUEST { .Broken } else { .Wait } }
+    let .Some(head) = (try std.text.from_utf8(part_of(data, 0, at - 4))).ok() else { return .Broken }
+    let length = header(head, "content-length")
+    let size: u64 = 0
+    if !length.is_empty() {
+        let .Some(n) = (try std.num.parse_u64(length)).ok() else { return .Broken }
+        if n > MAX_REQUEST { return .Broken }
+        size = n
+    }
+    if data.len() < at + size { return if data.len() > 2 * MAX_REQUEST { .Broken } else { .Wait } }
+    let .Some(body) = (try std.text.from_utf8(part_of(data, at, at + size))).ok() else { return .Broken }
+    .Whole { head: head.clone(), body: body.clone() }
+}
+
+fn part_of(data: [u8], from: u64, to: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    out.push_bytes(data[from..to])
+    out
+}
+
+fn header(head: str, name: str) -> str {
+    let lines = head.split("\r\n")
+    for i in 1..lines.len() {
+        if (try lines[i].find(":")).ok() is .Some(at) && std.text.eq_ignore_ascii_case(lines[i][..at], name) { return lines[i][at + 1..].trim().clone() }
+    }
+    ""
+}
+
+/// The League client's pages come from its own local server.
+fn client_origin(origin: str) -> bool {
+    let start = "https://127.0.0.1:"
+    if !origin.starts_with(start) || !is_digits(origin[start.len()..]) { return false }
+    if (try std.num.parse_u64(origin[start.len()..])).ok() is .Some(port) { port <= 65_535 } else { false }
+}
+
+/// The question and the page to answer, or the status that refuses it. `token` is empty while the
+/// plugin isn't installed.
+pub fn check_question(head: str, body: str, port: u64, token: str) -> Result<(str, Question), u64> {
+    if token.is_empty() { return .Err(404) }
+    // A site whose name was pointed at this machine still sends its own name.
+    if header(head, "host") != "127.0.0.1:$port" { return .Err(403) }
+    let origin = header(head, "origin")
+    if !client_origin(origin) { return .Err(403) }
+    let first = head.split("\r\n")[0].split(" ")
+    if first.len() < 2 { return .Err(404) }
+    if first[0] == "OPTIONS" { return .Ok((origin, .Preflight)) }
+    let sent = header(head, "authorization")
+    // Digests, so the time taken says nothing about the token.
+    if !sent.starts_with("Bearer ") || sha256_hex(bytes_of(sent[7..].clone())) != sha256_hex(bytes_of(token)) { return .Err(401) }
+    if first[0] == "POST" && first[1] == "/accounts" { return .Ok((origin, .Accounts { current: body.clone() })) }
+    if first[0] == "POST" && first[1] == "/switch" { return .Ok((origin, .Switch { account: body.clone() })) }
+    .Err(404)
+}
+
+/// The whole answer. Without an origin, the page asking can't even read it.
+pub fn reply_text(origin: str, status: u64, body: str) -> str {
+    let cors = if origin.is_empty() { "" } else {
+        "Access-Control-Allow-Origin: $origin\r\nAccess-Control-Allow-Methods: POST\r\nAccess-Control-Allow-Headers: authorization, content-type\r\nAccess-Control-Allow-Private-Network: true\r\nAccess-Control-Max-Age: 600\r\n"
+    }
+    "HTTP/1.1 $status -\r\nContent-Type: application/json\r\nContent-Length: ${body.len()}\r\nCache-Control: no-store\r\nVary: Origin\r\n${cors}Connection: close\r\n\r\n$body"
+}
+
+/// The accounts to offer, best rank first, and the plugin's texts.
+fn accounts_answer(accounts: [Account], token: str, current: str, words: Words) -> str {
+    let list: Vec<Account> = []
+    for a in accounts { list.push(a.clone()) }
+    sort_accounts(mut list)
+    let out = ""
+    for a in list {
+        if same_name(a.account_id, current.trim()) { continue }
+        if !out.is_empty() { out.push(",") }
+        let tier = words.tier(a.tier)
+        let division = if is_apex(tier_index(a.tier)) { "" } else { a.division.clone() }
+        out.push("{\"id\":${std.json.encode(account_ref(token, a.key()))},\"name\":${std.json.encode(la.view.label(a))},\"rank\":${std.json.encode("$tier $division".trim().clone())},\"tier\":${std.json.encode(std.text.ascii_lower_str(a.tier))}}")
+    }
+    "{\"accounts\":[$out],\"labels\":${plugin_labels(words)}}"
+}
+
+fn plugin_labels(words: Words) -> str {
+    let out = "{"
+    for (name, key) in [("switch", "panel.switch"), ("inMatch", "login.inGameTitle"), ("busy", "err.login_busy"), ("failed", "err.unknown")] {
+        if out.len() > 1 { out.push(",") }
+        out.push("\"$name\":${std.json.encode(words.say(key))}")
+    }
+    out.push("}")
+    out
+}

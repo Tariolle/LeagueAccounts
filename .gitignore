@@ -1,5 +1,6 @@
-# Rust build artifacts
-target/
+# Built program
+/LeagueAccounts.exe
+/LeagueAccounts-dev.exe
 
 # Local build logs
 *.log
@@ -18,10 +19,5 @@ desktop.ini
 # Local agent settings
 .claude/settings.local.json
 
-# Frontend
+# Tests of the scripts for Riot's clients
 node_modules/
-dist/
-src-tauri/gen/
-
-# Personal mise overrides
-mise.local.toml
