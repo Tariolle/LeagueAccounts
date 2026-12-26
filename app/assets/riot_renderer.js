@@ -3,6 +3,7 @@
   const state = { result: "pending", request: "idle" };
   const field = name => document.querySelector(`input[name="${name}"]`);
   const props = input => input?.[Object.keys(input).find(k => k.startsWith("__reactProps$"))];
+  let release = () => {};
   const windowAction = name => window.riotInvoke({ request: JSON.stringify({ name, params: [] }) });
   // Riot mounts the login form as soon as riot-identity/start answers, while
   // hCaptcha's api.js is still downloading. Submitting before hCaptcha renders
@@ -37,7 +38,8 @@
       && document.querySelector('[data-testid="login-form"]')?.dataset.loggingIn === "false"
       && captchaReady(),
     // Returns true, or a fixed failure code that the app logs. Never page data.
-    async fill(username, password) {
+    // `stay`: the account was picked in this very window, so it isn't minimized.
+    async fill(username, password, stay = false) {
       if (navigator.webdriver) return "automation_detected";
       if (!this.ready()) return "form_not_ready";
       const found = await bindingModule();
@@ -48,6 +50,7 @@
       const binding = module[exportName]();
       if (typeof binding?.post !== "function") return "binding_invalid";
       const original = binding.post;
+      release = () => { password = ""; binding.post = original; };
       // Capture fixed response categories before Riot resets its auth session.
       // Recheck the actual submitted account as well as the visible field state.
       binding.post = async function(route, body, ...rest) {
@@ -76,9 +79,9 @@
             state.result = error?.name === "TimeoutError" ? "request_timeout" : "request_exception";
           }
           throw error;
-        } finally { password = ""; binding.post = original; }
+        } finally { release(); }
       };
-      windowAction("Window.Minimize");
+      if (!stay) windowAction("Window.Minimize");
       for (const [name, value] of [["username", username], ["password", password]]) {
         const input = field(name);
         if (typeof props(input)?.onChange !== "function" || input.disabled) return "handlers_missing";
@@ -93,6 +96,13 @@
       const form = field("password")?.form;
       if (!form) return false;
       form.requestSubmit();
+      return true;
+    },
+    // After a failure the form is Riot's again, also for another account typed by hand.
+    release() {
+      release();
+      state.result = "pending";
+      state.request = "idle";
       return true;
     },
     status() {

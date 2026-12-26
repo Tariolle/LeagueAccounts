@@ -74,6 +74,8 @@ pub enum News {
     Playing { name: str }
     /// An account was picked in the League client.
     SwitchTo { key: AccountKey }
+    /// A sign-in picked in the Riot Client failed, and only this window can say so.
+    QuickLoginFailed { key: AccountKey, code: str, ban: Option<Ban> }
     /// Something failed outside of a form.
     Failed { title: str, code: str }
 }

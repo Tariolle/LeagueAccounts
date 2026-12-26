@@ -77,6 +77,11 @@ fn login(core: Mutex<Core>, r: LoginRequest) needs { Hub, Pc, Http, Renewals, Va
     let result: Result<LoginOutcome, LoginError> = provide { Attempt.Live(r.key.clone(), r.launch_banned) } {
         try { Result<LoginOutcome, LoginError>.Ok(sign_in_as(a, settings, r)?) } catch { Stopped { why } => .Err(why) }
     }
+    end_login(core, r.key, result, settings.launch_game)
+}
+
+/// Writes down how a login went, tells the window, and makes place for the next one.
+fn end_login(core: Mutex<Core>, key: AccountKey, result: Result<LoginOutcome, LoginError>, game: bool) needs { Hub, Pc, Http, Renewals, Vault, Log, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
     match result {
         .Ok(outcome) => Log.record(.LoginCompleted, match outcome { .SignedIn => Reason.SignedIn, .Typed => .Typed, .AlreadySignedIn => .AlreadySignedIn })
         .Err(why) => Log.record(if why == .Cancelled { .LoginCancelled } else { .LoginFailed }, why.reason())
@@ -87,7 +92,7 @@ fn login(core: Mutex<Core>, r: LoginRequest) needs { Hub, Pc, Http, Renewals, Va
         .Err(why) => Hub.tell(.LoginEnded { outcome: .None, code: why.code(), ban: if why is .Banned { ban } { .Some(ban) } else { .None } })
     }
     // The login has already succeeded: nothing waits for this.
-    if result is .Ok(outcome) && outcome != .Typed { adopt_riot_id(core, r.key, settings.launch_game) }
+    if result is .Ok(outcome) && outcome != .Typed { adopt_riot_id(core, key, game) }
 }
 
 fn sign_in_as(a: Account, settings: Settings, r: LoginRequest) -> LoginOutcome needs { Attempt, Pc, Http, Vault, Log, Assets, std.sys.Fs, std.sys.Clock } fails { Stopped } {

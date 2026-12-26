@@ -21,7 +21,7 @@ function bundle(layout, key) {
   };
 }
 
-async function form(t, response, layout = "exported", expected = true, autoSubmit = true) {
+async function form(t, response, layout = "exported", expected = true, autoSubmit = true, stay = false) {
   const fields = Object.fromEntries(["username", "password"].map(name => {
     const input = { value: "", disabled: false };
     input.__reactProps$test = {
@@ -40,12 +40,13 @@ async function form(t, response, layout = "exported", expected = true, autoSubmi
   globalThis[key] = binding;
   t.after(() => { delete globalThis[key]; });
   const { script, source: rendererSource } = bundle(layout, key);
+  const windowActions = [];
   let tooltip = null;
   let captcha = false;
   let captchaWrapper = null;
   const context = {
     navigator: { webdriver: false },
-    window: { riotInvoke() {} },
+    window: { riotInvoke: ({ request }) => windowActions.push(JSON.parse(request).name) },
     setTimeout,
     URL,
     fetch: async () => ({ text: async () => rendererSource }),
@@ -69,7 +70,7 @@ async function form(t, response, layout = "exported", expected = true, autoSubmi
     importModuleDynamically: constants.USE_MAIN_CONTEXT_DEFAULT_LOADER,
   });
   const login = context.__leagueAccountsLogin;
-  assert.equal(await login.fill("dummy-user", "dummy-password"), expected);
+  assert.equal(await login.fill("dummy-user", "dummy-password", stay), expected);
   if (expected !== true) return null;
   const submit = () => binding.post("/rso-authenticator/v1/authentication/riot-identity/complete", {
     username: "dummy-user", password: "dummy-password",
@@ -78,6 +79,9 @@ async function form(t, response, layout = "exported", expected = true, autoSubmi
   else if (autoSubmit) await submit();
   return {
     submit,
+    windowActions,
+    post: (username, password) => binding.post("/rso-authenticator/v1/authentication/riot-identity/complete", { username, password }),
+    release: () => login.release(),
     ready: () => login.ready(),
     status: () => login.status(),
     reject(visible = true, errorId = null) {
@@ -185,4 +189,21 @@ test("pending CAPTCHA and successful authentication retain their states", async 
   assert.equal(pending.status(), "verification");
   const success = await form(t, { type: "success" });
   assert.equal(success.status(), "success");
+});
+
+test("the window is minimized unless the account was picked in it", async t => {
+  const usual = await form(t, { type: "success" });
+  assert.deepEqual(usual.windowActions, ["Window.Minimize"]);
+  const picked = await form(t, { type: "success" }, "imported", true, true, true);
+  assert.deepEqual(picked.windowActions, []);
+});
+
+test("a released form takes another account and forgets the last failure", async t => {
+  const login = await form(t, { type: "success" }, "imported", true, false);
+  await assert.rejects(login.post("other-user", "other-password"), /login_target_changed/);
+  assert.equal(login.status(), "changed");
+  login.release();
+  assert.equal(login.status(), "pending");
+  assert.deepEqual(await login.post("other-user", "other-password"), { type: "success" });
+  assert.equal(login.status(), "pending");
 });

@@ -62,6 +62,16 @@ struct World {
     /// How long the player takes for Riot's check, in milliseconds.
     check_takes: u64 = 0
     cancel_on_retry: bool = false
+    /// Riot's windows are out of sight.
+    out_of_sight: bool = false
+    /// What the service was started with besides.
+    service_args: Vec<str> = []
+    /// Which rows of the list on the sign-in screen are clicked, one after the other.
+    picks: Vec<u64> = []
+    listed: Vec<str> = []
+    /// The person signs in by hand, or closes the window, instead of picking.
+    by_hand: bool = false
+    closes_window: bool = false
     /// What the form says after a login is sent.
     form: str = "success"
     form_user: str = ""
@@ -83,9 +93,10 @@ struct World {
     asked: Vec<str> = []
 }
 
-service Lab {
+shareable service Lab {
     fn change(how: fn(mut World));
     fn look() -> World;
+    fn pass(ms: u64);
 }
 
 fn new_world(w: World) -> Shared<Mutex<World>> { Shared.new_mutex(w.clone()) }
@@ -213,6 +224,18 @@ fn World.page(mut w: World, text: str) {
     let script = json_text(ask, ["params", "expression"])
     let value = "null"
     if script.contains(".ready()") { value = "true" }
+    if script.contains("typeof globalThis.__leagueAccountsQuick") { value = if w.listed.is_empty() { "false" } else { "true" } }
+    if script.contains("Quick.show(") {
+        let at = ((try script.find("show(")).ok() ?? 0) + 5
+        w.listed = []
+        for a in json_items(json_read(script[at..script.len() - 1].clone()), ["accounts"]) { w.listed.push(json_text(a, ["id"])) }
+    }
+    if script.contains("Quick.picked()") {
+        if w.by_hand { w.user = "Someone" } else if w.closes_window { w.own = false }
+        let row: Option<u64> = try w.picks.remove(0)
+        value = if row is .Some(i) { quoted_json(w.listed[i]) } else { "\"\"" }
+    }
+    if script.contains("Quick.fail(") { w.asked.push(script.clone()) }
     if script.contains(".fill(") {
         let at = ((try script.find("fill(")).ok() ?? 0) + 5
         let given = json_read("[${script[at..script.len() - 1]}]")
@@ -238,6 +261,11 @@ fn World.page(mut w: World, text: str) {
     w.replies.push("{\"id\":$id,\"result\":{\"result\":{\"value\":$value}}}")
 }
 
+fn World.shown(w: World, programs: [u32]) -> la.win.Shown {
+    for p in programs { if p == 11 && w.window || p == 12 && w.own { return if w.out_of_sight { .Hidden } else { .Open } } }
+    .Hidden
+}
+
 fn World.reach(mut w: World, step: la.view.Step) {
     w.steps.push(step)
     if w.cancel_at == .Some(step) { w.cancelled = true }
@@ -248,6 +276,7 @@ layer Computer(move start: World): Pc, Http, Attempt, Lab {
     let state: Shared<Mutex<World>> = new_world(start)
     fn change(how: fn(mut World)) { Shared.with_mutex(state) { mut w => how(mut w) } }
     fn look() -> World { Shared.with_mutex(state) { mut w => w.clone() } }
+    fn pass(ms: u64) { Shared.with_mutex(state) { mut w => w.now += ms; w.settle() } }
 
     fn folder(name: str) -> str { "C:\\$name" }
     fn running() -> Vec<la.win.Running> { Shared.with_mutex(state) { mut w => w.programs() } }
@@ -257,7 +286,7 @@ layer Computer(move start: World): Pc, Http, Attempt, Lab {
     fn args_of(process: u32) -> Option<Vec<str>> {
         let hidden = Shared.with_mutex(state) { mut w => let yes = process == 10 && w.args_hidden > 0; if yes { w.args_hidden -= 1 }; yes }
         if hidden { return .None }
-        if process == 10 { .Some([RIOT_SERVICE.clone(), "--client-config-url=http://127.0.0.1:9", "--other"]) } else { .Some([]) }
+        if process == 10 { .Some(Shared.with_mutex(state) { mut w => let all: Vec<str> = [RIOT_SERVICE.clone(), "--client-config-url=http://127.0.0.1:9", "--other"]; for a in w.service_args { all.push(a.clone()) }; all }) } else { .Some([]) }
     }
     fn has_exited(process: u32) -> bool { Shared.with_mutex(state) { mut w => process == 13 && w.exit_known } }
     fn protected(_process: u32) -> bool { Shared.with_mutex(state) { mut w => w.protected } }
@@ -271,6 +300,7 @@ layer Computer(move start: World): Pc, Http, Attempt, Lab {
     fn end(_program: la.win.Started) -> bool { Shared.with_mutex(state) { mut w => w.own = false }; true }
     fn free_port() -> Option<u64> { .Some(5003) }
     fn hide(_programs: Vec<u32>) { Shared.with_mutex(state) { mut w => w.asked.push("hide") } }
+    fn shown(programs: Vec<u32>) -> la.win.Shown { Shared.with_mutex(state) { mut w => w.shown(programs) } }
     fn type_login(_service: str, name: str, password: str) -> bool { Shared.with_mutex(state) { mut w => w.asked.push("type $name"); password == w.good_password } }
     fn unlock(_path: str) -> bool { false }
     fn lock(_path: str) { () }

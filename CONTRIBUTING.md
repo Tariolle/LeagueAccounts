@@ -22,7 +22,7 @@ Account data lives in `%APPDATA%\LeagueAccounts` and is untouched.
 | `app/src/view/` | The interface: `state.blood` holds what is shown and what each action does, the others draw it |
 | `app/src/win/` | Everything that calls Windows |
 | `app/src/tools/` | Packing files into the program, drawing screens to pictures, and the app with made-up accounts |
-| `app/assets/` | Texts, pictures, fonts, and the two scripts that run inside Riot's clients |
+| `app/assets/` | Texts, pictures, fonts, and the scripts that run inside Riot's clients |
 | `app/patches/` | A change to Blood's interface package |
 
 `scripts/blood-workspace.py` lays the app and its packages out in one work folder, because Blood refuses the C files of a downloaded interface package on Windows. It also applies `app/patches/ui.patch`: without it the whole window is drawn again for each change, which takes about a quarter of a processor core on a computer without a graphics card while the refresh countdown shows. The patch also shows a hand over what can be clicked, passes on right clicks, and draws right-to-left text (such as Arabic and Hebrew) in the right order, which the package does not do on Windows. `app/patches/pictures.patch` lets the app notice that the graphics card was reset, so that it loads its pictures again. When Blood or that package is updated, check whether all of this is still needed.
@@ -38,6 +38,12 @@ Version 3 was written in Rust and TypeScript; its last commit is `f9a6178`.
 `app/assets/client_plugin.js` is the optional plugin for the League client. The app writes it to Pengu Loader's plugins folder with a token, and serves it on `127.0.0.1` (`app/src/client_plugin.blood`): names and ranks out, the picked account in. Passwords must never go through it. `wheel.js` beside it is copied into the plugin, so it cannot import anything. With the core that the app brings, it also draws the client's starting screen (`app/assets/intro.js`).
 
 `app/assets/pengu/core.dll` loads that plugin. It is the signed library that Rose ships, made from Pengu Loader 1.1.6 and pinned by its SHA-256 in `app/src/pengu.blood`. Rose does not publish the source of its changes. The app copies it to `Program Files\LeagueAccounts Client Button` and registers it the way Pengu Loader does, in an elevated run of itself that does only this. When the client starts, the library reads `%LOCALAPPDATA%\Rose\config.ini`: the app sets `disabled=0` when it starts and `disabled=1` when it closes, without elevation. Never empty `loaderpath` there while the library is registered: it then tries to delete itself, and League cannot start without it. It works only with clients built on Chromium 108 (`libcef.dll`); after a client engine update, both the library and the expected version need a change. Never hide it from Riot or Vanguard.
+
+## The accounts inside the Riot Client
+
+With **Quick login in the Riot Client** on, `app/src/quick.blood` looks for a Riot Client on screen that waits for a login. It replaces that window with the one the app starts for every login (`app/src/riot_window.blood`) and runs `app/assets/quick_login.js` in it, which draws the list and answers which account was picked. The page gets names, ranks and random-looking ids, never the list's passwords: the one of the picked account goes into Riot's own form, as for the other logins. `wheel.js` is copied into that script too.
+
+A Riot Client is left alone when it is hidden, runs as administrator, or was opened for a game other than League or TFT. When that window can't be opened, Riot's own comes back and is not replaced again until the client is closed or signed in.
 
 ## Translations
 

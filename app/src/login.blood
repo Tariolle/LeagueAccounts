@@ -250,6 +250,12 @@ fn sign_in_with(o: LoginOptions, mut window: RiotWindow) -> LoginOutcome needs {
         Attempt.wait(POLL_MS)
     }
     window.sign_in(o.name, o.password)?
+    after_sign_in(o, mut window)?
+    .SignedIn
+}
+
+/// What follows once Riot confirmed the account in the window this app started.
+fn after_sign_in(o: LoginOptions, mut window: RiotWindow) needs { Attempt, Pc, Http, Log, std.sys.Fs, std.sys.Clock } fails { Stopped } {
     check_account(o)?
     if o.game is .Some(game) {
         wait_for_session(mut window)?
@@ -266,7 +272,6 @@ fn sign_in_with(o: LoginOptions, mut window: RiotWindow) -> LoginOutcome needs {
         go_on()?
     }
     Attempt.step(.Done)
-    .SignedIn
 }
 
 fn sign_out(api: LocalApi) needs { Attempt, Http } fails { Stopped } {
