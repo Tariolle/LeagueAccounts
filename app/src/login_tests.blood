@@ -35,6 +35,10 @@ struct World {
     closes_times: u64 = 0
     game_until: Option<u64> = .None
     ends_session: bool = false
+    /// The game closes before it says who plays, and Riot's service starts nothing any more until
+    /// it is a new one.
+    hangs: bool = false
+    hung: bool = false
     watch_from: Option<u64> = .None
     patches: Vec<PatchTime> = []
     /// Until this second Riot refuses to start the game, as it must be updated.
@@ -93,6 +97,9 @@ struct World {
     asked: Vec<str> = []
 }
 
+/// Stands for a request that runs out of time.
+const NO_ANSWER: u64 = 1
+
 shareable service Lab {
     fn change(how: fn(mut World));
     fn look() -> World;
@@ -107,13 +114,14 @@ fn World.settle(mut w: World) {
         w.game_at = .None
         w.game = true
         w.game_user = if w.game_answers_as.is_empty() { w.user.clone() } else { w.game_answers_as.clone() }
-        if w.closes_times > 0 { w.closes_times -= 1; w.game_until = .Some(w.now + w.closes_after * 1000) }
+        if w.closes_times > 0 { w.closes_times -= 1; w.game_until = .Some(w.now + w.closes_after * 1000); if w.hangs { w.game_user = "" } }
     }
     if w.game_until is .Some(until) && w.now >= until {
         w.game_until = .None
         w.game = false
         w.game_user = ""
         if w.ends_session { w.user = "" }
+        if w.hangs { w.hung = true }
     }
 }
 
@@ -138,7 +146,7 @@ fn World.close(mut w: World, choice: [str]) {
     if w.never_closes { return }
     for c in choice {
         match c {
-            "10" => { w.service = false; w.listed_until = w.now + w.lingers }
+            "10" => { if w.hung { w.hung = false; w.user = "" }; w.service = false; w.listed_until = w.now + w.lingers }
             "11" => { w.window = false }
             "12" => { w.own = false }
             "leagueclient.exe" => { w.game = false; w.game_user = "" }
@@ -164,6 +172,7 @@ fn World.answer(mut w: World, method: str, url: str, body: str) -> (u64, str) {
     }
     if url.starts_with("https://127.0.0.1:5002") {
         if !w.game { return (0, "") }
+        if w.game_user.is_empty() { return (404, "{}") }
         if url.contains("/lol-login/v1/session") { return (200, "{\"state\":\"SUCCEEDED\",\"username\":${quoted_json(w.game_user)}}") }
         if url.contains("current-summoner") { return (200, "{\"gameName\":\"Player One\",\"tagLine\":\"euw\"}") }
         return (404, "{}")
@@ -205,6 +214,8 @@ fn World.answer(mut w: World, method: str, url: str, body: str) -> (u64, str) {
         let at = w.second()
         w.launches.push(at)
         w.products.push(path.split("/")[4].clone())
+        // It takes the request and never answers.
+        if w.hung { w.now += 4_000; return (NO_ANSWER, "") }
         if w.launch_status != 200 { return (w.launch_status, "{}") }
         for p in w.patches { if at >= p.from && at < p.to { return (424, "{}") } }
         if at < w.blocked_until { return (424, "{}") }
@@ -312,6 +323,7 @@ layer Computer(move start: World): Pc, Http, Attempt, Lab {
     fn send(request: Request) -> Response fails { Fault } {
         let (status, body) = Shared.with_mutex(state) { mut w => w.answer(request.method.name(), request.url, std.text.from_utf8_lossy(request.body)) }
         if status == 0 { fail Fault.of(.Connection) }
+        if status == NO_ANSWER { fail Fault.of(.Timeout) }
         Response { status, body: bytes_of(body) }
     }
 
@@ -608,6 +620,13 @@ test "a game that closes while starting is asked for again" {
     // The game that opens is another account's: never taken for this one's.
     let (wrong, _) = attempt(World { game_answers_as: "someone", ..signed_in([]) }, as_player())
     assert wrong == .Err(.AccountMismatch)
+}
+
+test "a Riot Client that starts nothing after the game closed is replaced soon" {
+    let (result, w) = attempt(World { closes_after: 5, closes_times: 1, hangs: true, ..signed_in([]) }, as_player())
+    assert result == .Ok(.SignedIn)
+    assert w.steps.contains(.Retrying) && w.game && w.user == "Player"
+    assert w.now < 1_000_000 + 90_000
 }
 
 test "the previous window is typed into only with the right method" {

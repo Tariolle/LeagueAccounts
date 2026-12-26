@@ -73,6 +73,15 @@ test "a sign-in Riot refuses for nothing goes on with a fresh client" {
     } } } }
 }
 
+test "a game that closes while starting opens soon with a fresh client" {
+    let world = World { picks: [0], closes_after: 5, closes_times: 1, hangs: true, ..open_riot() }
+    provide { std.sys.SystemFs } { provide { Assets.Folder("la/assets") } { provide { std.sys.MemFs, Log.Null, Vault.Memory, std.sys.Random.Live, std.sys.Clock.Test, Renewals.Live, std.tasks.PoolTasks, Computer(world) } { provide { Hub.Quick(60_000) } {
+        // The app closes after a minute, and a login still under way then ends.
+        let (w, news) = quick_run(quick_on())
+        assert w.user == "Player" && w.game && !quick_failed(news)
+    } } } }
+}
+
 test "a suspended account is said in the app's window" {
     let banned = "{\"lol\":{\"cpid\":\"EUW1\",\"active\":true},\"ban\":{\"restrictions\":[{\"type\":\"PERMANENT_BAN\",\"scope\":\"lol\",\"dat\":{}}]}}"
     let world = World { picks: [0], info: banned, ..open_riot() }

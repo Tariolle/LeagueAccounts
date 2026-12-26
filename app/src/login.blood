@@ -165,9 +165,17 @@ pub fn sign_in_to(o: LoginOptions) -> LoginOutcome needs { Attempt, Pc, Http, Lo
         // Each failure is written down, also when a later try works.
         Log.record(.LoginWaiting, failed.reason())
         pause(TRY_AGAIN_MS)?
+        if failed == .GameLaunchFailed { start_afresh() }
         tries += 1
         last = failed
     }
+}
+
+/// Closes the Riot Client after a game didn't start: its service can go on answering while it
+/// starts nothing any more.
+fn start_afresh() needs { Attempt, Pc, std.sys.Fs } {
+    if in_match() { return }
+    if riot_client_path() is .Some(service) { RiotWindow { service }.close_client() catch { Stopped { .. } => () } }
 }
 
 fn sign_in_once(o: LoginOptions) -> LoginOutcome needs { Attempt, Pc, Http, Log, Assets, std.sys.Fs, std.sys.Clock } fails { Stopped } {
@@ -414,6 +422,11 @@ fn start_game(game: Game, o: LoginOptions) needs { Attempt, Pc, Http, Log, std.s
 const LAUNCH_TURNS: u64 = 40
 /// How long Riot's session may be gone after the game closed again.
 const LOST_TURNS: u64 = 6
+/// The same before the game opened, when a busy computer can also keep Riot from answering.
+const LOST_EARLY_TURNS: u64 = 12
+/// How long Riot may leave the launch unanswered after the game closed again. Its service often
+/// ends with the game, and then a new one is the way on.
+const REOPEN_MS: u64 = 20_000
 const UPDATE_TURNS: u64 = 1_800
 /// Without a byte or a percent more for this long, the update is stuck.
 const STUCK_TURNS: u64 = 240
@@ -490,6 +503,7 @@ fn launch(game: Game, o: LoginOptions) needs { Attempt, Pc, Http, Log, std.sys.F
     let (asked, blocked, opened): (bool, bool, bool) = (false, false, false)
     let (turns, update_turns, stuck, lost, ticks): (u64, u64, u64, u64, u64) = (0, 0, 0, 0, 0)
     let seen: Option<(u64, Option<u64>)> = .None
+    let closed_at: Option<u64> = .None
     while turns < LAUNCH_TURNS {
         go_on()?
         let now = game_status()
@@ -514,11 +528,17 @@ fn launch(game: Game, o: LoginOptions) needs { Attempt, Pc, Http, Log, std.sys.F
             // Its own sign-in gets the whole time too.
             if !opened { opened = true; turns = 0 }
             lost = 0
-        } else if opened {
-            // It closed again: ask once more, unless Riot's session went with it.
-            asked = false
-            lost = if now.riot_user.is_none() { lost + 1 } else { 0 }
-            if lost >= LOST_TURNS { fail stop(.GameLaunchFailed) }
+            closed_at = .None
+        } else {
+            // Without Riot's session no game starts.
+            if opened {
+                // It closed again: ask once more.
+                asked = false
+                if closed_at.is_none() { closed_at = .Some(Attempt.clock()) }
+            }
+            // During an update Riot can be gone for longer.
+            lost = if now.riot_user.is_none() && (opened || !blocked && patch.is_none()) { lost + 1 } else { 0 }
+            if lost >= (if opened { LOST_TURNS } else { LOST_EARLY_TURNS }) { fail stop(.GameLaunchFailed) }
         }
         let ours = now.is(o.name)
         let why = if now.open() { Reason.GameIdentityPending } else if ours { Reason.GameProcessPending } else { Reason.AuthUnavailable }
@@ -526,8 +546,12 @@ fn launch(game: Game, o: LoginOptions) needs { Attempt, Pc, Http, Log, std.sys.F
         let turn_to_ask = if blocked { update_turns % ASK_AGAIN_TURNS == 0 } else { turns % 2 == 0 }
         if !asked && !running_patch && !now.open() && ours && turn_to_ask {
             match ask_launch(game, o)? {
-                .Accepted => { asked = true; blocked = patch.is_some() }
-                .Pending => { blocked = patch.is_some(); why = .LaunchPending }
+                .Accepted => { asked = true; closed_at = .None; blocked = patch.is_some() }
+                .Pending => {
+                    blocked = patch.is_some()
+                    why = .LaunchPending
+                    if !blocked && closed_at is .Some(at) && Attempt.clock() - at >= REOPEN_MS { fail stop(.GameLaunchFailed) }
+                }
                 .Updating => { blocked = true }
                 .Rejected => { blocked = patch.is_some(); why = .LaunchRejected }
             }

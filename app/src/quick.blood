@@ -229,6 +229,7 @@ fn sign_in_picked(core: Mutex<Core>, system: Lang, mut w: RiotWindow, token: str
             if why.passes() {
                 // As for any other login, a fresh Riot Client usually helps.
                 w.close_own() catch { Stopped { .. } => () }
+                if why == .GameLaunchFailed { start_afresh() }
                 first = try { Result<LoginOutcome, LoginError>.Ok(sign_in_to(o)?) } catch { Stopped { why } => .Err(why) }
             } else if why != .Cancelled && signed_out && say_in_page(mut w, words.error(why.code())) { again = true }
             else { bring_back(mut w) }
