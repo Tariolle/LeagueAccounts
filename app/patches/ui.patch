@@ -1,14 +1,14 @@
 diff --git a/routing/ephemera.blood b/routing/ephemera.blood
-index 90a19c6..1cc76df 100644
+index cba518d..03df783 100644
 --- a/routing/ephemera.blood
 +++ b/routing/ephemera.blood
-@@ -533,6 +533,16 @@ pub fn Ephemera.scroll_by(mut e: ui.engine.Ephemera, id: ui.Id, dy: f32, most: f
+@@ -573,6 +573,16 @@ pub fn Ephemera.scroll_by(mut e: ui.engine.Ephemera, id: ui.Id, dy: f32, most: f
      scroll_set(mut e, id, ui.engine.Sprung.rest(to), t_ns)
  }
  
 +/// Like `scroll_by`, gliding on `spring` to where the turns of the wheel so far lead.
 +@budget(max_heap_allocs: 0)
-+pub fn Ephemera.scroll_glide(mut e: ui.engine.Ephemera, id: ui.Id, dy: f32, most: f32, t_ns: u64, spring: Option<ui.motion.Spring>) -> bool {
++pub fn Ephemera.scroll_glide(mut e: ui.engine.Ephemera, id: ui.Id, dy: f32, most: f32, t_ns: u64, spring: Option<motion.Spring>) -> bool {
 +    if !std.f32.is_finite(dy) { return false }
 +    let to = ui.engine.clamp(e.scroll_of(id) + dy, ui.nonneg_f32(most))
 +    let from = e.scroll_at(id, t_ns)
@@ -20,7 +20,7 @@ index 90a19c6..1cc76df 100644
  /// follows the hand less and less (the 0.55 rubber band) and springs back to the end on
  /// `spring`; with no spring it stops at the end. Momentum is the OS's: it sends more pans.
 diff --git a/slab/layout.blood b/slab/layout.blood
-index 504aa23..edf8ce1 100644
+index 458c6bc..61e8835 100644
 --- a/slab/layout.blood
 +++ b/slab/layout.blood
 @@ -50,6 +50,19 @@ fn field_flags(decl: ui.engine.Decl, i: u64) -> (bool, bool) {
@@ -44,18 +44,18 @@ index 504aa23..edf8ce1 100644
  pub fn is_multiline_field(decl: ui.engine.Decl, i: u64) -> bool {
      let (is_ml, _) = field_flags(decl, i)
 diff --git a/step.blood b/step.blood
-index fe6b4dc..043aad2 100644
+index 9a033f3..95496bc 100644
 --- a/step.blood
 +++ b/step.blood
-@@ -4100,6 +4100,7 @@ priv fn on_wheel<Msg>(
+@@ -4167,6 +4167,7 @@ priv fn on_wheel<Msg>(
      let allow_stretch = w.motion.pref is .Full
      let has_dy = std.f32.is_finite(dy) && dy != 0.0
      let moved = false
-+    let glide: Option<ui.motion.Spring> = if !precise && w.motion.spring(.Scroll).is_some() { .Some(ui.motion.SWIFT.enter) } else { .None }
++    let glide: Option<motion.Spring> = if !precise && w.motion.spring(.Scroll).is_some() { .Some(motion.SWIFT.enter) } else { .None }
      if has_dy || (is_direct && phase is .Began) {
          let rem = if has_dy { dy } else { 0.0 }
          let cursor = w.pointer_routes_len()
-@@ -4116,6 +4117,11 @@ priv fn on_wheel<Msg>(
+@@ -4183,6 +4184,11 @@ priv fn on_wheel<Msg>(
                  if relaxed { moved = true }
                  rem = rem - used_relax
              }
@@ -68,12 +68,12 @@ index fe6b4dc..043aad2 100644
                  let before = w.eph.scroll_at(id, w.now_ns).x
                  if w.eph.scroll_by(id, rem, s.most, w.now_ns) {
 diff --git a/win/d3d12_win.c b/win/d3d12_win.c
-index ec11804..3eae854 100644
+index 5f54b87..6b48ef0 100644
 --- a/win/d3d12_win.c
 +++ b/win/d3d12_win.c
-@@ -48,6 +48,11 @@ _Static_assert(MAX_CLIPS == UI_CLIP_CAP, "MAX_CLIPS must match ui_clips.h UI_CLI
- #define MAX_STROKES        4096u
- #define MAX_IMAGE_INSTS    1024u
+@@ -58,6 +58,11 @@ _Static_assert(MAX_CLIPS == UI_CLIP_CAP, "MAX_CLIPS must match ui_clips.h UI_CLI
+ #define MAX_SHADER_SRC_BYTES   (8uLL << 20)
+ #define UI_D3DCOMPILE_OPT_L3   (1u << 15) // D3DCOMPILE_OPTIMIZATION_LEVEL3 (no WARNINGS_ARE_ERRORS)
  #define MAX_IMAGES         256u
 +// Pictures wait in one buffer to be copied; larger ones bring a buffer of their own.
 +#define COPY_BYTES         (1u << 20)
@@ -82,25 +82,27 @@ index ec11804..3eae854 100644
 +#define IMAGE_PLACE        65536u
  #define MAX_IMAGE_DIM      16384u
  
- // Shader-visible SRV descriptor heap layout (340 slots total, 0 sampler heap):
-@@ -453,6 +458,7 @@ typedef struct TexSlot {
+ // Shader-visible SRV descriptor heap layout (342 slots total, 0 sampler heap):
+@@ -676,6 +681,7 @@ typedef struct TexSlot {
      uint32_t        w;
      uint32_t        h;
      bool            premul;
-+    bool            changed;    // Since the last frame.
++    bool            changed;      // Since the last frame.
  } TexSlot;
  
- struct UiGpu {
-@@ -530,6 +536,27 @@ struct UiGpu {
-     ImageInst                  *imgs;
-     uint32_t                    prev_clip_count;
-     uint32_t                    icon_run_prefix;
-+
+ typedef struct UiGlyphBand {
+@@ -820,6 +826,30 @@ struct UiGpu {
+     uint32_t                    ct_quads_cap;
+     UiLastFrame                 last_frame;
+ 
 +    // What the last frame drew, and what each back buffer has missed since it was drawn.
-+    uint8_t                    *last_frame;
-+    size_t                      last_len;
-+    size_t                      last_cap;
-+    uint32_t                    last_n[6];
++    uint8_t                    *prev_frame;
++    size_t                      prev_len;
++    size_t                      prev_cap;
++    uint32_t                    prev_n[6];
++    uint64_t                    prev_pso_gen;
++    bool                        prev_ct_ready;
++    uint32_t                    prev_ct_params;
 +    D3D12_RECT                  missed[SWAPCHAIN_BUFFERS];
 +    bool                        redraw_all;
 +
@@ -116,10 +118,11 @@ index ec11804..3eae854 100644
 +    ID3D12Resource             *copy_large[MAX_LARGE_COPIES];
 +    uint32_t                    copy_large_n;
 +    ID3D12Heap                 *image_heap;
- };
- 
- static D3D12_CPU_DESCRIPTOR_HANDLE srv_cpu(UiGpu *g, uint32_t slot) {
-@@ -574,11 +601,29 @@ static void wait_fence_value(UiGpu *g, uint64_t val) {
++
+     // Per-window async HLSL shader reload state (guarded by pso_mu; worker spawned lazily).
+     SRWLOCK                     pso_mu;
+     CONDITION_VARIABLE          shader_cv;
+@@ -923,6 +953,26 @@ static bool wait_fence_value(UiGpu *g, uint64_t val) {
      }
  }
  
@@ -136,28 +139,33 @@ index ec11804..3eae854 100644
 +    if (FAILED(ID3D12GraphicsCommandList_Close(g->copy_cmd))) return;
 +    ID3D12CommandList *lists[1] = { (ID3D12CommandList *)g->copy_cmd };
 +    ID3D12CommandQueue_ExecuteCommandLists(g->shared->queue, 1u, lists);
-+    uint64_t sig = ++g->fence_next;
-+    if (SUCCEEDED(ID3D12CommandQueue_Signal(g->shared->queue, g->fence, sig))) g->copy_fence = sig;
++    uint64_t sig = g->fence_next + 1uLL;
++    if (SUCCEEDED(ID3D12CommandQueue_Signal(g->shared->queue, g->fence, sig))) {
++        g->fence_next = sig;
++        g->copy_fence = sig;
++    }
 +}
 +
- static void wait_gpu_idle(UiGpu *g) {
-     if (!g || !g->shared || !g->shared->device || !g->shared->queue || !g->fence) return;
-     // Never signal/wait on a removed device or a mismatched generation.
-     if (g->dev_gen != g->shared->generation) return;
-     if (ID3D12Device_GetDeviceRemovedReason(g->shared->device) != S_OK) return;
+ static bool wait_gpu_idle(UiGpu *g) {
+     if (!g) return false;
+     if (!g->shared || !g->shared->device || !g->shared->queue || !g->fence) {
+@@ -935,6 +985,7 @@ static bool wait_gpu_idle(UiGpu *g) {
+         g->device_lost = true;
+         return false;
+     }
 +    submit_copies(g);
-     uint64_t sig = ++g->fence_next;
-     if (SUCCEEDED(ID3D12CommandQueue_Signal(g->shared->queue, g->fence, sig))) {
-         wait_fence_value(g, sig);
-@@ -684,6 +729,7 @@ static void write_tex_srv(ID3D12Device *dev, ID3D12Resource *tex, DXGI_FORMAT fm
+     uint64_t sig = g->fence_next + 1uLL;
+     HRESULT hr = ID3D12CommandQueue_Signal(g->shared->queue, g->fence, sig);
+     if (FAILED(hr)) {
+@@ -1165,6 +1216,7 @@ static void drop_swapchain_bufs(UiGpu *g) {
  }
  
  static void drop_targets(UiGpu *g) {
 +    g->redraw_all = true;
-     for (uint32_t i = 0u; i < SWAPCHAIN_BUFFERS; i++) COM_RELEASE(g->sc_bufs[i]);
-     COM_RELEASE(g->target_tex);
+     drop_swapchain_bufs(g);
+     drop_offscreen_target(g);
      COM_RELEASE(g->readback_buf);
-@@ -782,7 +828,8 @@ static bool configure_targets(UiGpu *g) {
+@@ -1272,7 +1324,8 @@ static bool configure_targets(UiGpu *g) {
          scd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
          scd.BufferCount = SWAPCHAIN_BUFFERS;
          scd.Scaling = DXGI_SCALING_STRETCH;
@@ -167,14 +175,17 @@ index ec11804..3eae854 100644
          scd.AlphaMode = (g->surf.kind == UI_WIN_SURFACE_DCOMP)
              ? DXGI_ALPHA_MODE_PREMULTIPLIED
              : DXGI_ALPHA_MODE_IGNORE;
-@@ -834,47 +881,108 @@ static bool configure_targets(UiGpu *g) {
+@@ -1333,51 +1386,111 @@ static bool configure_targets(UiGpu *g) {
      return true;
  }
  
 +// Starts a group of copies once the group before it is done.
 +static bool begin_copies(UiGpu *g) {
 +    if (g->copy_n > 0u) return true;
-+    wait_fence_value(g, g->copy_fence);
++    if (!wait_fence_value(g, g->copy_fence)) {
++        g->device_lost = true;
++        return false;
++    }
 +    release_large_copies(g);
 +    g->copy_at = 0u;
 +    return SUCCEEDED(ID3D12CommandAllocator_Reset(g->copy_alloc))
@@ -271,22 +282,26 @@ index ec11804..3eae854 100644
      for (uint32_t y = 0u; y < h; y++) {
 -        memcpy(mapped + (size_t)y * aligned_pitch, pixels + (size_t)y * src_row_bytes, tight);
 +        memcpy(mapped + at + (size_t)y * aligned_pitch, pixels + (size_t)y * src_row_bytes, tight);
-+    }
+     }
+-    ID3D12Resource_Unmap(stage, 0u, NULL);
+-
+-    // Wait for GPU idle and execute a quick copy+transition using ring slot 0 allocator.
+-    if (!wait_gpu_idle(g)) {
+-        COM_RELEASE(stage);
+-        COM_RELEASE(tex);
+-        return false;
 +    if (large) {
 +        ID3D12Resource_Unmap(stage, 0u, NULL);
 +        g->copy_large[g->copy_large_n++] = stage;
 +    } else {
 +        g->copy_at = (uint32_t)align_up(at + stage_bytes, (uint64_t)D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT);
      }
--    ID3D12Resource_Unmap(stage, 0u, NULL);
- 
--    // Wait for GPU idle and execute a quick copy+transition using ring slot 0 allocator.
--    wait_gpu_idle(g);
 -    ID3D12CommandAllocator *alloc = g->allocs[0];
 -    if (FAILED(ID3D12CommandAllocator_Reset(alloc)) || FAILED(ID3D12GraphicsCommandList_Reset(g->cmd, alloc, NULL))) {
 -        COM_RELEASE(stage);
 -        COM_RELEASE(tex);
 -        return false;
++
 +    if (placed) {
 +        // Another picture may have had this place.
 +        D3D12_RESOURCE_BARRIER b;
@@ -299,7 +314,7 @@ index ec11804..3eae854 100644
      D3D12_TEXTURE_COPY_LOCATION dst_loc = {
          .pResource = tex,
          .Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
-@@ -884,7 +992,7 @@ static bool upload_rgba_to_tex(
+@@ -1387,7 +1500,7 @@ static bool upload_rgba_to_tex(
          .pResource = stage,
          .Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
          .PlacedFootprint = {
@@ -308,7 +323,7 @@ index ec11804..3eae854 100644
              .Footprint = {
                  .Format = tex_fmt,
                  .Width = w,
-@@ -894,17 +1002,9 @@ static bool upload_rgba_to_tex(
+@@ -1397,22 +1510,9 @@ static bool upload_rgba_to_tex(
              },
          },
      };
@@ -321,16 +336,21 @@ index ec11804..3eae854 100644
 -    }
 -    ID3D12CommandList *lists[1] = { (ID3D12CommandList *)g->cmd };
 -    ID3D12CommandQueue_ExecuteCommandLists(g->shared->queue, 1u, lists);
--    wait_gpu_idle(g);
+-    bool done = wait_gpu_idle(g);
 -    COM_RELEASE(stage);
+-    if (!done) {
+-        g->device_lost = true;
+-        COM_RELEASE(tex);
+-        return false;
+-    }
 +    ID3D12GraphicsCommandList_CopyTextureRegion(g->copy_cmd, &dst_loc, 0u, 0u, 0u, &src_loc, NULL);
 +    barrier_transition(g->copy_cmd, tex, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
 +    g->copy_n++;
      *out_tex = tex;
      return true;
  }
-@@ -935,6 +1035,15 @@ static void release_gpu_objects(UiGpu *g, bool skip_wait) {
-     COM_RELEASE(g->ring_buf);
+@@ -1479,6 +1579,15 @@ static void release_gpu_objects(UiGpu *g, bool skip_wait, bool keep_retained) {
+     }
      COM_RELEASE(g->cmd);
      for (uint32_t i = 0u; i < RING_COUNT; i++) COM_RELEASE(g->allocs[i]);
 +    COM_RELEASE(g->image_heap);
@@ -345,7 +365,7 @@ index ec11804..3eae854 100644
      COM_RELEASE(g->fence);
      COM_RELEASE(g->rtv_heap);
      COM_RELEASE(g->srv_heap);
-@@ -977,6 +1086,21 @@ static bool create_gpu_objects(UiGpu *g) {
+@@ -1588,6 +1697,21 @@ static bool create_gpu_objects(UiGpu *g) {
          return false;
      }
      (void)ID3D12GraphicsCommandList_Close(g->cmd);
@@ -367,36 +387,57 @@ index ec11804..3eae854 100644
  
      // 3. Persistent triple-buffered UPLOAD ring (every section aligned to 1280 bytes).
      uint64_t off = 0uLL;
-@@ -1015,7 +1139,7 @@ static bool create_gpu_objects(UiGpu *g) {
+@@ -1626,7 +1750,7 @@ static bool create_gpu_objects(UiGpu *g) {
  
      // 5. Dummy 1x1 transparent RGBA8 texture (bound when no image slot is selected).
      static const uint8_t zero_px[4] = { 0u, 0u, 0u, 0u };
 -    if (!upload_rgba_to_tex(g, zero_px, 1u, 1u, 4u, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, &g->dummy_tex)) return false;
 +    if (!upload_rgba_to_tex(g, zero_px, 1u, 1u, 4u, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, 0u, NULL, &g->dummy_tex)) return false;
      write_tex_srv(dev, g->dummy_tex, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, srv_cpu(g, SRV_SLOT_DUMMY));
- 
-     return configure_targets(g);
-@@ -1065,6 +1189,7 @@ void ui_gpu_destroy(UiGpu *g) {
+     write_tex_srv(dev, g->dummy_tex, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, srv_cpu(g, SRV_SLOT_TARGET));
+     // SRV_SLOT_ATLAS_CT is never bound while atlas_ct_tex == NULL (encode_scene_pass binds
+@@ -1732,6 +1856,7 @@ void ui_gpu_destroy(UiGpu *g) {
          ui_text_destroy(g->text);
          g->text = NULL;
      }
-+    free(g->last_frame);
++    free(g->prev_frame);
+     free(g->ct_quads);
      free(g->strokes);
      free(g->imgs);
-     free(g->clips);
-@@ -1379,6 +1504,107 @@ void ui_gpu_set_icon_run_prefix(UiGpu *g, uint32_t count) {
+@@ -1857,7 +1982,7 @@ bool ui_gpu_recover_device_removed(UiGpu *g) {
+         TexSlot *ts = &g->images[i];
+         if (!ts->shadow || ts->w == 0u || ts->h == 0u) continue;
+         ID3D12Resource *tex = NULL;
+-        if (upload_rgba_to_tex(g, ts->shadow, ts->w, ts->h, ts->w * 4u, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, &tex)) {
++        if (upload_rgba_to_tex(g, ts->shadow, ts->w, ts->h, ts->w * 4u, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, i + 1u, NULL, &tex)) {
+             ts->tex = tex;
+             write_tex_srv(g->shared->device, tex, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, srv_cpu(g, SRV_SLOT_IMAGES + i));
+         } else if (g->device_lost) {
+@@ -2652,15 +2777,15 @@ static void draw_layer(
+ static void encode_scene_pass(
+     UiGpu *g, ID3D12GraphicsCommandList *cmd,
+     D3D12_CPU_DESCRIPTOR_HANDLE rtv,
++    D3D12_RECT scissor,
+     const UiLastFrame *f, const UiPsoSet *psos
+ ) {
+     float clear_rgba[4];
+     fill_target_clear_rgba(g, clear_rgba);
+     ID3D12GraphicsCommandList_OMSetRenderTargets(cmd, 1u, &rtv, FALSE, NULL);
+-    ID3D12GraphicsCommandList_ClearRenderTargetView(cmd, rtv, clear_rgba, 0u, NULL);
++    ID3D12GraphicsCommandList_ClearRenderTargetView(cmd, rtv, clear_rgba, 1u, &scissor);
+ 
+     D3D12_VIEWPORT vp = { 0.0f, 0.0f, (float)g->px_w, (float)g->px_h, 0.0f, 1.0f };
+-    D3D12_RECT scissor = { 0, 0, (LONG)g->px_w, (LONG)g->px_h };
+     ID3D12GraphicsCommandList_RSSetViewports(cmd, 1u, &vp);
+     ID3D12GraphicsCommandList_RSSetScissorRects(cmd, 1u, &scissor);
+     ID3D12GraphicsCommandList_IASetPrimitiveTopology(cmd, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+@@ -3184,6 +3309,110 @@ void ui_gpu_set_icon_run_prefix(UiGpu *g, uint32_t count) {
      if (g) g->icon_run_prefix = count;
  }
  
 +// -----------------------------------------------------------------------------
 +// What changed between two frames
 +// -----------------------------------------------------------------------------
-+static float half_to_float(uint32_t h) {
-+    uint32_t e = (h >> 10) & 0x1Fu, m = h & 0x3FFu;
-+    if (e == 0u) return (float)m / 16777216.0f;
-+    return ldexpf((float)(m + 1024u), (int)e - 25);
-+}
-+
 +static void grow_rect(D3D12_RECT *r, float x0, float y0, float x1, float y1) {
 +    LONG l = (LONG)floorf(x0) - 1, t = (LONG)floorf(y0) - 1, rr = (LONG)ceilf(x1) + 1, b = (LONG)ceilf(y1) + 1;
 +    if (r->right <= r->left) { *r = (D3D12_RECT){ l, t, rr, b }; return; }
@@ -404,6 +445,15 @@ index ec11804..3eae854 100644
 +    if (t < r->top) r->top = t;
 +    if (rr > r->right) r->right = rr;
 +    if (b > r->bottom) r->bottom = b;
++}
++
++static D3D12_RECT clamp_scissor(D3D12_RECT r, D3D12_RECT whole) {
++    if (r.left < 0) r.left = 0;
++    if (r.top < 0) r.top = 0;
++    if (r.right > whole.right) r.right = whole.right;
++    if (r.bottom > whole.bottom) r.bottom = whole.bottom;
++    if (r.right <= r.left || r.bottom <= r.top) return (D3D12_RECT){ 0, 0, 1, 1 };
++    return r;
 +}
 +
 +// Grows `r` by the pixels one instance can touch. The first four lanes of quads and images are
@@ -417,13 +467,13 @@ index ec11804..3eae854 100644
 +        uint16_t sh[4];
 +        memcpy(&what, at + offsetof(QuadInst, kind), sizeof(what));
 +        memcpy(sh, at + offsetof(QuadInst, shadow), sizeof(sh));
-+        float blur = half_to_float(sh[0]), dy = half_to_float(sh[1] & 0x7FFFu), alpha = half_to_float(sh[3]);
++        float blur = ui_f16_bits_to_f32(sh[0]), dy = ui_f16_bits_to_f32(sh[1] & 0x7FFFu), alpha = ui_f16_bits_to_f32(sh[3]);
 +        float pad = (what == 0u && blur > 0.01f && alpha > 0.001f) ? blur * 2.4f + dy + 2.0f : 1.5f;
 +        grow_rect(r, (f[0] - pad) * scale, (f[1] - pad) * scale, (f[0] + f[2] + pad) * scale, (f[1] + f[3] + pad) * scale);
 +    } else if (kind == 1u) {
 +        uint32_t size;
 +        memcpy(&size, at + offsetof(GlyphInst, size), sizeof(size));
-+        grow_rect(r, f[0], f[1], f[0] + half_to_float(size & 0xFFFFu) + 1.0f, f[1] + half_to_float(size >> 16) + 1.0f);
++        grow_rect(r, f[0], f[1], f[0] + ui_f16_bits_to_f32((uint16_t)(size & 0xFFFFu)) + 1.0f, f[1] + ui_f16_bits_to_f32((uint16_t)(size >> 16)) + 1.0f);
 +    } else if (kind == 5u) {
 +        // As in stroke_vs.
 +        float c[8], lo[2], hi[2];
@@ -452,7 +502,7 @@ index ec11804..3eae854 100644
 +    const size_t each[6] = { sizeof(QuadInst), sizeof(GlyphInst), sizeof(ImageInst), sizeof(ClipRect), sizeof(TriInst), sizeof(StrokeInst) };
 +    size_t len = 0u;
 +    for (int k = 0; k < 6; k++) len += (size_t)n[k] * each[k];
-+    bool known = !g->redraw_all && g->last_frame && g->last_len == len && memcmp(n, g->last_n, sizeof(g->last_n)) == 0;
++    bool known = !g->redraw_all && g->prev_frame && g->prev_len == len && memcmp(n, g->prev_n, sizeof(g->prev_n)) == 0;
 +    size_t at = 0u;
 +    for (uint32_t i = 0u; i < n[2]; i++) {
 +        uint32_t slot = g->imgs[i].image;
@@ -461,10 +511,10 @@ index ec11804..3eae854 100644
 +    for (uint32_t i = 0u; i < MAX_IMAGES; i++) g->images[i].changed = false;
 +    for (int k = 0; k < 6 && known; k++) {
 +        size_t part = (size_t)n[k] * each[k];
-+        if (part > 0u && memcmp(g->last_frame + at, src[k], part) != 0) {
++        if (part > 0u && memcmp(g->prev_frame + at, src[k], part) != 0) {
 +            if (k == 3 || k == 4) known = false;
 +            for (uint32_t i = 0u; i < n[k] && known; i++) {
-+                const uint8_t *a = g->last_frame + at + (size_t)i * each[k], *b = (const uint8_t *)src[k] + (size_t)i * each[k];
++                const uint8_t *a = g->prev_frame + at + (size_t)i * each[k], *b = (const uint8_t *)src[k] + (size_t)i * each[k];
 +                if (memcmp(a, b, each[k]) == 0) continue;
 +                grow_by(changed, (uint32_t)k, a, g->scale);
 +                grow_by(changed, (uint32_t)k, b, g->scale);
@@ -472,86 +522,123 @@ index ec11804..3eae854 100644
 +        }
 +        at += part;
 +    }
-+    if (len > g->last_cap) {
-+        uint8_t *more = realloc(g->last_frame, len + len / 4u);
-+        if (!more) { g->last_len = 0u; g->redraw_all = true; return false; }
-+        g->last_frame = more;
-+        g->last_cap = len + len / 4u;
++    if (len > g->prev_cap) {
++        uint8_t *more = realloc(g->prev_frame, len + len / 4u);
++        if (!more) { g->prev_len = 0u; g->redraw_all = true; return false; }
++        g->prev_frame = more;
++        g->prev_cap = len + len / 4u;
 +    }
 +    at = 0u;
 +    for (int k = 0; k < 6; k++) {
 +        size_t part = (size_t)n[k] * each[k];
-+        if (part > 0u) memcpy(g->last_frame + at, src[k], part);
++        if (part > 0u) memcpy(g->prev_frame + at, src[k], part);
 +        at += part;
 +    }
-+    g->last_len = len;
-+    memcpy(g->last_n, n, sizeof(g->last_n));
++    g->prev_len = len;
++    memcpy(g->prev_n, n, sizeof(g->prev_n));
 +    return known;
 +}
 +
  uint64_t ui_gpu_render(
      UiGpu *g,
      const QuadInst *quads, uint32_t quad_count,
-@@ -1400,6 +1626,7 @@ uint64_t ui_gpu_render(
+@@ -3205,6 +3434,7 @@ uint64_t ui_gpu_render(
      if (!use_offscreen) {
          wait_frame_latency(g, FRAME_LATENCY_WAIT_MS);
      }
 +    submit_copies(g);
-     ui_text_begin_frame(g->text);
- 
-     // 1. Partition quads (base then overlay, band-sorted), prepending opaque sidebar backing if requested.
-@@ -1591,6 +1818,8 @@ uint64_t ui_gpu_render(
+     UiLastFrame *lf = &g->last_frame;
+     lf->valid = false;
+     lf->ct_ready = false;
+@@ -3472,12 +3702,13 @@ uint64_t ui_gpu_render(
      }
-     ID3D12Resource *rt_res = NULL;
-     D3D12_CPU_DESCRIPTOR_HANDLE rtv;
-+    D3D12_RECT whole = { 0, 0, (LONG)g->px_w, (LONG)g->px_h };
-+    D3D12_RECT scissor = whole;
-     if (use_offscreen) {
-         if (!g->target_tex) {
+     ID3D12Resource *sc_res = NULL;
+     D3D12_CPU_DESCRIPTOR_HANDLE sc_rtv = { 0 };
++    UINT bb = 0u;
+     if (!use_offscreen) {
+         if (!g->swapchain) {
              (void)ID3D12GraphicsCommandList_Close(g->cmd);
-@@ -1612,6 +1841,21 @@ uint64_t ui_gpu_render(
+             return 0uLL;
          }
-         rt_res = g->sc_bufs[bb];
-         rtv = rtv_cpu(g, bb);
+-        UINT bb = IDXGISwapChain3_GetCurrentBackBufferIndex(g->swapchain);
++        bb = IDXGISwapChain3_GetCurrentBackBufferIndex(g->swapchain);
+         if (bb >= SWAPCHAIN_BUFFERS || !g->sc_bufs[bb]) {
+             (void)ID3D12GraphicsCommandList_Close(g->cmd);
+             return 0uLL;
+@@ -3586,7 +3817,36 @@ uint64_t ui_gpu_render(
+     UiPsoSet psos = { 0 };
+     uint64_t pso_gen = 0uLL;
+     acquire_frame_psos(g, &psos, &pso_gen);
+-    encode_scene_pass(g, g->cmd, scene_rtv, lf, &psos);
++    D3D12_RECT whole = { 0, 0, (LONG)g->px_w, (LONG)g->px_h };
++    D3D12_RECT scene_scissor = whole;
++    D3D12_RECT resolve_scissor = whole;
++    if (use_offscreen) {
++        g->redraw_all = true;
++    } else {
++        if (pso_gen != g->prev_pso_gen || lf->ct_ready != g->prev_ct_ready || lf->ct_params != g->prev_ct_params
++            || (is_dcomp && !g->target_fresh)) {
++            g->redraw_all = true;
++        }
 +        const uint32_t counts[6] = { qn, gn, in_n, upload_cn, tn, sn };
 +        D3D12_RECT changed = { 0, 0, 0, 0 };
 +        bool part = find_changes(g, counts, s_src, &changed);
++        g->prev_pso_gen = pso_gen;
++        g->prev_ct_ready = lf->ct_ready;
++        g->prev_ct_params = lf->ct_params;
 +        g->redraw_all = false;
 +        for (UINT i = 0u; i < SWAPCHAIN_BUFFERS; i++) {
 +            if (!part) g->missed[i] = whole;
 +            else if (changed.right > changed.left) grow_rect(&g->missed[i], (float)changed.left, (float)changed.top, (float)changed.right, (float)changed.bottom);
 +        }
-+        scissor = g->missed[bb];
-+        if (scissor.left < 0) scissor.left = 0;
-+        if (scissor.top < 0) scissor.top = 0;
-+        if (scissor.right > whole.right) scissor.right = whole.right;
-+        if (scissor.bottom > whole.bottom) scissor.bottom = whole.bottom;
-+        if (scissor.right <= scissor.left || scissor.bottom <= scissor.top) scissor = (D3D12_RECT){ 0, 0, 1, 1 };
++        if (is_dcomp) {
++            scene_scissor = part ? clamp_scissor(changed, whole) : whole;
++            resolve_scissor = clamp_scissor(g->missed[bb], whole);
++        } else {
++            scene_scissor = clamp_scissor(g->missed[bb], whole);
++        }
 +        g->missed[bb] = (D3D12_RECT){ 0, 0, 0, 0 };
-         barrier_transition(g->cmd, rt_res, D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_RENDER_TARGET);
-     }
++    }
++    encode_scene_pass(g, g->cmd, scene_rtv, scene_scissor, lf, &psos);
  
-@@ -1657,10 +1901,9 @@ uint64_t ui_gpu_render(
-         clear_rgba[3] = 1.0f;
-     }
-     ID3D12GraphicsCommandList_OMSetRenderTargets(g->cmd, 1u, &rtv, FALSE, NULL);
--    ID3D12GraphicsCommandList_ClearRenderTargetView(g->cmd, rtv, clear_rgba, 0u, NULL);
-+    ID3D12GraphicsCommandList_ClearRenderTargetView(g->cmd, rtv, clear_rgba, 1u, &scissor);
- 
-     D3D12_VIEWPORT vp = { 0.0f, 0.0f, (float)g->px_w, (float)g->px_h, 0.0f, 1.0f };
--    D3D12_RECT scissor = { 0, 0, (LONG)g->px_w, (LONG)g->px_h };
-     ID3D12GraphicsCommandList_RSSetViewports(g->cmd, 1u, &vp);
-     ID3D12GraphicsCommandList_RSSetScissorRects(g->cmd, 1u, &scissor);
-     ID3D12GraphicsCommandList_IASetPrimitiveTopology(g->cmd, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-@@ -1693,6 +1936,7 @@ uint64_t ui_gpu_render(
- 
-     if (FAILED(ID3D12GraphicsCommandList_Close(g->cmd))) {
-         if (atlas_dirty && dy1 > dy0) ui_text_mark_dirty_range(g->text, dy0, dy1);
+     if (!use_offscreen) {
+         if (is_dcomp) {
+@@ -3595,7 +3855,10 @@ uint64_t ui_gpu_render(
+             barrier_transition(g->cmd, g->target_tex, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+             g->target_state = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+             barrier_transition(g->cmd, sc_res, D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_RENDER_TARGET);
++            D3D12_VIEWPORT vp = { 0.0f, 0.0f, (float)g->px_w, (float)g->px_h, 0.0f, 1.0f };
+             ID3D12GraphicsCommandList_OMSetRenderTargets(g->cmd, 1u, &sc_rtv, FALSE, NULL);
++            ID3D12GraphicsCommandList_RSSetViewports(g->cmd, 1u, &vp);
++            ID3D12GraphicsCommandList_RSSetScissorRects(g->cmd, 1u, &resolve_scissor);
+             ID3D12GraphicsCommandList_SetPipelineState(g->cmd, g->shared->dcomp_pso);
+             ID3D12GraphicsCommandList_SetGraphicsRootDescriptorTable(g->cmd, 4u, srv_gpu(g, SRV_SLOT_TARGET));
+             ID3D12GraphicsCommandList_DrawInstanced(g->cmd, 3u, 1u, 0u, 0u);
+@@ -3651,6 +3914,7 @@ uint64_t ui_gpu_render(
+         if (need_r8) ui_text_mark_dirty_range(g->text, dy0, dy1);
+         if (need_ct) ui_text_mark_dirty_rgba_range(g->text, cy0, cy1);
+         g->target_state = prev_target_state;
 +        g->redraw_all = true;
+         pso_set_release(&psos);
          return 0uLL;
      }
-     ID3D12CommandList *lists[1] = { (ID3D12CommandList *)g->cmd };
-@@ -1738,6 +1982,7 @@ uint64_t ui_gpu_render(
+@@ -3667,6 +3931,7 @@ uint64_t ui_gpu_render(
+             g->frame_latency_ready = false;
+             g->device_lost = true;
+             g->target_fresh = false;
++            g->redraw_all = true;
+             note_recover_failed(g);
+             return 0uLL;
+         }
+@@ -3691,6 +3956,7 @@ uint64_t ui_gpu_render(
+         // would block until timeout or reuse an in-flight allocator. Trigger clean recovery.
+         g->device_lost = true;
+         g->target_fresh = false;
++        g->redraw_all = true;
+         note_recover_failed(g);
+         return 0uLL;
+     }
+@@ -3728,6 +3994,7 @@ uint64_t ui_gpu_render(
  // Faces, Uploaded Images & External Textures
  // -----------------------------------------------------------------------------
  bool ui_gpu_register_face(UiGpu *g, uint32_t face, const uint8_t *spec, uint64_t spec_len, uint32_t weight) {
@@ -559,29 +646,42 @@ index ec11804..3eae854 100644
      return g ? ui_text_register_face(g->text, face, spec, spec_len, weight) : false;
  }
  
-@@ -1757,16 +2002,27 @@ uint32_t ui_gpu_upload_image(UiGpu *g, uint32_t image, const uint8_t *rgba, uint
+@@ -3748,11 +4015,25 @@ uint32_t ui_gpu_upload_image(UiGpu *g, uint32_t image, const uint8_t *rgba, uint
          return 0u;
      }
  
-+    TexSlot *had = &g->images[slot - 1u];
-+    bool same = had->tex && had->w == w && had->h == h;
-+    if (had->tex && !same) {
-+        // Frames that are still being drawn may show the previous picture.
-+        wait_gpu_idle(g);
-+        COM_RELEASE(had->tex);
-+        memset(had, 0, sizeof(*had));
-+    }
-     ID3D12Resource *tex = NULL;
+-    ID3D12Resource *tex = NULL;
 -    if (!upload_rgba_to_tex(g, rgba, w, h, w * 4u, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, &tex)) return 0u;
 -    // upload_rgba_to_tex already synchronized the queue before returning.
--    COM_RELEASE(g->images[slot - 1u].tex);
--    g->images[slot - 1u] = (TexSlot){ .tex = tex, .w = w, .h = h, .premul = false };
-+    if (!upload_rgba_to_tex(g, rgba, w, h, w * 4u, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, slot, same ? had->tex : NULL, &tex)) return 0u;
+     TexSlot *ts = &g->images[slot - 1u];
+-    COM_RELEASE(ts->tex);
++    bool same = ts->tex && ts->w == w && ts->h == h;
++    if (ts->tex && !same) {
++        // Frames that are still being drawn may show the previous picture.
++        if (!wait_gpu_idle(g)) return 0u;
++        COM_RELEASE(ts->tex);
++        if (ts->shadow) {
++            g->image_shadow_total -= (uint64_t)ts->shadow_bytes;
++            free(ts->shadow);
++        }
++        memset(ts, 0, sizeof(*ts));
++    }
++    ID3D12Resource *tex = NULL;
++    if (!upload_rgba_to_tex(g, rgba, w, h, w * 4u, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, slot, same ? ts->tex : NULL, &tex)) return 0u;
 +    if (same) {
-+        had->changed = true;
++        if (ts->shadow && ts->shadow_bytes == (size_t)need) memcpy(ts->shadow, rgba, (size_t)need);
++        ts->changed = true;
 +        return slot;
 +    }
-+    g->images[slot - 1u] = (TexSlot){ .tex = tex, .w = w, .h = h, .premul = false, .changed = true };
+     if (ts->shadow) {
+         g->image_shadow_total -= (uint64_t)ts->shadow_bytes;
+         free(ts->shadow);
+@@ -3770,12 +4051,13 @@ uint32_t ui_gpu_upload_image(UiGpu *g, uint32_t image, const uint8_t *rgba, uint
+             g->image_shadow_total += need;
+         }
+     }
+-    *ts = (TexSlot){ .tex = tex, .shadow = shadow, .shadow_bytes = shadow_bytes, .w = w, .h = h, .premul = false };
++    *ts = (TexSlot){ .tex = tex, .shadow = shadow, .shadow_bytes = shadow_bytes, .w = w, .h = h, .premul = false, .changed = true };
      write_tex_srv(g->shared->device, tex, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, srv_cpu(g, SRV_SLOT_IMAGES + (slot - 1u)));
      return slot;
  }
@@ -589,9 +689,9 @@ index ec11804..3eae854 100644
  void ui_gpu_release_image(UiGpu *g, uint32_t image) {
 +    if (g) g->redraw_all = true;
      if (!g || image == 0u || image > MAX_IMAGES) return;
-     wait_gpu_idle(g);
-     COM_RELEASE(g->images[image - 1u].tex);
-@@ -1778,6 +2034,7 @@ bool ui_gpu_upload_external_pixels(
+     (void)wait_gpu_idle(g);
+     TexSlot *ts = &g->images[image - 1u];
+@@ -3792,6 +4074,7 @@ bool ui_gpu_upload_external_pixels(
      const uint8_t *pixels, uint64_t pixels_len,
      uint32_t w, uint32_t h, uint32_t row_bytes, uint32_t order
  ) {
@@ -599,30 +699,43 @@ index ec11804..3eae854 100644
      if (!g || slot == 0u || slot > UI_MAX_EXTERNAL || !pixels || w == 0u || h == 0u || w > MAX_IMAGE_DIM || h > MAX_IMAGE_DIM) {
          return false;
      }
-@@ -1785,8 +2042,8 @@ bool ui_gpu_upload_external_pixels(
-     if ((uint64_t)rb * (uint64_t)h > pixels_len) return false;
+@@ -3801,8 +4084,11 @@ bool ui_gpu_upload_external_pixels(
+     if (!check_device_ok(g)) return false;
      DXGI_FORMAT fmt = (order == PixelOrder_Bgra8) ? DXGI_FORMAT_B8G8R8A8_UNORM_SRGB : DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
      ID3D12Resource *tex = NULL;
 -    if (!upload_rgba_to_tex(g, pixels, w, h, rb, fmt, &tex)) return false;
 -    // upload_rgba_to_tex already synchronized the queue before returning.
 +    if (!upload_rgba_to_tex(g, pixels, w, h, rb, fmt, 0u, NULL, &tex)) return false;
-+    if (g->externals[slot - 1u].tex) wait_gpu_idle(g);
++    if (g->externals[slot - 1u].tex && !wait_gpu_idle(g)) {
++        COM_RELEASE(tex);
++        return false;
++    }
      COM_RELEASE(g->externals[slot - 1u].tex);
      g->externals[slot - 1u] = (TexSlot){ .tex = tex, .w = w, .h = h, .premul = false };
      write_tex_srv(g->shared->device, tex, fmt, srv_cpu(g, SRV_SLOT_EXTERNALS + (slot - 1u)));
-@@ -1794,6 +2051,7 @@ bool ui_gpu_upload_external_pixels(
+@@ -3810,6 +4096,7 @@ bool ui_gpu_upload_external_pixels(
  }
  
  bool ui_gpu_clear_external_texture(UiGpu *g, uint32_t slot) {
 +    if (g) g->redraw_all = true;
      if (!g || slot == 0u || slot > UI_MAX_EXTERNAL) return false;
-     wait_gpu_idle(g);
+     (void)wait_gpu_idle(g);
      COM_RELEASE(g->externals[slot - 1u].tex);
+@@ -3856,7 +4143,8 @@ static bool ensure_offscreen_rendered(UiGpu *g, bool *out_gpu_idle) {
+     UiPsoSet psos = { 0 };
+     uint64_t pso_gen = 0uLL;
+     acquire_frame_psos(g, &psos, &pso_gen);
+-    encode_scene_pass(g, g->cmd, rtv_cpu(g, RTV_SLOT_HEADLESS), &g->last_frame, &psos);
++    D3D12_RECT whole = { 0, 0, (LONG)g->px_w, (LONG)g->px_h };
++    encode_scene_pass(g, g->cmd, rtv_cpu(g, RTV_SLOT_HEADLESS), whole, &g->last_frame, &psos);
+ 
+     if (FAILED(ID3D12GraphicsCommandList_Close(g->cmd))) {
+         g->target_state = prev_state;
 diff --git a/win/dwrite_c.h b/win/dwrite_c.h
-index f870538..0fbf1ab 100644
+index 7336c25..339ad75 100644
 --- a/win/dwrite_c.h
 +++ b/win/dwrite_c.h
-@@ -326,11 +326,11 @@ typedef struct IDWriteTextAnalysisSinkVtbl {
+@@ -409,11 +409,11 @@ typedef struct IDWriteTextAnalysisSinkVtbl {
  } IDWriteTextAnalysisSinkVtbl;
  struct IDWriteTextAnalysisSink { const IDWriteTextAnalysisSinkVtbl *lpVtbl; };
  
@@ -636,7 +749,7 @@ index f870538..0fbf1ab 100644
      void   *AnalyzeNumberSubstitution_reserved;                                                        // 5
      void   *AnalyzeLineBreakpoints_reserved;                                                           // 6
      HRESULT (STDMETHODCALLTYPE *GetGlyphs)(
-@@ -350,6 +350,8 @@ typedef struct IDWriteTextAnalyzerVtbl {
+@@ -433,6 +433,8 @@ typedef struct IDWriteTextAnalyzerVtbl {
      );                                                                                                 // 8
  } IDWriteTextAnalyzerVtbl;
  struct IDWriteTextAnalyzer { const IDWriteTextAnalyzerVtbl *lpVtbl; };
@@ -645,74 +758,21 @@ index f870538..0fbf1ab 100644
  
  // IDWriteFontFallback (MapCharacters=3).
  typedef struct IDWriteFontFallbackVtbl {
-diff --git a/win/shell_win.c b/win/shell_win.c
-index f3dea31..e798a4a 100644
---- a/win/shell_win.c
-+++ b/win/shell_win.c
-@@ -1453,6 +1453,24 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
-             return 0;
-         }
- 
-+        // The right button, which opens menus. Bit 16 of the mods names it (`BUTTON_SHIFT`).
-+        case WM_RBUTTONDOWN:
-+        case WM_RBUTTONUP: {
-+            if (msg == WM_RBUTTONDOWN) SetCapture(hwnd);
-+            else if (GetCapture() == hwnd && (wp & MK_LBUTTON) == 0) ReleaseCapture();
-+            float es = effective_scale(s);
-+            double x_pt = (double)win_lparam_x(lp) / (double)es;
-+            double y_pt = (double)win_lparam_y(lp) / (double)es;
-+            (void)push_event_shell(s, (HostEvent){
-+                .kind = msg == WM_RBUTTONDOWN ? EV_DOWN : EV_UP,
-+                .mods = win_current_mods() | (1u << 16),
-+                .a = clamp_fp16(x_pt),
-+                .b = clamp_fp16(y_pt),
-+                .t_ns = mono_ns(),
-+            });
-+            return 0;
-+        }
-+
-         case WM_MOUSEWHEEL: {
-             uint32_t mods = win_current_mods();
-             uint64_t ts = mono_ns();
-@@ -2769,7 +2787,7 @@ static uint64_t poll_internal(uint64_t host, uint64_t wait_ms, HostEvent *ev_buf
-             }
-         }
-         if (timeout > 0u) {
--            HANDLE handles[2] = { NULL, NULL };
-+            HANDLE handles[3] = { NULL, NULL, NULL };
-             DWORD n_handles = 0u;
-             DWORD frame_idx = 0u;
-             if (s->wake_event) handles[n_handles++] = s->wake_event;
-@@ -2777,6 +2795,14 @@ static uint64_t poll_internal(uint64_t host, uint64_t wait_ms, HostEvent *ev_buf
-                 frame_idx = n_handles;
-                 handles[n_handles++] = frame_ev;
-             }
-+            // An ordinary wait ends on the 15.6 ms steps of the system clock: too late for a frame.
-+            if (timeout < 32u) {
-+                static _Thread_local HANDLE fine = NULL;
-+                if (!fine) fine = CreateWaitableTimerExW(NULL, NULL, 0x00000002u /* high resolution */, TIMER_ALL_ACCESS);
-+                LARGE_INTEGER due;
-+                due.QuadPart = -(LONGLONG)timeout * 10000;
-+                if (fine && SetWaitableTimer(fine, &due, 0, NULL, NULL, FALSE)) handles[n_handles++] = fine;
-+            }
-             DWORD wr = MsgWaitForMultipleObjectsEx(
-                 n_handles, n_handles > 0u ? handles : NULL, timeout, QS_ALLINPUT, MWMO_INPUTAVAILABLE
-             );
 diff --git a/win/text_win.c b/win/text_win.c
-index e278835..3eced91 100644
+index 4e6658b..39ade67 100644
 --- a/win/text_win.c
 +++ b/win/text_win.c
-@@ -99,6 +99,7 @@ typedef struct ShapeCacheEntry {
-     uint32_t glyph_off;
+@@ -121,6 +121,7 @@ typedef struct ShapeCacheEntry {
      uint32_t glyph_count;
      float    width_px;
+     uint8_t  opsz_bucket;
 +    bool     base_rtl;
      bool     used;
  } ShapeCacheEntry;
  
-@@ -134,8 +135,9 @@ struct UiText {
-     bool                   atlas_full;
-     ShapedGlyph            shaped[SHAPE_CAP];
+@@ -164,8 +165,9 @@ struct UiText {
+     ShapedGlyph           *shaped;
+     uint32_t               shaped_cap;
  
 -    // Reusable UTF-16 & shaping scratch buffers (0 per-frame calloc/free churn).
 +    // Reusable UTF-16, bidi & shaping scratch buffers (0 per-frame calloc/free churn).
@@ -721,7 +781,7 @@ index e278835..3eced91 100644
      uint32_t                         u16_cap;
      UINT16                          *sh_cmap;
      DWRITE_SHAPING_TEXT_PROPERTIES  *sh_tprops;
-@@ -192,9 +194,16 @@ static bool ensure_u16_scratch(UiText *t, uint32_t need) {
+@@ -225,9 +227,16 @@ static bool ensure_u16_scratch(UiText *t, uint32_t need) {
          cap *= 2u;
      }
      WCHAR *buf = malloc((size_t)cap * sizeof(WCHAR));
@@ -739,7 +799,7 @@ index e278835..3eced91 100644
      t->u16_cap = cap;
      return true;
  }
-@@ -259,6 +268,7 @@ typedef struct CTextSource {
+@@ -336,6 +345,7 @@ typedef struct CTextSource {
      const WCHAR              *text;
      uint32_t                  len;
      const WCHAR              *locale;
@@ -747,7 +807,7 @@ index e278835..3eced91 100644
  } CTextSource;
  
  static HRESULT STDMETHODCALLTYPE src_qi(IDWriteTextAnalysisSource *This, REFIID riid, void **ppv) {
-@@ -290,8 +300,7 @@ static HRESULT STDMETHODCALLTYPE src_text_before(IDWriteTextAnalysisSource *This
+@@ -367,8 +377,7 @@ static HRESULT STDMETHODCALLTYPE src_text_before(IDWriteTextAnalysisSource *This
  }
  
  static DWRITE_READING_DIRECTION STDMETHODCALLTYPE src_dir(IDWriteTextAnalysisSource *This) {
@@ -757,7 +817,7 @@ index e278835..3eced91 100644
  }
  
  static HRESULT STDMETHODCALLTYPE src_locale(IDWriteTextAnalysisSource *This, UINT32 pos, UINT32 *len, const WCHAR **locale) {
-@@ -324,6 +333,8 @@ typedef struct CTextSink {
+@@ -401,6 +410,8 @@ typedef struct CTextSink {
      ScriptRun               runs[SCRIPT_CAP];
      uint32_t                count;
      bool                    overflow;
@@ -766,7 +826,7 @@ index e278835..3eced91 100644
  } CTextSink;
  
  static HRESULT STDMETHODCALLTYPE sink_qi(IDWriteTextAnalysisSink *This, REFIID riid, void **ppv) {
-@@ -349,7 +360,14 @@ static HRESULT STDMETHODCALLTYPE sink_set_script(IDWriteTextAnalysisSink *This,
+@@ -426,7 +437,14 @@ static HRESULT STDMETHODCALLTYPE sink_set_script(IDWriteTextAnalysisSink *This,
      return S_OK;
  }
  static HRESULT STDMETHODCALLTYPE sink_set_lb(IDWriteTextAnalysisSink *This, UINT32 p, UINT32 l, const void *b) { (void)This; (void)p; (void)l; (void)b; return S_OK; }
@@ -782,16 +842,16 @@ index e278835..3eced91 100644
  static HRESULT STDMETHODCALLTYPE sink_set_num(IDWriteTextAnalysisSink *This, UINT32 p, UINT32 l, void *s) { (void)This; (void)p; (void)l; (void)s; return S_OK; }
  
  static const IDWriteTextAnalysisSinkVtbl g_sink_vtbl = {
-@@ -767,6 +785,7 @@ void ui_text_destroy(UiText *t) {
+@@ -1044,6 +1062,7 @@ void ui_text_destroy(UiText *t) {
      free(t->sh_gids);
      free(t->sh_tprops);
      free(t->sh_cmap);
 +    free(t->bidi_buf);
      free(t->u16_buf);
-     free(t->scratch);
-     free(t->atlas);
-@@ -961,18 +980,114 @@ static uint32_t quantize_em_q4(float em_px) {
-     return (uint32_t)q4;
+     free(t->shaped);
+     free(t->scratch_rgb);
+@@ -1423,23 +1442,119 @@ static uint32_t pick_shape_chunk_len(const WCHAR *wstr, uint32_t start, uint32_t
+     return clen;
  }
  
 +typedef struct BidiShapedRun {
@@ -851,15 +911,19 @@ index e278835..3eced91 100644
 +}
 +
  static uint32_t shape_utf16(
-     UiText *t, const FaceSlot *slot, const WCHAR *wstr, uint32_t wlen,
--    float base_em_px, bool intern_faces, float *out_width_px, bool *out_all_interned
-+    float base_em_px, bool intern_faces, float *out_width_px, bool *out_all_interned,
+     UiText *t, const FaceSlot *slot, IDWriteFontFace *primary_face,
+     const WCHAR *wstr, uint32_t wlen, float base_em_px, bool intern_faces,
+-    float *out_width_px, bool *out_all_interned, bool *out_complete
++    float *out_width_px, bool *out_all_interned, bool *out_complete,
 +    bool *out_base_rtl
  ) {
      *out_width_px = 0.0f;
      if (out_all_interned) *out_all_interned = true;
+     if (out_complete) *out_complete = false;
 +    if (out_base_rtl) *out_base_rtl = false;
      if (!t || !slot || !slot->face || !wstr || wlen == 0u) return 0u;
+     if (!primary_face) primary_face = slot->face;
+     bool keep_primary = slot->axis_weight || (primary_face != slot->face);
  
 -    CTextSource src = { .iface = { &g_src_vtbl }, .text = wstr, .len = wlen, .locale = L"" };
 +    bool bidi = may_have_bidi(wstr, wlen);
@@ -875,6 +939,7 @@ index e278835..3eced91 100644
 +    };
      IDWriteFontCollection *base_col = slot->collection ? slot->collection : t->sys_col;
      const WCHAR *base_family = slot->family[0] ? slot->family : NULL;
+     bool base_is_symbol = family_is_symbol_or_icon(base_family);
  
 +    UINT8 *bidi_levels = NULL;
 +    bool free_bidi_levels = false;
@@ -907,29 +972,22 @@ index e278835..3eced91 100644
      uint32_t out_n = 0u;
      float total_w = 0.0f;
      bool all_interned = true;
-@@ -1057,52 +1172,94 @@ static uint32_t shape_utf16(
-                 if (rlen == 0u || rstart >= wlen) continue;
-                 if (rstart + rlen > wlen) rlen = wlen - rstart;
+@@ -1537,91 +1652,135 @@ static uint32_t shape_utf16(
+                 if (run_len == 0u || run_start >= wlen) continue;
+                 if (run_len > wlen - run_start) run_len = wlen - run_start;
  
--                uint32_t max_g = (rlen * 3u) / 2u + 16u;
--                if (max_g > SHAPE_CAP) max_g = SHAPE_CAP;
+-                uint32_t run_off = 0u;
+-                while (run_off < run_len) {
++                uint32_t bpos = run_start;
++                uint32_t bend = run_start + run_len;
++                while (bpos < bend) {
+                     if (out_n >= SHAPE_MAX || oom) { complete = false; break; }
+-                    uint32_t rstart = run_start + run_off;
+-                    uint32_t rlen = pick_shape_chunk_len(wstr, rstart, run_len - run_off);
+-                    run_off += rlen;
 -
--                if (ensure_shape_scratch(t, rlen, max_g)) {
--                    UINT32 actual = 0u;
--                    HRESULT hrg = t->analyzer->lpVtbl->GetGlyphs(
--                        t->analyzer, wstr + rstart, rlen, run_face, FALSE, FALSE,
--                        &sink.runs[si].sa, L"", NULL, NULL, NULL, 0u,
--                        max_g, t->sh_cmap, t->sh_tprops, t->sh_gids, t->sh_gprops, &actual
--                    );
--                    if (SUCCEEDED(hrg) && actual > 0u) {
--                        HRESULT hrp = t->analyzer->lpVtbl->GetGlyphPlacements(
--                            t->analyzer, wstr + rstart, t->sh_cmap, t->sh_tprops, rlen,
--                            t->sh_gids, t->sh_gprops, actual, run_face, run_em_quant,
--                            FALSE, FALSE, &sink.runs[si].sa, L"", NULL, NULL, 0u,
--                            t->sh_advs, t->sh_offs
-+                uint32_t bpos = rstart;
-+                uint32_t bend = rstart + rlen;
-+                while (bpos < bend && out_n < SHAPE_CAP) {
+-                    uint32_t max_g = (rlen * 3u) / 2u + 16u;
+-                    if (max_g > SHAPE_CALL_GLYPH_MAX) max_g = SHAPE_CALL_GLYPH_MAX;
 +                    UINT8 blvl = bidi_levels ? bidi_levels[bpos] : 0u;
 +                    uint32_t bnext = bpos + 1u;
 +                    if (bidi_levels) {
@@ -939,112 +997,196 @@ index e278835..3eced91 100644
 +                    }
 +                    uint32_t blen = bnext - bpos;
 +                    BOOL is_rtl = (blvl & 1u) != 0u;
-+                    uint32_t run_start = out_n;
 +
-+                    uint32_t max_g = (blen * 3u) / 2u + 16u;
-+                    if (max_g > SHAPE_CAP) max_g = SHAPE_CAP;
++                    uint32_t run_off = 0u;
++                    while (run_off < blen) {
++                        if (out_n >= SHAPE_MAX || oom) { complete = false; break; }
++                        uint32_t rstart = bpos + run_off;
++                        uint32_t rlen = pick_shape_chunk_len(wstr, rstart, blen - run_off);
++                        run_off += rlen;
++                        uint32_t chunk_start = out_n;
 +
-+                    if (ensure_shape_scratch(t, blen, max_g)) {
++                        uint32_t max_g = (rlen * 3u) / 2u + 16u;
++                        if (max_g > SHAPE_CALL_GLYPH_MAX) max_g = SHAPE_CALL_GLYPH_MAX;
++
 +                        UINT32 actual = 0u;
-+                        HRESULT hrg = t->analyzer->lpVtbl->GetGlyphs(
-+                            t->analyzer, wstr + bpos, blen, run_face, FALSE, is_rtl,
-+                            &sink.runs[si].sa, L"", NULL, NULL, NULL, 0u,
-+                            max_g, t->sh_cmap, t->sh_tprops, t->sh_gids, t->sh_gprops, &actual
-                         );
--                        if (SUCCEEDED(hrp)) {
--                            uint32_t ng = actual;
--                            if (ng > SHAPE_CAP - out_n) ng = SHAPE_CAP - out_n;
--                            uint32_t glyph_cl[SHAPE_CAP];
--                            memset(glyph_cl, 0xFF, (size_t)ng * sizeof(glyph_cl[0]));
--                            for (uint32_t ci = 0u; ci < rlen; ci++) {
--                                uint32_t gi = t->sh_cmap[ci];
--                                if (gi < ng && glyph_cl[gi] == UINT32_MAX) {
--                                    glyph_cl[gi] = rstart + ci;
-+                        if (SUCCEEDED(hrg) && actual > 0u) {
-+                            HRESULT hrp = t->analyzer->lpVtbl->GetGlyphPlacements(
-+                                t->analyzer, wstr + bpos, t->sh_cmap, t->sh_tprops, blen,
-+                                t->sh_gids, t->sh_gprops, actual, run_face, run_em_quant,
-+                                FALSE, is_rtl, &sink.runs[si].sa, L"", NULL, NULL, 0u,
-+                                t->sh_advs, t->sh_offs
++                        HRESULT hrg = E_OUTOFMEMORY;
++                        for (;;) {
++                            if (!ensure_shape_scratch(t, rlen, max_g)) {
++                                complete = false;
++                                all_interned = false;
++                                oom = true;
++                                break;
++                            }
++                            actual = 0u;
++                            hrg = t->analyzer->lpVtbl->GetGlyphs(
++                                t->analyzer, wstr + rstart, rlen, run_face, FALSE, is_rtl,
++                                &sink.runs[si].sa, L"", NULL, NULL, NULL, 0u,
++                                max_g, t->sh_cmap, t->sh_tprops, t->sh_gids, t->sh_gprops, &actual
 +                            );
-+                            if (SUCCEEDED(hrp)) {
-+                                uint32_t ng = actual;
-+                                if (ng > SHAPE_CAP - out_n) ng = SHAPE_CAP - out_n;
-+                                uint32_t glyph_cl[SHAPE_CAP];
-+                                memset(glyph_cl, 0xFF, (size_t)ng * sizeof(glyph_cl[0]));
-+                                for (uint32_t ci = 0u; ci < blen; ci++) {
-+                                    uint32_t gi = t->sh_cmap[ci];
-+                                    if (gi < ng && glyph_cl[gi] == UINT32_MAX) {
-+                                        glyph_cl[gi] = bpos + ci;
-+                                    }
-+                                }
-+                                for (uint32_t k = 0u; k < ng; k++) {
-+                                    // DirectWrite returns RTL run glyphs in reading order; reverse for LTR drawing.
-+                                    uint32_t gi = is_rtl ? (ng - 1u - k) : k;
-+                                    // A cluster's later glyphs (such as Arabic vowel marks) belong to its first one.
-+                                    uint32_t head = gi;
-+                                    while (head > 0u && glyph_cl[head] == UINT32_MAX) head--;
-+                                    uint32_t cl = glyph_cl[head] != UINT32_MAX ? glyph_cl[head] : bpos;
-+                                    uint32_t cl_tagged = (cl & ~UI_CLUSTER_SPACE)
-+                                        | (wstr[cl] == L' ' ? UI_CLUSTER_SPACE : 0u);
-+                                    float dx = is_rtl ? -t->sh_offs[gi].advanceOffset : t->sh_offs[gi].advanceOffset;
-+                                    t->shaped[out_n++] = (ShapedGlyph){
-+                                        .face = run_face,
-+                                        .face_id = run_face_id,
-+                                        .gid = t->sh_gids[gi],
-+                                        .em_q4 = run_em_q4,
-+                                        .u16_cluster = cl_tagged,
-+                                        .adv = t->sh_advs[gi],
-+                                        .dx = dx,
-+                                        .dy = t->sh_offs[gi].ascenderOffset,
-+                                    };
-+                                    total_w += t->sh_advs[gi];
-                                 }
-                             }
--                            for (uint32_t gi = 0u; gi < ng; gi++) {
--                                uint32_t cl = glyph_cl[gi] != UINT32_MAX ? glyph_cl[gi] : rstart;
--                                uint32_t cl_tagged = (cl & ~UI_CLUSTER_SPACE)
--                                    | (wstr[cl] == L' ' ? UI_CLUSTER_SPACE : 0u);
--                                t->shaped[out_n++] = (ShapedGlyph){
--                                    .face = run_face,
--                                    .face_id = run_face_id,
--                                    .gid = t->sh_gids[gi],
--                                    .em_q4 = run_em_q4,
--                                    .u16_cluster = cl_tagged,
--                                    .adv = t->sh_advs[gi],
--                                    .dx = t->sh_offs[gi].advanceOffset,
--                                    .dy = t->sh_offs[gi].ascenderOffset,
--                                };
--                                total_w += t->sh_advs[gi];
++                            if (hrg == HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER) && max_g < SHAPE_CALL_GLYPH_MAX) {
++                                max_g = (max_g > SHAPE_CALL_GLYPH_MAX / 2u) ? SHAPE_CALL_GLYPH_MAX : (max_g * 2u);
++                                continue;
++                            }
++                            break;
 +                        }
-+                    }
++                        if (oom) break;
++                        if (FAILED(hrg)) { complete = false; continue; }
++                        if (actual == 0u) continue;
 +
-+                    if (bidi_levels && !run_oom && out_n > run_start) {
-+                        if (run_n == run_cap) {
-+                            uint32_t ncap = run_cap * 2u;
-+                            BidiShapedRun *more = malloc((size_t)ncap * sizeof(BidiShapedRun));
-+                            if (more) {
-+                                memcpy(more, bidi_runs, (size_t)run_n * sizeof(BidiShapedRun));
-+                                if (bidi_runs != stack_runs) free(bidi_runs);
-+                                bidi_runs = more;
-+                                run_cap = ncap;
-+                            } else {
-+                                run_oom = true;
-                             }
-                         }
-+                        if (!run_oom) {
-+                            bidi_runs[run_n++] = (BidiShapedRun){ .start = run_start, .count = out_n - run_start, .level = blvl };
-+                            if (blvl < min_lvl) min_lvl = blvl;
-+                            if (blvl > max_lvl) max_lvl = blvl;
++                        HRESULT hrp = t->analyzer->lpVtbl->GetGlyphPlacements(
++                            t->analyzer, wstr + rstart, t->sh_cmap, t->sh_tprops, rlen,
++                            t->sh_gids, t->sh_gprops, actual, run_face, run_em_quant,
++                            FALSE, is_rtl, &sink.runs[si].sa, L"", NULL, NULL, 0u,
++                            t->sh_advs, t->sh_offs
++                        );
++                        if (FAILED(hrp)) { complete = false; continue; }
+ 
+-                    UINT32 actual = 0u;
+-                    HRESULT hrg = E_OUTOFMEMORY;
+-                    for (;;) {
+-                        if (!ensure_shape_scratch(t, rlen, max_g)) {
++                        uint32_t ng = actual;
++                        if (ng > SHAPE_MAX - out_n) {
++                            ng = SHAPE_MAX - out_n;
++                            complete = false;
 +                        }
++                        if (!ensure_shaped_cap(t, out_n + ng)) {
++                            ng = t->shaped_cap > out_n ? (t->shaped_cap - out_n) : 0u;
+                             complete = false;
+                             all_interned = false;
+                             oom = true;
+-                            break;
+                         }
+-                        actual = 0u;
+-                        hrg = t->analyzer->lpVtbl->GetGlyphs(
+-                            t->analyzer, wstr + rstart, rlen, run_face, FALSE, FALSE,
+-                            &sink.runs[si].sa, L"", NULL, NULL, NULL, 0u,
+-                            max_g, t->sh_cmap, t->sh_tprops, t->sh_gids, t->sh_gprops, &actual
+-                        );
+-                        if (hrg == HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER) && max_g < SHAPE_CALL_GLYPH_MAX) {
+-                            max_g = (max_g > SHAPE_CALL_GLYPH_MAX / 2u) ? SHAPE_CALL_GLYPH_MAX : (max_g * 2u);
+-                            continue;
++                        if (ng == 0u) break;
++
++                        uint32_t *glyph_cl = t->sh_glyph_cl;
++                        memset(glyph_cl, 0xFF, (size_t)ng * sizeof(glyph_cl[0]));
++                        for (uint32_t ci = 0u; ci < rlen; ci++) {
++                            uint32_t gi = t->sh_cmap[ci];
++                            if (gi < ng && glyph_cl[gi] == UINT32_MAX) {
++                                glyph_cl[gi] = rstart + ci;
++                            }
+                         }
+-                        break;
+-                    }
+-                    if (oom) break;
+-                    if (FAILED(hrg)) { complete = false; continue; }
+-                    if (actual == 0u) continue;
+-
+-                    HRESULT hrp = t->analyzer->lpVtbl->GetGlyphPlacements(
+-                        t->analyzer, wstr + rstart, t->sh_cmap, t->sh_tprops, rlen,
+-                        t->sh_gids, t->sh_gprops, actual, run_face, run_em_quant,
+-                        FALSE, FALSE, &sink.runs[si].sa, L"", NULL, NULL, 0u,
+-                        t->sh_advs, t->sh_offs
+-                    );
+-                    if (FAILED(hrp)) { complete = false; continue; }
+-
+-                    uint32_t ng = actual;
+-                    if (ng > SHAPE_MAX - out_n) {
+-                        ng = SHAPE_MAX - out_n;
+-                        complete = false;
+-                    }
+-                    if (!ensure_shaped_cap(t, out_n + ng)) {
+-                        ng = t->shaped_cap > out_n ? (t->shaped_cap - out_n) : 0u;
+-                        complete = false;
+-                        all_interned = false;
+-                        oom = true;
+-                    }
+-                    if (ng == 0u) break;
+-
+-                    uint32_t *glyph_cl = t->sh_glyph_cl;
+-                    memset(glyph_cl, 0xFF, (size_t)ng * sizeof(glyph_cl[0]));
+-                    for (uint32_t ci = 0u; ci < rlen; ci++) {
+-                        uint32_t gi = t->sh_cmap[ci];
+-                        if (gi < ng && glyph_cl[gi] == UINT32_MAX) {
+-                            glyph_cl[gi] = rstart + ci;
++                        // Carry forward the cluster start for trailing glyphs in multi-glyph
++                        // clusters (for example, decomposed base + combining mark or Arabic vowel marks).
++                        uint32_t prev_cl = rstart;
++                        for (uint32_t gi = 0u; gi < ng; gi++) {
++                            if (glyph_cl[gi] != UINT32_MAX) prev_cl = glyph_cl[gi];
++                            else glyph_cl[gi] = prev_cl;
++                        }
++                        for (uint32_t k = 0u; k < ng; k++) {
++                            // DirectWrite returns RTL run glyphs in reading order; reverse for LTR drawing.
++                            uint32_t gi = is_rtl ? (ng - 1u - k) : k;
++                            uint32_t cl = glyph_cl[gi];
++                            uint32_t cl_tagged = (cl & ~UI_CLUSTER_FLAGS)
++                                | (wstr[cl] == L' ' ? UI_CLUSTER_SPACE : 0u)
++                                | ((run_is_symbol || cp_is_pua_icon(wstr, cl, wlen)) ? UI_CLUSTER_ICON : 0u);
++                            float dx = is_rtl ? -t->sh_offs[gi].advanceOffset : t->sh_offs[gi].advanceOffset;
++                            t->shaped[out_n++] = (ShapedGlyph){
++                                .face = run_face,
++                                .face_id = run_face_id,
++                                .gid = t->sh_gids[gi],
++                                .em_q4 = run_em_q4,
++                                .u16_cluster = cl_tagged,
++                                .adv = t->sh_advs[gi],
++                                .dx = dx,
++                                .dy = t->sh_offs[gi].ascenderOffset,
++                            };
++                            total_w += t->sh_advs[gi];
++                        }
++
++                        if (bidi_levels && !run_oom && out_n > chunk_start) {
++                            if (run_n == run_cap) {
++                                uint32_t ncap = run_cap * 2u;
++                                BidiShapedRun *more = malloc((size_t)ncap * sizeof(BidiShapedRun));
++                                if (more) {
++                                    memcpy(more, bidi_runs, (size_t)run_n * sizeof(BidiShapedRun));
++                                    if (bidi_runs != stack_runs) free(bidi_runs);
++                                    bidi_runs = more;
++                                    run_cap = ncap;
++                                } else {
++                                    run_oom = true;
++                                    complete = false;
++                                }
++                            }
++                            if (!run_oom) {
++                                bidi_runs[run_n++] = (BidiShapedRun){ .start = chunk_start, .count = out_n - chunk_start, .level = blvl };
++                                if (blvl < min_lvl) min_lvl = blvl;
++                                if (blvl > max_lvl) max_lvl = blvl;
++                            }
+                         }
                      }
+-                    // Carry forward the cluster start for trailing glyphs in multi-glyph
+-                    // clusters (for example, decomposed base + combining mark).
+-                    uint32_t prev_cl = rstart;
+-                    for (uint32_t gi = 0u; gi < ng; gi++) {
+-                        uint32_t cl = glyph_cl[gi] != UINT32_MAX ? glyph_cl[gi] : prev_cl;
+-                        prev_cl = cl;
+-                        uint32_t cl_tagged = (cl & ~UI_CLUSTER_FLAGS)
+-                            | (wstr[cl] == L' ' ? UI_CLUSTER_SPACE : 0u)
+-                            | ((run_is_symbol || cp_is_pua_icon(wstr, cl, wlen)) ? UI_CLUSTER_ICON : 0u);
+-                        t->shaped[out_n++] = (ShapedGlyph){
+-                            .face = run_face,
+-                            .face_id = run_face_id,
+-                            .gid = t->sh_gids[gi],
+-                            .em_q4 = run_em_q4,
+-                            .u16_cluster = cl_tagged,
+-                            .adv = t->sh_advs[gi],
+-                            .dx = t->sh_offs[gi].advanceOffset,
+-                            .dy = t->sh_offs[gi].ascenderOffset,
+-                        };
+-                        total_w += t->sh_advs[gi];
+-                    }
 +                    bpos = bnext;
                  }
              }
              seg_pos = covered;
-@@ -1115,6 +1272,43 @@ static uint32_t shape_utf16(
-         pos += mapped_len;
+@@ -1636,6 +1795,45 @@ static uint32_t shape_utf16(
      }
+     if (pos < wlen) complete = false;
  
 +    // UAX #9 L2: reorder shaped runs visually from highest level down to lowest odd level.
 +    // Glyphs inside each RTL run are already in visual order from DirectWrite.
@@ -1077,6 +1219,8 @@ index e278835..3eced91 100644
 +                }
 +                memcpy(t->shaped, tmp_g, (size_t)out_n * sizeof(ShapedGlyph));
 +                free(tmp_g);
++            } else {
++                complete = false;
 +            }
 +        }
 +    }
@@ -1085,60 +1229,82 @@ index e278835..3eced91 100644
 +
      *out_width_px = total_w;
      if (out_all_interned) *out_all_interned = all_interned;
-     return out_n;
-@@ -1129,10 +1323,11 @@ static uint32_t shape_cache_home(uint32_t face_slot, uint32_t slot_rev, uint32_t
+     if (out_complete) *out_complete = complete;
+@@ -1654,10 +1852,12 @@ static uint32_t shape_cache_home(
  
- static uint32_t shape_cached(
+ static uint32_t shape_cached_opsz(
      UiText *t, uint32_t face_slot, const uint8_t *utf8, uint32_t utf8_len,
--    float em_px, const ShapedGlyph **out_glyphs, float *out_width_px
-+    float em_px, const ShapedGlyph **out_glyphs, float *out_width_px, bool *out_base_rtl
+-    float em_px, uint32_t opsz_bucket, const ShapedGlyph **out_glyphs, float *out_width_px
++    float em_px, uint32_t opsz_bucket, const ShapedGlyph **out_glyphs, float *out_width_px,
++    bool *out_base_rtl
  ) {
-     *out_glyphs = t->shaped;
+     *out_glyphs = t ? t->shaped : NULL;
      *out_width_px = 0.0f;
 +    if (out_base_rtl) *out_base_rtl = false;
+     if (t) t->last_shape_complete = false;
      if (!t || !utf8 || utf8_len == 0u || face_slot >= UI_FACE_SLOTS || !t->slots[face_slot].set) {
          return 0u;
-     }
-@@ -1155,6 +1350,7 @@ static uint32_t shape_cached(
-             t->shape_cache_hits++;
-             *out_glyphs = t->sc_glyphs + e->glyph_off;
+@@ -1683,6 +1883,7 @@ static uint32_t shape_cached_opsz(
+             t->last_shape_complete = true;
+             *out_glyphs = (e->glyph_count > 0u && t->sc_glyphs) ? (t->sc_glyphs + e->glyph_off) : NULL;
              *out_width_px = e->width_px;
 +            if (out_base_rtl) *out_base_rtl = e->base_rtl;
              return e->glyph_count;
          }
      }
-@@ -1167,9 +1363,11 @@ static uint32_t shape_cached(
- 
+@@ -1697,13 +1898,15 @@ static uint32_t shape_cached_opsz(
      float tw = 0.0f;
      bool all_interned = false;
--    uint32_t n = shape_utf16(t, &t->slots[face_slot], t->u16_buf, wlen, em_px, true, &tw, &all_interned);
+     bool complete = false;
 +    bool base_rtl = false;
-+    uint32_t n = shape_utf16(t, &t->slots[face_slot], t->u16_buf, wlen, em_px, true, &tw, &all_interned, &base_rtl);
+     uint32_t n = shape_utf16(
+         t, &t->slots[face_slot], primary_face, t->u16_buf, wlen, em_px, true,
+-        &tw, &all_interned, &complete
++        &tw, &all_interned, &complete, &base_rtl
+     );
+     t->last_shape_complete = complete;
      *out_width_px = tw;
      *out_glyphs = t->shaped;
 +    if (out_base_rtl) *out_base_rtl = base_rtl;
  
-     if (all_interned && n <= SHAPE_CACHE_GLYPH_CAP && utf8_len <= SHAPE_CACHE_TEXT_CAP) {
+     if (all_interned && complete && n <= SHAPE_CACHE_GLYPH_CAP && utf8_len <= SHAPE_CACHE_TEXT_CAP) {
          if (empty_ix == SHAPE_CACHE_SLOTS
-@@ -1194,6 +1392,7 @@ static uint32_t shape_cached(
-             .glyph_off = g_off,
-             .glyph_count = n,
-             .width_px = tw,
-+            .base_rtl = base_rtl,
-             .used = true,
-         };
-         *out_glyphs = t->sc_glyphs + g_off;
-@@ -1260,7 +1459,8 @@ static void emit_line(UiText *t, EmitCtx *em, uint32_t fslot, const uint8_t *utf
+@@ -1730,6 +1933,7 @@ static uint32_t shape_cached_opsz(
+                 .glyph_count = n,
+                 .width_px = tw,
+                 .opsz_bucket = bucket,
++                .base_rtl = base_rtl,
+                 .used = true,
+             };
+             *out_glyphs = n > 0u ? (t->sc_glyphs + g_off) : NULL;
+@@ -1742,14 +1946,14 @@ static uint32_t shape_cached_opsz(
+ // rounding back to 1/16 pt recovers the exact TextRun point size at fractional scales.
+ static uint32_t shape_cached(
+     UiText *t, uint32_t face_slot, const uint8_t *utf8, uint32_t utf8_len,
+-    float em_px, const ShapedGlyph **out_glyphs, float *out_width_px
++    float em_px, const ShapedGlyph **out_glyphs, float *out_width_px, bool *out_base_rtl
+ ) {
+     uint32_t bucket = UI_OPSZ_TEXT;
+     if (t && face_slot < UI_FACE_SLOTS && t->slots[face_slot].set && t->scale > 0.0f) {
+         float pt = roundf((em_px / t->scale) * 16.0f) / 16.0f;
+         bucket = slot_opsz_bucket(&t->slots[face_slot], pt);
+     }
+-    return shape_cached_opsz(t, face_slot, utf8, utf8_len, em_px, bucket, out_glyphs, out_width_px);
++    return shape_cached_opsz(t, face_slot, utf8, utf8_len, em_px, bucket, out_glyphs, out_width_px, out_base_rtl);
+ }
+ 
+ typedef struct EmitCtx {
+@@ -1827,7 +2031,8 @@ static void emit_line(UiText *t, EmitCtx *em, uint32_t fslot, const uint8_t *utf
      float box_x = tr->rect[0] * sc, box_w = tr->rect[2] * sc;
      float tw = 0.0f;
      const ShapedGlyph *glyphs = NULL;
--    uint32_t n = shape_cached(t, fslot, utf8, utf8_len, em_px, &glyphs, &tw);
+-    uint32_t n = shape_cached_opsz(t, fslot, utf8, utf8_len, em_px, bucket, &glyphs, &tw);
 +    bool base_rtl = false;
-+    uint32_t n = shape_cached(t, fslot, utf8, utf8_len, em_px, &glyphs, &tw, &base_rtl);
++    uint32_t n = shape_cached_opsz(t, fslot, utf8, utf8_len, em_px, bucket, &glyphs, &tw, &base_rtl);
      uint32_t keep = n;
      UINT16 ell_gid = 0u;
      float ell_adv = 0.0f;
-@@ -1276,7 +1476,15 @@ static void emit_line(UiText *t, EmitCtx *em, uint32_t fslot, const uint8_t *utf
+@@ -1845,7 +2050,15 @@ static void emit_line(UiText *t, EmitCtx *em, uint32_t fslot, const uint8_t *utf
          }
          float w = 0.0f;
          keep = 0u;
@@ -1155,7 +1321,7 @@ index e278835..3eced91 100644
          tw = w + ell_adv;
      }
      float ox = box_x;
-@@ -1291,11 +1499,20 @@ static void emit_line(UiText *t, EmitCtx *em, uint32_t fslot, const uint8_t *utf
+@@ -1860,12 +2073,22 @@ static void emit_line(UiText *t, EmitCtx *em, uint32_t fslot, const uint8_t *utf
          float cap = (float)slot->metrics.capHeight * (em_px / du);
          if (cap > 0.0f) base = tr->rect[1] * sc + (tr->rect[3] * sc + cap) * 0.5f;
      }
@@ -1164,9 +1330,11 @@ index e278835..3eced91 100644
 +    if (keep < n && base_rtl) {
          float pen = ox;
 -        for (uint32_t i = 0u; i < keep; i++) pen += glyphs[i].adv;
--        emit_glyph(t, em, slot->face, slot->face_id, quantize_em_q4(em_px), ell_gid, pen, base, 0.0f);
+-        uint16_t ell_fid = (ell_face == slot->face) ? slot->face_id : intern_face(t, ell_face, NULL);
+-        emit_glyph(t, em, ell_face, ell_fid, quantize_em_q4(em_px), ell_gid, pen, base, 0.0f, em->is_icon);
 +        if (ell_gid != 0u) {
-+            emit_glyph(t, em, slot->face, slot->face_id, quantize_em_q4(em_px), ell_gid, pen, base, 0.0f);
++            uint16_t ell_fid = (ell_face == slot->face) ? slot->face_id : intern_face(t, ell_face, NULL);
++            emit_glyph(t, em, ell_face, ell_fid, quantize_em_q4(em_px), ell_gid, pen, base, 0.0f, em->is_icon);
 +            pen += ell_adv;
 +        }
 +        emit_range(t, em, glyphs, n - keep, n, pen, base);
@@ -1175,19 +1343,20 @@ index e278835..3eced91 100644
 +        if (keep < n && ell_gid != 0u) {
 +            float pen = ox;
 +            for (uint32_t i = 0u; i < keep; i++) pen += glyphs[i].adv;
-+            emit_glyph(t, em, slot->face, slot->face_id, quantize_em_q4(em_px), ell_gid, pen, base, 0.0f);
++            uint16_t ell_fid = (ell_face == slot->face) ? slot->face_id : intern_face(t, ell_face, NULL);
++            emit_glyph(t, em, ell_face, ell_fid, quantize_em_q4(em_px), ell_gid, pen, base, 0.0f, em->is_icon);
 +        }
      }
  }
  
-@@ -1315,31 +1532,60 @@ static void emit_wrapped(UiText *t, EmitCtx *em, uint32_t fslot, const uint8_t *
+@@ -1884,30 +2107,58 @@ static void emit_wrapped(UiText *t, EmitCtx *em, uint32_t fslot, const uint8_t *
          while (p1 < utf8_len && utf8[p1] != '\n') p1++;
          float pw = 0.0f;
          const ShapedGlyph *glyphs = NULL;
 -        uint32_t n = p1 > p0 ? shape_cached(t, fslot, utf8 + p0, p1 - p0, em_px, &glyphs, &pw) : 0u;
 -        uint32_t start = 0u;
 -        do {
--            if (base + desc > bottom + 0.5f || lines >= MAX_LINES) return;
+-            if (base + desc > bottom + 0.5f) return;
 -            float w = 0.0f;
 -            uint32_t i = start, brk = UINT32_MAX;
 -            while (i < n) {
@@ -1203,7 +1372,7 @@ index e278835..3eced91 100644
 +            // Wrap from the visual right edge so the start of an RTL paragraph appears on the first line.
 +            uint32_t end = n;
 +            do {
-+                if (base + desc > bottom + 0.5f || lines >= MAX_LINES) return;
++                if (base + desc > bottom + 0.5f) return;
 +                float w = 0.0f;
 +                uint32_t i = end, brk = UINT32_MAX;
 +                while (i > 0u) {
@@ -1225,21 +1394,19 @@ index e278835..3eced91 100644
 -            uint32_t end = i, next = i;
 -            if (i < n && brk != UINT32_MAX && brk > start) { end = brk; next = brk + 1u; }
 -            emit_range(t, em, glyphs, start, end, box_x, base);
--            lines++;
 -            base += pitch;
 -            start = next;
 -        } while (start < n);
 +                uint32_t start = i, next = i;
 +                if (i > 0u && brk != UINT32_MAX && brk + 1u < end) { start = brk + 1u; next = brk; }
 +                emit_range(t, em, glyphs, start, end, box_x, base);
-+                lines++;
 +                base += pitch;
 +                end = next;
 +            } while (end > 0u);
 +        } else {
 +            uint32_t start = 0u;
 +            do {
-+                if (base + desc > bottom + 0.5f || lines >= MAX_LINES) return;
++                if (base + desc > bottom + 0.5f) return;
 +                float w = 0.0f;
 +                uint32_t i = start, brk = UINT32_MAX;
 +                while (i < n) {
@@ -1257,7 +1424,6 @@ index e278835..3eced91 100644
 +                uint32_t end = i, next = i;
 +                if (i < n && brk != UINT32_MAX && brk > start) { end = brk; next = brk + 1u; }
 +                emit_range(t, em, glyphs, start, end, box_x, base);
-+                lines++;
 +                base += pitch;
 +                start = next;
 +            } while (start < n);
@@ -1265,21 +1431,30 @@ index e278835..3eced91 100644
          if (p1 >= utf8_len) break;
          p0 = p1 + 1u;
      }
-@@ -1564,12 +1810,12 @@ float ui_text_measure(
-     float width_px = 0.0f;
+@@ -2182,12 +2433,12 @@ float ui_text_measure(
      if (!release_temp) {
          const ShapedGlyph *glyphs = NULL;
--        (void)shape_cached(t, fslot, text, (uint32_t)text_len, em_px, &glyphs, &width_px);
-+        (void)shape_cached(t, fslot, text, (uint32_t)text_len, em_px, &glyphs, &width_px, NULL);
+         uint32_t bucket = slot_opsz_bucket(&t->slots[fslot], pt);
+-        (void)shape_cached_opsz(t, fslot, text, (uint32_t)text_len, em_px, bucket, &glyphs, &width_px);
++        (void)shape_cached_opsz(t, fslot, text, (uint32_t)text_len, em_px, bucket, &glyphs, &width_px, NULL);
      } else {
          if (ensure_u16_scratch(t, (uint32_t)text_len + 1u)) {
              uint32_t wlen = 0u;
              if (utf8_to_utf16_buf(text, text_len, t->u16_buf, t->u16_cap, &wlen) && wlen > 0u) {
--                (void)shape_utf16(t, use_slot, t->u16_buf, wlen, em_px, false, &width_px, NULL);
-+                (void)shape_utf16(t, use_slot, t->u16_buf, wlen, em_px, false, &width_px, NULL, NULL);
+-                (void)shape_utf16(t, use_slot, use_slot->face, t->u16_buf, wlen, em_px, false, &width_px, NULL, NULL);
++                (void)shape_utf16(t, use_slot, use_slot->face, t->u16_buf, wlen, em_px, false, &width_px, NULL, NULL, NULL);
              }
          }
          drop_slot(&temp_slot);
+@@ -2287,7 +2538,7 @@ uint64_t ui_text_field_offsets(
+     uint32_t bucket = slot_opsz_bucket(&t->slots[fslot], pt);
+     const ShapedGlyph *glyphs = NULL;
+     float width_px = 0.0f;
+-    uint32_t n = shape_cached_opsz(t, fslot, text, (uint32_t)text_len, em_px, bucket, &glyphs, &width_px);
++    uint32_t n = shape_cached_opsz(t, fslot, text, (uint32_t)text_len, em_px, bucket, &glyphs, &width_px, NULL);
+     if (n == 0u || !glyphs || !t->last_shape_complete || !isfinite(width_px) || width_px < 0.0f) {
+         return 0uLL;
+     }
 diff --git a/window/shell.blood b/window/shell.blood
 index 70194b3..6af64e7 100644
 --- a/window/shell.blood

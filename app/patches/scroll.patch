@@ -11,21 +11,21 @@ index 434ce7f..4ee0bf7 100644
          sh.presented = sh.presented + 1
          sh.quads = out.quads.len()
 diff --git a/routing/projection.blood b/routing/projection.blood
-index 76566e7..57c1f28 100644
+index 47be28b..e52a795 100644
 --- a/routing/projection.blood
 +++ b/routing/projection.blood
-@@ -413,7 +413,8 @@ pub fn commit(decl: ui.engine.Decl, laid: ui.engine.Laid, eph: ui.engine.Ephemer
-                 let is_scroll = decl.kind[p_ix] is ui.engine.Kind.Scroll
+@@ -466,7 +466,8 @@ pub fn commit(decl: ui.engine.Decl, laid: ui.engine.Laid, eph: ui.engine.Ephemer
                  let is_list = decl.kind[p_ix] is ui.engine.Kind.List { at: _ }
+                 let p_scroll_y: f32 = 0.0
                  if is_scroll {
--                    p_dy = p_dy - eph.scroll_at(decl.id[p_ix], t_ns).x
+-                    p_scroll_y = eph.scroll_at(decl.id[p_ix], t_ns).x
 +                    // By whole pixels: text and thin lines look the same while they move as at rest.
-+                    p_dy = p_dy - std.f32.round(eph.scroll_at(decl.id[p_ix], t_ns).x * eph.pixel_scale) / eph.pixel_scale
++                    p_scroll_y = std.f32.round(eph.scroll_at(decl.id[p_ix], t_ns).x * eph.pixel_scale) / eph.pixel_scale
+                     p_dy = p_dy - p_scroll_y
                  }
                  p_alpha = shown.alpha[p_ix]
-                 let clips = decl.clips_children(p_ix) || is_scroll || is_list
 diff --git a/step.blood b/step.blood
-index 043aad2..32e2997 100644
+index 95496bc..d5cb4bd 100644
 --- a/step.blood
 +++ b/step.blood
 @@ -23,6 +23,8 @@ pub trait Backend {
@@ -37,7 +37,7 @@ index 043aad2..32e2997 100644
  }
  
  namespace ui
-@@ -1349,6 +1351,7 @@ priv fn Scene.step_finish_ops<Msg, S: ui.engine.Backend, T: ui.engine.TextSystem
+@@ -1360,6 +1362,7 @@ priv fn Scene.step_finish_ops<Msg, S: ui.engine.Backend, T: ui.engine.TextSystem
      w.surfaces_dirty = false
      if paint {
          if w.eph.advance_stretches(w.now_ns) { w.scroll_moved = true }
@@ -46,7 +46,7 @@ index 043aad2..32e2997 100644
          let quiescent_same_pose = hover_only
              && can_reuse_shown_pose(w, kind, build, layout, flushed_deferred_selection, did_fullscreen)
 diff --git a/window/core.blood b/window/core.blood
-index b8f1c76..76b2c9c 100644
+index 00faa27..d5e03ec 100644
 --- a/window/core.blood
 +++ b/window/core.blood
 @@ -190,6 +190,8 @@ pub struct ShellCore {
