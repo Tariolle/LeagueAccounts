@@ -50,6 +50,18 @@ struct World {
     info: str = "{\"lol\":{\"cpid\":\"EUW1\",\"active\":true},\"phone_number_verified\":true}"
     protected: bool = false
     never_closes: bool = false
+    /// For this long, in milliseconds, a closed service stays listed without its path.
+    lingers: u64 = 0
+    listed_until: u64 = 0
+    /// Windows says that such a service ended.
+    exit_known: bool = false
+    /// So many times the service's arguments can't be read.
+    args_hidden: u64 = 0
+    /// So many times Riot refuses the request itself.
+    refuses: u64 = 0
+    /// How long the player takes for Riot's check, in milliseconds.
+    check_takes: u64 = 0
+    cancel_on_retry: bool = false
     /// What the form says after a login is sent.
     form: str = "success"
     form_user: str = ""
@@ -102,6 +114,7 @@ fn World.second(mut w: World) -> u64 {
 fn World.programs(w: World) -> Vec<la.win.Running> {
     let out: Vec<la.win.Running> = [la.win.Running { name: "explorer.exe", process: 2, parent: 1 }]
     if w.service { out.push(la.win.Running { name: "riotclientservices.exe", process: 10, parent: 2 }) }
+    if w.now < w.listed_until { out.push(la.win.Running { name: "riotclientservices.exe", process: 13, parent: 2 }) }
     if w.window { out.push(la.win.Running { name: "riot client.exe", process: 11, parent: 10 }) }
     if w.own { out.push(la.win.Running { name: "riot client.exe", process: 12, parent: 3 }) }
     if w.game { out.push(la.win.Running { name: "leagueclient.exe", process: 20, parent: 10 }) }
@@ -114,7 +127,7 @@ fn World.close(mut w: World, choice: [str]) {
     if w.never_closes { return }
     for c in choice {
         match c {
-            "10" => { w.service = false }
+            "10" => { w.service = false; w.listed_until = w.now + w.lingers }
             "11" => { w.window = false }
             "12" => { w.own = false }
             "leagueclient.exe" => { w.game = false; w.game_user = "" }
@@ -211,7 +224,12 @@ fn World.page(mut w: World, text: str) {
     if script.contains(".submit()") { value = "true" }
     if script.contains(".status()") {
         if w.checks > 0 { w.checks -= 1; value = "\"verification\"" }
-        else if w.form != "success" { value = quoted_json(w.form) }
+        else if w.refuses > 0 {
+            w.refuses -= 1
+            w.now += w.check_takes
+            if w.cancel_on_retry { w.cancelled = true }
+            value = "\"invalid_request\""
+        } else if w.form != "success" { value = quoted_json(w.form) }
         else if w.form_password == w.good_password { w.user = w.form_user.clone(); value = "\"success\"" }
         else { value = "\"auth_failure\"" }
     }
@@ -236,7 +254,12 @@ layer Computer(move start: World): Pc, Http, Attempt, Lab {
     fn path_of(process: u32) -> Option<str> {
         match process { 10 => .Some(RIOT_SERVICE), 11 | 12 => .Some(RIOT_WINDOW), 20 => .Some(LEAGUE), _ => .None }
     }
-    fn args_of(process: u32) -> Option<Vec<str>> { if process == 10 { .Some([RIOT_SERVICE.clone(), "--client-config-url=http://127.0.0.1:9", "--other"]) } else { .Some([]) } }
+    fn args_of(process: u32) -> Option<Vec<str>> {
+        let hidden = Shared.with_mutex(state) { mut w => let yes = process == 10 && w.args_hidden > 0; if yes { w.args_hidden -= 1 }; yes }
+        if hidden { return .None }
+        if process == 10 { .Some([RIOT_SERVICE.clone(), "--client-config-url=http://127.0.0.1:9", "--other"]) } else { .Some([]) }
+    }
+    fn has_exited(process: u32) -> bool { Shared.with_mutex(state) { mut w => process == 13 && w.exit_known } }
     fn protected(_process: u32) -> bool { Shared.with_mutex(state) { mut w => w.protected } }
     fn end_all(choice: Vec<str>, _force: bool) { Shared.with_mutex(state) { mut w => w.close(choice) } }
     fn start(program: str, args: Vec<str>) fails { la.win.WinError } { Shared.with_mutex(state) { mut w => w.open(program, args) } }
@@ -366,10 +389,65 @@ test "a refused password ends the login at once, and brings Riot's window back" 
     let tried: u64 = 0
     for s in w.steps { if s == .SignIn { tried += 1 } }
     assert tried == 1
-    for (says, why) in [("rate_limited", LoginError.RateLimited), ("captcha_rejected", .CaptchaRejected), ("captcha_expired", .CaptchaRejected), ("service_unavailable", .AuthRejected), ("something_new", .RendererFailed)] {
-        let (other, _) = attempt(World { form: says.clone() }, as_player())
+    for (says, why) in [("rate_limited", LoginError.RateLimited), ("captcha_rejected", .CaptchaRejected), ("captcha_expired", .CaptchaRejected), ("service_unavailable", .SignInFailed), ("other_error", .SignInFailed), ("request_timeout", .SignInFailed), ("form_error_after_mfa", .SignInFailed), ("something_new", .RendererFailed)] {
+        let (other, again) = attempt(World { form: says.clone() }, as_player())
         assert other == .Err(why)
+        assert !again.steps.contains(.Retrying)
     }
+}
+
+fn sign_ins(w: World) -> u64 { let n: u64 = 0; for s in w.steps { if s == .SignIn { n += 1 } }; n }
+
+test "a sign-in that Riot refuses for nothing is repeated with a fresh client, three times in all" {
+    for refuses in 1..3 {
+        let (result, w) = attempt(World { refuses }, as_player())
+        assert result == .Ok(.SignedIn)
+        assert sign_ins(w) == refuses + 1
+        assert w.game && !w.own
+    }
+    let (result, w) = attempt(World { refuses: 9 }, as_player())
+    assert result == .Err(.InvalidRequest)
+    assert LoginError.InvalidRequest.code() == "riot_sign_in_failed"
+    assert sign_ins(w) == 3
+    assert !w.own && w.window && w.launches.is_empty()
+    // A slow check by the player doesn't use up the tries.
+    let (late, _) = attempt(World { refuses: 1, check_takes: TRY_AGAIN_WITHIN_MS + 1 }, as_player())
+    assert late == .Ok(.SignedIn)
+    // A refused password ends it, also after another try.
+    let (wrong, after) = attempt(World { refuses: 1, good_password: "another" }, as_player())
+    assert wrong == .Err(.AuthRejected)
+    assert sign_ins(after) == 2
+}
+
+test "cancelling a refused sign-in prevents the next try" {
+    let (result, w) = attempt(World { refuses: 1, cancel_on_retry: true }, as_player())
+    assert result == .Err(.Cancelled)
+    assert sign_ins(w) == 1
+    assert !w.own && w.window
+}
+
+test "a Riot Client that is slow to go is waited for" {
+    let open = World { service: true, window: true, user: "other" }
+    let (result, w) = attempt(World { lingers: 1_500, ..open.clone() }, as_player())
+    assert result == .Ok(.SignedIn)
+    assert w.game_user == "Player"
+    // Windows says that it ended: nothing to wait for, however long it stays listed.
+    let (known, _) = attempt(World { lingers: 900_000, exit_known: true, ..open.clone() }, as_player())
+    assert known == .Ok(.SignedIn)
+    // One that runs on without a path can't be judged.
+    let (stuck, _) = attempt(World { lingers: 900_000, ..open.clone() }, as_player())
+    assert stuck == .Err(.RiotCloseFailed)
+}
+
+test "the service's arguments are read again when they can't be yet" {
+    let open = World { service: true, window: true, user: "other" }
+    let (result, w) = attempt(World { args_hidden: 5, ..open.clone() }, as_player())
+    assert result == .Ok(.SignedIn)
+    let kept = false
+    for s in w.started { if s.contains("--headless") && s.contains("--client-config-url=http://127.0.0.1:9") { kept = true } }
+    assert kept
+    let (stuck, _) = attempt(World { args_hidden: 9_000, ..open.clone() }, as_player())
+    assert stuck == .Err(.RiotCloseFailed)
 }
 
 test "a check by Riot is shown, and the login goes on after it" {

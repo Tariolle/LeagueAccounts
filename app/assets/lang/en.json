@@ -250,6 +250,7 @@
  "login.step.verification": "Complete verification in Riot Client.",
  "err.riot_renderer_failed": "Could not connect to Riot’s login form. Please try again.",
  "err.riot_auth_rejected": "Riot rejected the sign-in. Check your credentials and try again.",
+ "err.riot_sign_in_failed": "Riot couldn't complete the sign-in. Try again, or sign in from the Riot Client to see why.",
  "err.riot_captcha_rejected": "Verification was rejected or cancelled. Please try again.",
  "err.riot_rate_limited": "Too many sign-in attempts. Please wait before trying again.",
  "err.login_busy": "A login is already in progress.",

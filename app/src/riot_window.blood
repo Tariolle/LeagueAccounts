@@ -5,6 +5,9 @@ namespace la
 const CLOSE_MS: u64 = 30_000
 /// Riot's service can start its window once more while it is being closed.
 const CLOSE_TURNS: u64 = 4
+/// How long a program may run without telling its path or arguments, as one that is just ending
+/// does on a busy computer.
+const UNREADABLE_MS: u64 = 2_000
 
 pub struct RiotWindow {
     /// `RiotClientServices.exe`.
@@ -31,19 +34,34 @@ fn is_inside(path: str, root: str) -> bool {
 }
 
 /// The Riot Client's programs that belong to this installation.
-fn RiotWindow.programs(w: RiotWindow) -> Vec<la.win.Running> needs { Pc } fails { Stopped } {
+fn RiotWindow.programs(w: RiotWindow) -> Vec<la.win.Running> needs { Attempt, Pc } fails { Stopped } {
+    let started = Attempt.clock()
+    loop {
+        if w.look() is .Some(found) { return found }
+        wait_to_read(started)?
+    }
+}
+
+/// Before looking again at a program that couldn't be read. One that stays so can't be judged.
+fn wait_to_read(started: u64) needs { Attempt } fails { Stopped } {
+    if Attempt.clock() - started >= UNREADABLE_MS { fail stop(.RiotCloseFailed) }
+    pause(100)?
+}
+
+/// One look at the list. `.None` when a program in it runs and can't be read.
+fn RiotWindow.look(w: RiotWindow) -> Option<Vec<la.win.Running>> needs { Pc } {
     let root = parent_of(w.service)
     let out: Vec<la.win.Running> = []
     for p in Pc.running() {
         if p.name != "riotclientservices.exe" && p.name != "riot client.exe" { continue }
+        if Pc.has_exited(p.process) { continue }
         if Pc.path_of(p.process) is .Some(path) { if is_inside(path, root) { out.push(p.clone()) } }
-        // A program that is just ending has no path. One that stays can't be judged.
-        else if still_runs(p.process) { fail stop(.RiotCloseFailed) }
+        else if still_runs(p.process) { return .None }
     }
-    out
+    .Some(out)
 }
 
-fn still_runs(process: u32) -> bool needs { Pc } { for p in Pc.running() { if p.process == process { return true } }; false }
+fn still_runs(process: u32) -> bool needs { Pc } { if Pc.has_exited(process) { return false }; for p in Pc.running() { if p.process == process { return true } }; false }
 
 fn RiotWindow.start_service(w: RiotWindow, hidden: bool) needs { Pc } fails { Stopped } {
     let args: Vec<str> = if hidden { ["--headless"] } else { [] }
@@ -61,7 +79,7 @@ fn RiotWindow.open_client(w: RiotWindow) needs { Attempt, Pc } fails { Stopped }
 
 /// A Riot Client run as administrator can't be closed or opened from here. Checked before
 /// anything is closed or signed out.
-fn RiotWindow.check_control(w: RiotWindow) needs { Pc } fails { Stopped } {
+fn RiotWindow.check_control(w: RiotWindow) needs { Attempt, Pc } fails { Stopped } {
     for p in w.programs()? { if Pc.protected(p.process) { fail stop(.RiotElevated) } }
 }
 
@@ -172,8 +190,9 @@ fn check_form(code: str) needs { Log } fails { Stopped } {
         "captcha_error" => .AuthCaptchaError
         "captcha_expired" => .AuthCaptchaExpired
         "auth_failure" => .AuthFailure
+        "invalid_request" => .AuthInvalidRequest
         "service_unavailable" => .AuthServiceUnavailable
-        "other_error" | "invalid_request" => .AuthOtherError
+        "other_error" => .AuthOtherError
         "request_timeout" => .AuthRequestTimeout
         "request_exception" => .AuthRequestException
         "form_error_before_request" => .AuthFormErrorBeforeRequest
@@ -184,7 +203,13 @@ fn check_form(code: str) needs { Log } fails { Stopped } {
         _ => fail broken(.RendererStatus)
     }
     Log.record(.AuthFailed, why)
-    fail stop(if why == .AuthCaptchaError || why == .AuthCaptchaExpired { .CaptchaRejected } else { .AuthRejected })
+    fail stop(match why {
+        // Only this one means that Riot checked the credentials.
+        .AuthFailure => .AuthRejected
+        .AuthInvalidRequest => .InvalidRequest
+        .AuthCaptchaError | .AuthCaptchaExpired => .CaptchaRejected
+        _ => .SignInFailed
+    })
 }
 
 /// Signs in on Riot's login form.
@@ -217,14 +242,23 @@ fn RiotWindow.sign_in(mut w: RiotWindow, name: str, password: str) needs { Attem
 }
 
 /// What the running service was started with that a new one must have too.
-fn RiotWindow.service_args(w: RiotWindow) -> Vec<str> needs { Pc } fails { Stopped } {
+fn RiotWindow.service_args(w: RiotWindow) -> Vec<str> needs { Attempt, Pc } fails { Stopped } {
+    let started = Attempt.clock()
+    loop {
+        if args_to_keep(w.programs()?) is .Some(kept) { return kept }
+        wait_to_read(started)?
+    }
+}
+
+/// `.None` when a service runs and its arguments can't be read.
+fn args_to_keep(programs: [la.win.Running]) -> Option<Vec<str>> needs { Pc } {
     let kept: Vec<str> = []
-    for p in w.programs()? {
+    for p in programs {
         if p.name != "riotclientservices.exe" { continue }
         if Pc.args_of(p.process) is .Some(args) { for i in 1..std.num.max(args.len(), 1) { if keep_arg(args[i]) && !kept.contains(args[i]) { kept.push(args[i].clone()) } } }
-        else if still_runs(p.process) { fail stop(.RiotCloseFailed) }
+        else if still_runs(p.process) { return .None }
     }
-    kept
+    .Some(kept)
 }
 
 /// Waits until Riot expects a login. `.None` when the account turns out to be signed in.

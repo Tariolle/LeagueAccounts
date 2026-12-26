@@ -1,8 +1,8 @@
 # Riot login lifetime
 
 `app/src/login_tests.blood` signs in to a simulated Riot Client: closed, open, signed in to
-another account, asking for a check, refusing the password, updating, or closing while it
-starts. `tests/riot_renderer.test.mjs` runs the script that fills the real form.
+another account, asking for a check, refusing the password, refusing a valid sign-in
+(`invalid_request`, tried three times in all), slow to close, updating, or closing while it starts. `tests/riot_renderer.test.mjs` runs the script that fills the real form.
 
 ## Interactive checks with an installed Riot Client
 

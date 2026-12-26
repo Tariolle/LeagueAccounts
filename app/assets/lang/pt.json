@@ -250,6 +250,7 @@
  "login.step.verification": "Conclui a verificação no Riot Client.",
  "err.riot_renderer_failed": "Não foi possível ligar ao formulário da Riot. Tenta novamente.",
  "err.riot_auth_rejected": "A Riot rejeitou o início de sessão. Verifica as credenciais.",
+ "err.riot_sign_in_failed": "A Riot não conseguiu concluir o início de sessão. Tenta novamente ou inicia sessão no Riot Client para ver o motivo.",
  "err.riot_captcha_rejected": "Verificação rejeitada ou cancelada. Tenta novamente.",
  "err.riot_rate_limited": "Demasiadas tentativas. Aguarda antes de tentar novamente.",
  "err.login_busy": "Já existe um início de sessão em curso.",
