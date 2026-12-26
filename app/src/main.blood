@@ -297,6 +297,9 @@ fn window(mut state: la.view.State, prefs: str, opening: Opening) -> (u8, Option
             if now_resets != resets { resets = now_resets; drawn_at = 0.0; state.art = la.view.Art.new() }
             if scale != drawn_at {
                 drawn_at = scale
+                // Windows counts whole pixels per inch, and the window is drawn with those.
+                let grid = std.f32.floor(scale * 96.0 + 0.001) / 96.0
+                let _ = r.with_window(WINDOW) { w => w.set_pixel_scale(grid) }
                 let _ = r.with_window(WINDOW) { w => state.art.release(mut w); let _: Option<()> = try state.art.load(mut w, scale) }
                 changed = true
             }

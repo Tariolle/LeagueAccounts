@@ -12,7 +12,8 @@ steps of 15.6 ms), glides to where the mouse wheel scrolls instead of jumping th
 over what can be clicked, passes on right clicks, and draws right-to-left text (such as Arabic) in
 the right order. app/patches/pictures.patch lets the app notice that the graphics card was reset, to
 load its pictures again. motion.patch adds timed transitions and a blur behind modal overlays.
-cleartype.patch draws text with ClearType where Windows does.
+cleartype.patch draws text with ClearType where Windows does. scroll.patch scrolls by whole pixels, so
+that text and thin lines keep their look and brightness while they move.
 """
 
 import json
@@ -74,7 +75,7 @@ for name in re.findall(r'LockedDep \{\s*name: "([^"]+)"', (APP / "package.lock")
     add(Path(json.loads(info.stdout)["cache_path"]), out / "pkg" / name)
     members.append(f"pkg/{name}")
 # The ceiling keeps git from taking a repository around `out` for the one to patch.
-for patch in ("ui.patch", "pictures.patch", "motion.patch", "cleartype.patch"):
+for patch in ("ui.patch", "pictures.patch", "motion.patch", "cleartype.patch", "scroll.patch"):
     subprocess.run(
         ["git", "apply", "--whitespace=nowarn", str(APP / "patches" / patch)],
         cwd=out / "pkg" / "ui", check=True, env={**os.environ, "GIT_CEILING_DIRECTORIES": str(out.parent)},
