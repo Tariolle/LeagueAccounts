@@ -1,0 +1,98 @@
+diff --git a/inspect/tape.blood b/inspect/tape.blood
+index 434ce7f..4ee0bf7 100644
+--- a/inspect/tape.blood
++++ b/inspect/tape.blood
+@@ -147,6 +147,7 @@ pub fn FakeShell.set_cursor(mut sh: ui.FakeShell, cursor: ui.PointerCursor) {
+ }
+ 
+ impl ui.engine.Backend for ui.FakeShell {
++    fn pixel_scale(sh: ui.FakeShell) -> f32 { 0.0 }
+     fn present(mut sh: ui.FakeShell, decl: ui.engine.Decl, shown: ui.engine.Shown, out: ui.engine.Projected, kind: ui.engine.FrameKind) {
+         sh.presented = sh.presented + 1
+         sh.quads = out.quads.len()
+diff --git a/routing/projection.blood b/routing/projection.blood
+index 76566e7..57c1f28 100644
+--- a/routing/projection.blood
++++ b/routing/projection.blood
+@@ -413,7 +413,8 @@ pub fn commit(decl: ui.engine.Decl, laid: ui.engine.Laid, eph: ui.engine.Ephemer
+                 let is_scroll = decl.kind[p_ix] is ui.engine.Kind.Scroll
+                 let is_list = decl.kind[p_ix] is ui.engine.Kind.List { at: _ }
+                 if is_scroll {
+-                    p_dy = p_dy - eph.scroll_at(decl.id[p_ix], t_ns).x
++                    // By whole pixels: text and thin lines look the same while they move as at rest.
++                    p_dy = p_dy - std.f32.round(eph.scroll_at(decl.id[p_ix], t_ns).x * eph.pixel_scale) / eph.pixel_scale
+                 }
+                 p_alpha = shown.alpha[p_ix]
+                 let clips = decl.clips_children(p_ix) || is_scroll || is_list
+diff --git a/step.blood b/step.blood
+index 043aad2..32e2997 100644
+--- a/step.blood
++++ b/step.blood
+@@ -23,6 +23,8 @@ pub trait Backend {
+     /// its own buffers answers `false`, so a frame builds only the hit targets it needs and no
+     /// second projection of the same nodes that `present` would throw away.
+     fn projects_paint() -> bool
++    /// How many pixels make a point, or 0 when the shell doesn't know.
++    fn pixel_scale(sh: Self) -> f32
+ }
+ 
+ namespace ui
+@@ -1349,6 +1351,7 @@ priv fn Scene.step_finish_ops<Msg, S: ui.engine.Backend, T: ui.engine.TextSystem
+     w.surfaces_dirty = false
+     if paint {
+         if w.eph.advance_stretches(w.now_ns) { w.scroll_moved = true }
++        w.set_pixel_scale(shell.pixel_scale())
+         let projects_paint = S.projects_paint()
+         let quiescent_same_pose = hover_only
+             && can_reuse_shown_pose(w, kind, build, layout, flushed_deferred_selection, did_fullscreen)
+diff --git a/window/core.blood b/window/core.blood
+index b8f1c76..76b2c9c 100644
+--- a/window/core.blood
++++ b/window/core.blood
+@@ -190,6 +190,8 @@ pub struct ShellCore {
+     priv has_auto_loose: bool = false
+     /// True while `sync_moving_run_loose` has stamped `1.0` into `fb.runs` awaiting `restore_auto_loose`.
+     priv loose_applied: bool = false
++    /// How many pixels make a point, or 0 until `Window.set_pixel_scale`.
++    pixel_scale: f32 = 0.0
+ }
+ 
+ /// Constructs a headless `ShellCore` (`handle == 0`). Live non-zero handles are only minted
+@@ -364,6 +366,13 @@ priv fn run_anchor(r: ui.engine.TextRun) -> (f32, f32) {
+     (ax, ay)
+ }
+ 
++/// Whether text that went up or down by `dy` still rests on the same place of the pixel grid, as in a
++/// page that scrolls. Drawn loose, it would lose its ClearType and its brightness until it stops.
++priv fn whole_pixels(dx: f32, dy: f32, scale: f32) -> bool {
++    let by = dy * scale
++    dx.abs() <= 0.0001 && by.abs() >= 0.5 && (by - std.f32.round(by)).abs() < 0.004
++}
++
+ /// Restores `TextRun.loose` from `1.0` back to `0.0` for entries stamped by the matching
+ /// `ShellCore.sync_moving_run_loose` call while retaining `last_runs` history so a subsequent
+ /// active re-present without `encode` re-applies `1.0`. Call right after synchronous
+@@ -437,6 +446,7 @@ pub fn ShellCore.sync_moving_run_loose(mut c: ui.engine.ShellCore, active: bool)
+         let moved = same_slot && std.f32.is_finite(ax) && std.f32.is_finite(ay)
+             && std.f32.is_finite(prev.x) && std.f32.is_finite(prev.y)
+             && ((ax - prev.x).abs() > 0.0001 || (ay - prev.y).abs() > 0.0001)
++            && !whole_pixels(ax - prev.x, ay - prev.y, c.pixel_scale)
+         let next_auto = false
+         if active && r.loose == 0.0 && sh[0u64] == 0.0 && sh[1u64] == 0.0 && (moved || was_ours) {
+             c.fb.runs[i] = ui.engine.TextRun { loose: 1.0, ..r }
+diff --git a/window/shell.blood b/window/shell.blood
+index 6af64e7..d1afb7a 100644
+--- a/window/shell.blood
++++ b/window/shell.blood
+@@ -1397,7 +1397,11 @@ pub fn Window.close(mut sh: ui.Window) needs { ui.WindowHost } {
+     }
+ }
+ 
++/// Tells how many pixels make a point, so that a page scrolls by whole pixels.
++pub fn Window.set_pixel_scale(mut sh: ui.Window, scale: f32) { if std.f32.is_finite(scale) && scale > 0.0 { sh.core.pixel_scale = scale } }
++
+ impl ui.engine.Backend for ui.Window {
++    fn pixel_scale(sh: ui.Window) -> f32 { sh.core.pixel_scale }
+     fn present(mut sh: ui.Window, decl: ui.engine.Decl, shown: ui.engine.Shown, out: ui.engine.Projected, kind: ui.engine.FrameKind) {
+         if !sh.defer_encode {
+             sh.core.encode(decl, shown, kind)

@@ -243,6 +243,30 @@ fn Screen.pose_id(s: Screen, id: ui.Id) -> (f32, f32) {
 
 fn Screen.frame(mut s: Screen, ms: u64) { s.does(.Tick { now_ns: ms * 1_000_000 }) }
 
+test "the page scrolls by whole pixels, so that its text looks the same while it moves" {
+    let state = two_accounts()
+    for n in 0..30 { state.accounts.push(Account { account_id: "more$n", name: "More $n#EUW", server: "euw", region_display: "EUW" }) }
+    let s = screen(move state)
+    let page = id_of(["page", "body", "inner"])
+    for scale in [1.0f32, 1.25] {
+        s.scene.set_pixel_scale(scale)
+        let begin: u64 = if scale == 1.0 { 1000 } else { 3000 }
+        s.frame(begin)
+        let .Some(start) = s.scene.rect_of(page) else { assert false; return }
+        s.does(.Wheel { x: 500.0, y: 500.0, dy: 72.0 })
+        let (between, last) = (0u64, start.y)
+        for step in 1..40 {
+            s.frame(begin + step * 7)
+            let .Some(now) = s.scene.rect_of(page) else { assert false; return }
+            let pixels = now.y * scale
+            assert (pixels - std.f32.round(pixels)).abs() < 0.01
+            if now.y != last { between += 1; last = now.y }
+        }
+        // It still glides there.
+        assert between > 3 && last < start.y
+    }
+}
+
 test "the wallpaper covers and centres on both tall and wide windows" {
     let s = screen(two_accounts())
     for (w, h) in [(1024.0f32, 800.0f32), (1800.0, 720.0)] {
