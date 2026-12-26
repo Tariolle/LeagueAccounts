@@ -34,6 +34,7 @@ pub shareable extern service Kernel {
 
 const TERMINATE: u32 = 1
 const SYNCHRONIZE: u32 = 0x0010_0000
+const CREATE_CHILD: u32 = 0x80
 const LIMITED_INFORMATION: u32 = 0x1000
 const NO_WINDOW: u32 = 0x0800_0000
 const OWN_JOB: u32 = 0x0100_0000
@@ -155,14 +156,24 @@ pub fn clean_environment() needs { Kernel, Mem } {
 @derive(Copy, Eq)
 pub struct Started { pub handle: u64, pub job: u64 }
 
-fn create(program: str, args: [str], flags: u32, job: u64) -> u64 needs { Kernel, Mem } fails { WinError } {
+/// Where a new program goes: beside this app, inside a job, or under another program, whose jobs
+/// it gets instead of this app's.
+@derive(Copy, Eq)
+enum Place { Beside, Inside(u64), Under(u64) }
+
+fn create(program: str, args: [str], flags: u32, place: Place) -> u64 needs { Kernel, Mem } fails { WinError } {
     let line = command_line(program, args)
     let pad = Pad.new(1024 + (program.len() + line.len()) * 2)
     defer Pad.close(move pad)
     let (program_at, line_at) = (pad.wide(program), pad.wide(line))
     let startup = pad.reserve(112)
     let out = pad.reserve(24)
-    let extended = job != 0
+    let (attribute, owner): (u64, u64) = match place {
+        .Beside => (0, 0)
+        .Inside(job) => (0x2000D, job)
+        .Under(parent) => (0x20000, parent)
+    }
+    let extended = owner != 0
     pad.put_u32(startup, if extended { 112 } else { 104 })
     // No terminal and no handle of this app.
     pad.put_u32(startup + 60, 0x100)
@@ -173,10 +184,10 @@ fn create(program: str, args: [str], flags: u32, job: u64) -> u64 needs { Kernel
         if size == 0 || size > 256 { fail WinError { code: Mem.last_error() } }
         list = pad.reserve(size)
         if Kernel.attributes_new(list, 1, 0, mut size) == 0 { fail WinError { code: Mem.last_error() } }
-        // The program is inside the job before any of it runs.
-        let jobs = pad.reserve(8)
-        pad.put_u64(jobs, job)
-        if Kernel.attributes_set(list, 0, 0x2000D, jobs, 8, 0, 0) == 0 {
+        // The program is in its place before any of it runs.
+        let owners = pad.reserve(8)
+        pad.put_u64(owners, owner)
+        if Kernel.attributes_set(list, 0, attribute, owners, 8, 0, 0) == 0 {
             let code = Mem.last_error()
             Kernel.attributes_end(list)
             fail WinError { code }
@@ -192,11 +203,24 @@ fn create(program: str, args: [str], flags: u32, job: u64) -> u64 needs { Kernel
 }
 
 /// Starts a program that outlives this app, also when this app runs inside a job of its own.
-pub fn start_free(program: str, args: [str]) needs { Kernel, Mem } fails { WinError } {
-    let handle = try { create(program, args, OWN_JOB, 0)? } catch {
-        WinError { code } => if code == ACCESS_DENIED { create(program, args, 0, 0)? } else { fail WinError { code } }
+/// A job can refuse to let programs out, and may end them with whatever started this app: the
+/// program then starts under Windows' desktop.
+pub fn start_free(program: str, args: [str]) needs { Kernel, User, Mem } fails { WinError } {
+    let handle = try { create(program, args, OWN_JOB, .Beside)? } catch {
+        WinError { code } => if code == ACCESS_DENIED {
+            try { create_under_desktop(program, args)? } catch { WinError { .. } => create(program, args, 0, .Beside)? }
+        } else { fail WinError { code } }
     }
     let _ = Kernel.close(handle)
+}
+
+fn create_under_desktop(program: str, args: [str]) -> u64 needs { Kernel, User, Mem } fails { WinError } {
+    let process: u32 = 0
+    let _ = User.window_thread(User.desktop(), mut process)
+    let desktop = Kernel.open_process(CREATE_CHILD, 0, process)
+    if desktop == 0 { fail WinError { code: Mem.last_error() } }
+    defer { let _ = Kernel.close(desktop) }
+    create(program, args, 0, .Under(desktop))?
 }
 
 /// Starts a program that ends with this app, however this app ends, along with all it started.
@@ -211,7 +235,7 @@ pub fn start_owned(program: str, args: [str]) -> Started needs { Kernel, Mem } f
         let code = if ok == 0 { Mem.last_error() } else { 0 }
         Pad.close(move pad)
         if ok == 0 { fail WinError { code } }
-        Started { handle: create(program, args, 0, job)?, job }
+        Started { handle: create(program, args, 0, .Inside(job))?, job }
     } catch {
         WinError { code } => { let _ = Kernel.close(job); fail WinError { code } }
     }
@@ -230,7 +254,7 @@ pub fn Started.end(s: Started) -> bool needs { Kernel } {
 /// Runs a small program to its end, without a window.
 pub fn run_hidden(program: str, args: [str], ms: u32) -> bool needs { Kernel, Mem } {
     try {
-        let handle = create(program, args, 0, 0)?
+        let handle = create(program, args, 0, .Beside)?
         let done = Kernel.wait(handle, ms) == 0
         let _ = Kernel.close(handle)
         done
