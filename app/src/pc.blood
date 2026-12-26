@@ -21,6 +21,7 @@ pub shareable service Pc {
     fn end(program: la.win.Started) -> bool;
     fn free_port() -> Option<u64>;
     fn hide(programs: Vec<u32>);
+    fn shown(programs: Vec<u32>) -> la.win.Shown;
     /// Types a login into the window used before this one, if it is the Riot Client at `service`.
     fn type_login(service: str, name: str, password: str) -> bool;
     /// Lets a read-only file be written. Answers whether it was read-only.
@@ -61,6 +62,7 @@ pub layer Pc.Windows(folders: Map<str, str>): Pc needs { la.win.Kernel, la.win.U
     fn end(program: la.win.Started) -> bool { program.end() }
     fn free_port() -> Option<u64> { la.win.free_port() }
     fn hide(programs: Vec<u32>) { la.win.hide_windows(programs) }
+    fn shown(programs: Vec<u32>) -> la.win.Shown { la.win.shown(programs) }
     fn type_login(service: str, name: str, password: str) -> bool { la.win.type_into_riot(service, name, password) }
     fn unlock(path: str) -> bool { la.win.set_read_only(path, false) }
     fn lock(path: str) { let _ = la.win.set_read_only(path, true) }

@@ -196,6 +196,7 @@ fn save_settings(core: Mutex<Core>, settings: Settings, startup: bool, lang: Lan
         s.hide_after_login = settings.hide_after_login
         s.switch_on_quit = settings.switch_on_quit
         s.client_button = settings.client_button
+        s.quick_login = settings.quick_login
         s.auto_update = settings.auto_update
         s.ui_scale = settings.ui_scale
         s.ui_language = lang.code()

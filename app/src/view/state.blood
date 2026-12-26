@@ -59,7 +59,7 @@ pub fn Dialog.cautious(d: Dialog) -> bool { d is .Delete { .. } | .Banned { .. }
 pub enum Field { Search, AccountId, Name, Password, Description, Many, Minutes }
 
 @derive(Copy, Eq)
-pub enum Flag { SkipProfile, Reveal, AutoRefresh, Minimized, Startup, HideAfterLogin, SwitchOnQuit, ClientButton, LaunchGame, AutoUpdate }
+pub enum Flag { SkipProfile, Reveal, AutoRefresh, Minimized, Startup, HideAfterLogin, SwitchOnQuit, ClientButton, QuickLogin, LaunchGame, AutoUpdate }
 
 /// The fields of the account being added or edited.
 pub struct Form {
@@ -550,6 +550,11 @@ fn State.flip(mut s: State, flag: Flag) {
         .HideAfterLogin => { s.draft.settings.hide_after_login = !s.draft.settings.hide_after_login }
         .SwitchOnQuit => { s.draft.settings.switch_on_quit = !s.draft.settings.switch_on_quit }
         .ClientButton => { s.draft.settings.client_button = !s.draft.settings.client_button }
+        .QuickLogin => {
+            s.draft.settings.quick_login = !s.draft.settings.quick_login
+            // The app has to run for it, out of sight. Both can be turned off again below.
+            if s.draft.settings.quick_login { s.draft.startup = true; s.draft.settings.start_minimized = true }
+        }
         .LaunchGame => { s.draft.settings.launch_game = !s.draft.settings.launch_game }
         .AutoUpdate => { s.draft.settings.auto_update = !s.draft.settings.auto_update }
     }

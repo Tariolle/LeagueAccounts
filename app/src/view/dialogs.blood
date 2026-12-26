@@ -256,6 +256,7 @@ fn settings_general(mut v: ui.View<Msg>, s: State) {
     let riot = d.login_method == .Riot
     choice_row(mut v, s, "language", s.say("settings.language"), .Language)
     choice_row(mut v, s, "scale", s.say("settings.scale"), .Scale)
+    toggle(mut v, s, "quick", d.quick_login, riot, s.say("settings.quickLogin"), s.say("settings.quickLoginHint"), .QuickLogin)
     toggle(mut v, s, "startup", s.draft.startup, true, s.say("settings.startup"), "", .Startup)
     toggle(mut v, s, "minimized", d.start_minimized, true, s.say("settings.minimized"), s.say("settings.minimizedHint"), .Minimized)
     toggle(mut v, s, "hide", d.hide_after_login, true, s.say("settings.hideAfterLogin"), s.say("settings.hideAfterLoginHint"), .HideAfterLogin)

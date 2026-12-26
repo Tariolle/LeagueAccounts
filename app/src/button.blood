@@ -223,6 +223,13 @@ fn answer_button(core: Mutex<Core>, head: str, body: str, port: u64) -> str need
     reply_text(origin, status, text)
 }
 
+/// The texts in the language chosen, for what is shown inside Riot's programs.
+fn chosen_words(core: Mutex<Core>, system: Lang) -> Words needs { Assets } {
+    let language = core.with { mut c => c.settings.ui_language.clone() }
+    let lang = Lang.of_code(language) ?? system
+    Words.read(lang, asset_text("lang/en.json"), asset_text("lang/${lang.code()}.json"))
+}
+
 fn refusal(why: str) -> str { "{\"error\":\"$why\"}" }
 
 fn button_reply(core: Mutex<Core>, token: str, question: Question) -> (u64, str) needs { Hub, Pc, Http, Assets, la.win.User, la.win.Mem, std.sys.Fs } {
@@ -231,9 +238,7 @@ fn button_reply(core: Mutex<Core>, token: str, question: Question) -> (u64, str)
     match question {
         .Preflight => (204, "")
         .Accounts { current } => {
-            let language = core.with { mut c => c.settings.ui_language.clone() }
-            let lang = Lang.of_code(language) ?? Lang.of_system(la.win.system_language())
-            (200, accounts_answer(accounts, token, current, Words.read(lang, asset_text("lang/en.json"), asset_text("lang/${lang.code()}.json"))))
+            (200, accounts_answer(accounts, token, current, chosen_words(core, Lang.of_system(la.win.system_language()))))
         }
         .Switch { account } => {
             for a in accounts {

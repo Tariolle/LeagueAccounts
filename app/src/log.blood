@@ -57,6 +57,9 @@ pub enum Event {
     ClientButtonFailed
     /// The client is running with it.
     ClientButtonLoaded
+    /// The accounts are on the Riot Client's sign-in screen, or couldn't be put there.
+    QuickLoginShown
+    QuickLoginFailed
 }
 
 priv fn Event.code(e: Event) -> str {
@@ -108,6 +111,8 @@ priv fn Event.code(e: Event) -> str {
         .ClientButtonRefused => "client_button_refused"
         .ClientButtonFailed => "client_button_failed"
         .ClientButtonLoaded => "client_button_loaded"
+        .QuickLoginShown => "quick_login_shown"
+        .QuickLoginFailed => "quick_login_failed"
     }
 }
 
@@ -129,7 +134,8 @@ priv fn Event.level(e: Event) -> str {
         | .ClientButtonOff
         | .ClientButtonOn
         | .ClientButtonRefused
-        | .ClientButtonLoaded => "INFO"
+        | .ClientButtonLoaded
+        | .QuickLoginShown => "INFO"
         _ => "ERROR"
     }
 }

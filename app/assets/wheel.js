@@ -9,12 +9,12 @@ const RADIUS = 96;
 const STEP = Math.PI / 7.5;
 const ROW = 38;
 
-/** Turn `list`'s children, buttons of one row each, into a wheel. */
-export function wheel(list) {
+/** Turn `list`'s children, buttons of one row each, into a wheel. Answers what tells which one is in the middle. */
+export function wheel(list, { radius = RADIUS, row: height = ROW, start = 0 } = {}) {
   const rows = [...list.children];
   const still = matchMedia("(prefers-reduced-motion: reduce)");
-  let at = 0;
-  let target = 0;
+  let at = start;
+  let target = start;
   let frame = 0;
   let last = 0;
   let settle = 0;
@@ -36,7 +36,7 @@ export function wheel(list) {
       row.tabIndex = Math.abs(offset) < 0.5 ? 0 : -1;
       if (!visible) return;
       row.style.opacity = String(1 - 0.25 * Math.abs(offset));
-      row.style.transform = `translateY(${RADIUS * Math.sin(angle)}px) translateZ(${RADIUS * (Math.cos(angle) - 1)}px) rotateX(${-angle}rad)`;
+      row.style.transform = `translateY(${radius * Math.sin(angle)}px) translateZ(${radius * (Math.cos(angle) - 1)}px) rotateX(${-angle}rad)`;
     });
   }
 
@@ -89,7 +89,7 @@ export function wheel(list) {
     drag.speed = (drag.last - event.clientY) / Math.max(event.timeStamp - drag.time, 1);
     drag.last = event.clientY;
     drag.time = event.timeStamp;
-    turnTo(drag.from + (drag.y - event.clientY) / ROW);
+    turnTo(drag.from + (drag.y - event.clientY) / height);
   });
   for (const type of ["pointerup", "pointercancel"]) {
     list.addEventListener(type, (event) => {
@@ -97,7 +97,7 @@ export function wheel(list) {
       // A flick keeps turning, unless the pointer had stopped before it was lifted.
       const speed = event.timeStamp - drag.time < 60 ? drag.speed : 0;
       drag = null;
-      if (dragged) turnTo(Math.round(target + (speed * 180) / ROW));
+      if (dragged) turnTo(Math.round(target + (speed * 180) / height));
     });
   }
   // Letting go of the wheel is not picking the account under the pointer.
@@ -109,4 +109,5 @@ export function wheel(list) {
   }, true);
 
   draw();
+  return () => ((Math.round(target) % rows.length) + rows.length) % rows.length;
 }

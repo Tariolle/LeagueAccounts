@@ -65,7 +65,8 @@ fn start(folder: str, program: str, at_startup: bool, minimized: bool) -> (u8, O
     let prefs = "$folder\\interface.json"
     la.app.Prefs.load(prefs).apply(mut state)
     let chosen = Lang.of_code(settings.ui_language)
-    let lang = chosen ?? Lang.of_system(la.win.system_language())
+    let system = Lang.of_system(la.win.system_language())
+    let lang = chosen ?? system
     la.app.speak(mut state, lang)
     state.zone = la.win.time_zone()
     state.still = !la.win.animated()
@@ -86,6 +87,7 @@ fn start(folder: str, program: str, at_startup: bool, minimized: bool) -> (u8, O
         let spare = fork { if door != 0 { serve_button(core, door, port) } }
         let dialog = fork { watch_quit_dialog(core) }
         let clients = fork { watch_clients(core) }
+        let quick = fork { watch_riot(core, system) }
         result = window(mut state, prefs, if hidden { .Hidden } else if minimized { .Minimized } else { .Shown })
         Hub.stop()
         Renewals.stop()
@@ -97,6 +99,7 @@ fn start(folder: str, program: str, at_startup: bool, minimized: bool) -> (u8, O
         std.tasks.Task.join_ok(move three)
         std.tasks.Task.join_ok(move four)
         std.tasks.Task.join_ok(move clients)
+        std.tasks.Task.join_ok(move quick)
         std.tasks.Task.join_ok(move dialog)
         std.tasks.Task.join_ok(move button)
         std.tasks.Task.join_ok(move spare)

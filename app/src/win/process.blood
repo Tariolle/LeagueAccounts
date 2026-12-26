@@ -269,6 +269,26 @@ pub fn free_port() -> Option<u64> needs { Kernel, Mem } {
     if ok && port != 0 { .Some(port) } else { .None }
 }
 
+/// How much of a program is on screen.
+@derive(Copy, Eq)
+pub enum Shown { Hidden, Minimized, Open }
+
+/// The most visible of these programs' windows.
+pub fn shown(programs: [u32]) -> Shown needs { User } {
+    let (window, found): (u64, Shown) = (0, .Hidden)
+    loop {
+        window = User.find_in(0, window, 0, 0)
+        if window == 0 { return found }
+        let process: u32 = 0
+        let _ = User.window_thread(window, mut process)
+        let ours = false
+        for p in programs { if p == process { ours = true } }
+        if !ours || User.is_visible(window) == 0 { continue }
+        if User.is_iconic(window) == 0 { return .Open }
+        found = .Minimized
+    }
+}
+
 /// Hides the windows of these programs. They come back from their own icon near the clock.
 pub fn hide_windows(programs: [u32]) needs { User } {
     let window: u64 = 0

@@ -1,0 +1,321 @@
+/// Quick login: the saved accounts on the Riot Client's own sign-in screen, while this app's
+/// window stays hidden.
+///
+/// Nothing is installed in the Riot Client. When it waits for a login, its window is replaced by
+/// the one this app starts for every sign-in (riot_window.blood), and quick_login.js draws the
+/// list there. That page gets names and ranks. A password goes to it only for the account that was
+/// picked, into Riot's own form.
+namespace la
+
+/// How often a closed or unused Riot Client is looked at, and then the page asked what was picked.
+const RIOT_LOOK_MS: u64 = 1_000
+const PICK_LOOK_MS: u64 = 200
+/// Whether the window and the login are still there is asked every so many turns.
+const STATE_TURNS: u64 = 5
+/// Out of sight for this long, the window was closed. So was a service that is gone for as long.
+const CLOSED_MS: u64 = 4_000
+/// How long a slow computer may take to show the window at all.
+const OPENING_MS: u64 = 60_000
+/// After the list couldn't be shown, Riot's window may take this many looks to come back.
+const LEFT_LOOKS: u64 = 30
+
+pub fn quick_enabled(core: Mutex<Core>) -> bool { core.with { mut c => c.settings.quick_login && c.settings.login_method == .Riot && !c.accounts.list.is_empty() } }
+
+/// The time between logins: nothing to show, and it ends when a login needs the Riot Client.
+layer Attempt.Between(core: Mutex<Core>): Attempt needs { Hub, std.sys.Clock } {
+    fn step(_step: la.view.Step) { () }
+    fn update(_progress: Option<UpdateProgress>) { () }
+    fn account(_info: SignInInfo) -> bool { false }
+    fn cancelled() -> bool { Hub.stopping() || Hub.login_running() || !quick_enabled(core) }
+    fn wait(ms: u64) { let _ = Hub.rest(ms) }
+    fn rest(ms: u64) { std.sys.Clock.sleep(std.time.millis(ms.to_i64())) }
+    fn clock() -> u64 { std.sys.Clock.now() / 1_000_000 }
+}
+
+/// Watches for a Riot Client that waits for a login, until the app closes. `system`: the language
+/// of Windows, for when none was chosen.
+pub fn watch_riot(core: Mutex<Core>, system: Lang) needs { Hub, Pc, Http, Renewals, Vault, Log, Assets, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
+    // This Riot Client stays as it is until it is closed or someone signs in.
+    let (leave, missing): (bool, u64) = (false, 0)
+    while Hub.rest(RIOT_LOOK_MS) {
+        if !quick_enabled(core) || Hub.login_running() { continue }
+        match provide { Attempt.Between(core) } { riot_waits() } {
+            .No => { leave = false; missing = 0 }
+            .Closed => { missing += 1; if missing >= LEFT_LOOKS { leave = false } }
+            .Unsure => { missing = 0 }
+            .Yes { service } => { missing = 0; if !leave { leave = !offer_accounts(core, system, service) } }
+        }
+    }
+}
+
+enum Waits {
+    /// Not running, or signed in.
+    No
+    /// It runs without a window, also while that one is starting.
+    Closed
+    /// Starting, not on screen, or with a game open.
+    Unsure
+    Yes { service: str }
+}
+
+/// Whether a Riot Client on screen waits for a login. One that starts with Windows, out of sight,
+/// is left alone: replacing it would open its window. So is one with a game, which would end too.
+fn riot_waits() -> Waits needs { Attempt, Pc, Http, std.sys.Fs } {
+    let windows = riot_windows()
+    if windows.is_empty() { return if service_runs() { .Closed } else { .No } }
+    if Pc.shown(windows) != .Open { return .Unsure }
+    let .Some(service) = riot_client_path() else { return .No }
+    if riot_game_open(service) { return .Unsure }
+    let .Some(api) = running_riot_api() else { return .Unsure }
+    match api.session() { .SignedIn => .No, .SignedOut => .Yes { service }, .Unknown { .. } => .Unsure }
+}
+
+fn service_runs() -> bool needs { Pc } { runs(Pc.running(), "riotclientservices.exe") }
+
+fn riot_windows() -> Vec<u32> needs { Pc } {
+    let out: Vec<u32> = []
+    for p in Pc.running() { if p.name == "riot client.exe" { out.push(p.process) } }
+    out
+}
+
+/// The game a Riot Client was opened for, as a shortcut does. `.Err` for a game of Riot's that this
+/// app doesn't start.
+fn game_asked(args: [str]) -> Result<Option<Game>, str> {
+    for a in args {
+        if !a.starts_with("--launch-product=") { continue }
+        return game_of(a["--launch-product=".len()..].clone())
+    }
+    .Ok(.None)
+}
+
+fn game_of(product: str) -> Result<Option<Game>, str> {
+    for game in [Game.League, Game.Tft] { if game.product() == product { return .Ok(.Some(game)) } }
+    .Err(product.clone())
+}
+
+/// The same as Riot's service knows it, also when a shortcut passed it on to one that was already
+/// running. Riot's own sign-in screen takes its background from there.
+fn LocalApi.game_asked(a: LocalApi) -> Result<Option<Game>, str> needs { Http } {
+    let product = json_text(a.get("/riot-client-lifecycle/v1/product-context") ?? std.json.Value.Null, ["productId"])
+    if product.is_empty() { .Ok(.None) } else { game_of(product) }
+}
+
+fn RiotWindow.game_asked(w: RiotWindow) -> Result<Option<Game>, str> needs { Attempt, Pc, Http, std.sys.Fs } fails { Stopped } {
+    if running_riot_api() is .Some(api) { let asked = api.game_asked(); if asked != .Ok(.None) { return asked } }
+    for p in w.programs()? {
+        if p.name == "riotclientservices.exe" && Pc.args_of(p.process) is .Some(args) { return game_asked(args) }
+    }
+    .Ok(.None)
+}
+
+/// What the page shows, and whether its window was ever on screen.
+struct Page { list: Option<(Vec<Account>, str)> = .None, answer: str = "", seen: bool = false }
+
+/// How a turn of offering the accounts ended.
+@derive(Eq)
+enum Offer {
+    /// Signed in, or closed by the person.
+    Over
+    /// A login from elsewhere needs the Riot Client, and brings its window back itself.
+    GivenUp
+    /// Turned off, or the app closes: Riot's own window comes back.
+    Stopped
+    /// Signed in by hand.
+    ByHand
+    /// Riot's service is gone, or a game was asked for that this app doesn't start.
+    Unusable
+    Picked { id: str }
+}
+
+/// Puts the accounts on the sign-in screen, and signs in to the one picked. False when that didn't
+/// work, so that the same Riot Client isn't closed and opened again and again.
+fn offer_accounts(core: Mutex<Core>, system: Lang, service: str) -> bool needs { Hub, Pc, Http, Renewals, Vault, Log, Assets, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
+    let token = new_token() ?? ""
+    if token.is_empty() { return false }
+    let w = RiotWindow { service: service.clone() }
+    provide { Attempt.Between(core) } {
+        let game: Option<Game> = .None
+        let failed: Option<LoginError> = try {
+            match w.game_asked()? { .Ok(asked) => { game = asked }, .Err(_) => return false }
+            if !w.take_over("")? { fail stop(.AccountMismatch) }
+            .None
+        } catch { Stopped { why } => .Some(why) }
+        if failed is .Some(why) { give_back(mut w, why); return why == .Cancelled }
+        Log.record(.QuickLoginShown, .None)
+        let page = Page {}
+        loop {
+            let next: Result<Offer, LoginError> = try { Result<Offer, LoginError>.Ok(wait_for_pick(core, system, mut w, token, mut page, mut game)?) } catch { Stopped { why } => .Err(why) }
+            match next {
+                .Err(why) => { give_back(mut w, why); return why == .Cancelled }
+                .Ok(.GivenUp) => { give_back(mut w, .Cancelled); return true }
+                .Ok(.Stopped) => { bring_back(mut w); return true }
+                .Ok(.Over) => { close_quietly(mut w); return true }
+                .Ok(.Unusable) => { bring_back(mut w); return false }
+                .Ok(.ByHand) => { hand_over(mut w, game); return true }
+                .Ok(.Picked { id }) => if !sign_in_picked(core, system, mut w, token, id, game) { return true }
+            }
+        }
+    }
+    true
+}
+
+/// The window can't stay. Riot's own comes back, unless another login takes over from here.
+fn give_back(mut w: RiotWindow, why: LoginError) needs { Hub, Attempt, Pc, Http, Log, std.sys.Fs } {
+    if why != .Cancelled { Log.record(.QuickLoginFailed, why.reason()) }
+    if Hub.login_running() {
+        w.close_own() catch { Stopped { .. } => () }
+        while Hub.login_running() && Hub.rest(RIOT_LOOK_MS) {}
+        // It can end before it touched the Riot Client, which then has no window left.
+        let signed_in = if running_riot_api() is .Some(api) { api.session() == .SignedIn } else { false }
+        if signed_in || league_open(Pc.running()) || !riot_windows().is_empty() { return }
+    }
+    bring_back(mut w)
+}
+
+fn bring_back(mut w: RiotWindow) needs { Attempt, Pc, Http, Log, std.sys.Fs } {
+    w.restore() catch { Stopped { why } => Log.record(.RiotRestoreFailed, why.reason()) }
+}
+
+/// The person closed the window: nothing of the Riot Client stays behind without one.
+fn close_quietly(mut w: RiotWindow) needs { Attempt, Pc } {
+    try { w.close_own()?; w.close_client()? } catch { Stopped { .. } => () }
+}
+
+/// Signed in by hand: Riot's own window goes on, with the game it was opened for.
+fn hand_over(mut w: RiotWindow, game: Option<Game>) needs { Attempt, Pc, Http, Log, std.sys.Fs } {
+    bring_back(mut w)
+    if game is .Some(g) { Pc.start(w.service.clone(), ["--launch-product=${g.product()}", "--launch-patchline=live"]) catch { la.win.WinError { .. } => () } }
+}
+
+/// Keeps the list up to date until something happens.
+fn wait_for_pick(core: Mutex<Core>, system: Lang, mut w: RiotWindow, token: str, mut page: Page, mut game: Option<Game>) -> Offer needs { Hub, Attempt, Pc, Http, Log, Assets, std.sys.Fs } fails { Stopped } {
+    let (hidden_since, gone_since, turn): (Option<u64>, Option<u64>, u64) = (.None, .None, 0)
+    loop {
+        if Hub.login_running() { return .GivenUp }
+        if Attempt.cancelled() { return .Stopped }
+        if w.own is .Some(own) && Pc.ended(own) {
+            // A login that has just begun ends this window too.
+            Attempt.rest(200)
+            return if Hub.login_running() { .GivenUp } else { .Over }
+        }
+        if turn % STATE_TURNS == 0 {
+            let now = Attempt.clock()
+            if Pc.shown(riot_windows()) == .Hidden {
+                let since = hidden_since ?? now
+                hidden_since = .Some(since)
+                if page.seen && now - since >= CLOSED_MS { return .Over }
+                if now - since >= OPENING_MS { return .Unusable }
+            } else { hidden_since = .None; page.seen = true }
+            if service_runs() { gone_since = .None } else {
+                let since = gone_since ?? now
+                gone_since = .Some(since)
+                if now - since >= CLOSED_MS { return .Unusable }
+            }
+            // Never one that is gone: its port can be another program's by now.
+            if running_riot_api() is .Some(api) {
+                if api.session() == .SignedIn { return .ByHand }
+                match api.game_asked() { .Ok(.None) => {}, .Ok(asked) => { game = asked }, .Err(_) => return .Unusable }
+            }
+        }
+        turn += 1
+        let list: (Vec<Account>, str) = core.with { mut c => (c.accounts.list.clone(), c.settings.ui_language.clone()) }
+        // Riot's page can load again, and then knows nothing of the list.
+        let known = w.run_script("typeof globalThis.__leagueAccountsQuick === \"object\"", .RendererInject)? is .Bool { value: true }
+        if !known {
+            let _ = w.run_script(asset_text("riot_renderer.js"), .RendererInject)?
+            let _ = w.run_script(quick_script(), .RendererInject)?
+        }
+        if !known || page.list != .Some(list.clone()) {
+            // Much of an account is never shown, as when its rank was read.
+            let answer = quick_answer(list.0, token, chosen_words(core, system))
+            if !known || page.answer != answer { let _ = w.run_script("globalThis.__leagueAccountsQuick.show($answer)", .RendererInject)? }
+            page.list = .Some(list)
+            page.answer = answer
+        }
+        let picked = w.run_script("globalThis.__leagueAccountsQuick.picked()", .RendererStatus)?.as_str() ?? ""
+        if !picked.is_empty() { return .Picked { id: picked } }
+        pause(PICK_LOOK_MS)?
+    }
+}
+
+fn quick_script() -> str needs { Assets } { asset_text("quick_login.js").replace("@@WHEEL@@", asset_text("wheel.js").replace("export ", "")) }
+
+/// What the page shows: the accounts, its texts, and the crests of their ranks.
+fn quick_answer(accounts: [Account], token: str, words: Words) -> str needs { Assets } {
+    let tiers: Vec<str> = ["unranked"]
+    for a in accounts { let tier = std.text.ascii_lower_str(a.tier); if !tiers.contains(tier) { tiers.push(tier) } }
+    let crests = ""
+    for tier in tiers {
+        let .Some(picture) = (try Assets.read("crests/$tier.png")).ok() else { continue }
+        if !crests.is_empty() { crests.push(",") }
+        crests.push("${std.json.encode(tier)}:\"data:image/png;base64,${std.enc.base64_str(picture, .Standard)}\"")
+    }
+    let labels = "{\"title\":${std.json.encode(words.say("quick.title"))},\"other\":${std.json.encode(words.say("quick.other"))}}"
+    "{\"accounts\":[${account_rows(accounts, token, "", words)}],\"labels\":$labels,\"crests\":{$crests}}"
+}
+
+/// Signs in to the account picked, in the window it was picked in. True when the list is there
+/// again for another try.
+fn sign_in_picked(core: Mutex<Core>, system: Lang, mut w: RiotWindow, token: str, id: str, asked: Option<Game>) -> bool needs { Hub, Pc, Http, Renewals, Vault, Log, Assets, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    let (accounts, settings) = core.with { mut c => (c.accounts.list.clone(), c.settings.clone()) }
+    let account: Option<Account> = .None
+    for a in accounts { if account_ref(token, a.key()) == id { account = .Some(a.clone()) } }
+    let words = chosen_words(core, system)
+    let .Some(a) = account else {
+        // Deleted a moment ago.
+        return provide { Attempt.Between(core) } { say_in_page(mut w, words.error("not_found")) }
+    }
+    if !Hub.begin_login() { return true }
+    Log.record(.LoginStarted, .RiotClient)
+    let key = a.key()
+    let game: Option<Game> = if asked.is_some() { asked } else if settings.launch_game { .Some(.League) } else { .None }
+    let o = LoginOptions { name: a.account_id.clone(), password: password_of(a), game, locale: a.locale.clone(), skip_profile: a.skip_profile_update }
+    let again = false
+    let result: Result<LoginOutcome, LoginError> = provide { Attempt.Live(key.clone(), false, true) } {
+        let started = Attempt.clock()
+        let first: Result<LoginOutcome, LoginError> = try { Result<LoginOutcome, LoginError>.Ok(sign_in_here(o, mut w)?) } catch { Stopped { why } => .Err(why) }
+        if first is .Err(why) {
+            let signed_out = running_riot_api() is .Some(api) && api.session() == .SignedOut
+            if why.passes() {
+                // From here it goes on as any other login, of which this was the first try.
+                w.close_own() catch { Stopped { .. } => () }
+                first = try { Result<LoginOutcome, LoginError>.Ok(sign_in_again(o, why, started)?) } catch { Stopped { why: last } => .Err(last) }
+                if first is .Err(_) && !in_match() && riot_windows().is_empty() { bring_back(mut w) }
+            } else if why != .Cancelled && signed_out && say_in_page(mut w, words.error(why.code())) { again = true }
+            else { bring_back(mut w) }
+        }
+        first
+    }
+    end_login(result)
+    match result {
+        .Ok(_) => adopt_riot_id(core, key, game.is_some())
+        .Err(why) => if why != .Cancelled && !again { Hub.tell(.QuickLoginFailed { key, code: why.code(), ban: why.ban() }) }
+    }
+    again
+}
+
+/// Shows the list again with a reason. False when the page is gone.
+fn say_in_page(mut w: RiotWindow, text: str) -> bool needs { Attempt, Pc, Log } {
+    try {
+        let _ = w.run_script("globalThis.__leagueAccountsLogin.release()", .RendererStatus)?
+        let _ = w.run_script("globalThis.__leagueAccountsQuick.fail(${std.json.encode(text)})", .RendererStatus)?
+        true
+    } catch { Stopped { .. } => false }
+}
+
+fn sign_in_here(o: LoginOptions, mut w: RiotWindow) -> LoginOutcome needs { Attempt, Pc, Http, Log, std.sys.Fs, std.sys.Clock } fails { Stopped } {
+    if o.password.is_empty() { fail stop(.AuthRejected) }
+    let now = game_status()
+    if now.open() && !now.is(o.name) { fail stop(.LeagueRunning) }
+    if o.skip_profile && !skip_profile_step() { fail stop(.HostsPatchFailed) }
+    let failed: Option<LoginError> = try {
+        Attempt.step(.SignIn)
+        let _ = w.run_script("globalThis.__leagueAccountsQuick.begin()", .RendererStatus)?
+        w.submit(o.name, o.password, true)?
+        after_sign_in(o, mut w)?
+        .None
+    } catch { Stopped { why } => .Some(why) }
+    if o.skip_profile { restore_hosts() }
+    if failed is .Some(why) { fail stop(why) }
+    .SignedIn
+}
