@@ -11,7 +11,9 @@ One-click login, live ranks and ban countdowns, with passwords kept in Windows C
 ![Windows](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0ac8b9)
 [![License: MIT](https://img.shields.io/badge/license-MIT-b47dff)](LICENSE)
 
-<img src="docs/screenshots/demo.gif" alt="Filtering accounts by a friend's rank, logging in with one click, then switching to TFT ranks" width="960" />
+<a href="https://tariolle.github.io/LeagueAccounts/teaser.mp4"><img src="docs/teaser-poster.jpg" alt="Watch the 20-second League Accounts teaser featuring simulated accounts, search, TFT ranks and the switch panel" width="960" /></a>
+
+**[Watch the teaser](https://tariolle.github.io/LeagueAccounts/teaser.mp4)** · **[Try the browser demo](https://tariolle.github.io/LeagueAccounts/)** · [Video file](docs/teaser.mp4)
 
 </div>
 
@@ -27,7 +29,7 @@ One-click login, live ranks and ban countdowns, with passwords kept in Windows C
 
 ## Browser demo
 
-The interactive browser demo uses sample accounts and simulated actions only. It never signs into a real account. See [browser demo build and hosting instructions](docs/browser-demo.md). Do not enter real credentials.
+The interactive browser demo uses sample accounts and simulated actions only. It never signs into a real account. [Try it online](https://tariolle.github.io/LeagueAccounts/), or see [browser demo build and hosting instructions](docs/browser-demo.md). The [teaser project](docs/teaser/README.md) is reproducible. Do not enter real credentials.
 
 ## Installation
 

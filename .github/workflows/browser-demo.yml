@@ -53,6 +53,10 @@ jobs:
           python3 scripts/build-web.py --test
           node --check web/site/app.js
           node --test tests/web-demo.test.mjs
+      - name: Include the teaser in the static site
+        run: |
+          cp docs/teaser.mp4 target/web-demo/teaser.mp4
+          cmp docs/teaser.mp4 target/web-demo/teaser.mp4
       - name: Upload Pages artifact
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && github.repository == 'Tariolle/LeagueAccounts'
         uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4
