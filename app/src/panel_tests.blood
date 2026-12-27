@@ -100,6 +100,28 @@ test "the dialog is looked for after the close button, and followed" {
     }
 }
 
+test "the panel only stands in for a button that is installed and on" {
+    let core = button_core()
+    defer { let _ = Mutex.into_inner(move core) }
+    assert !panel_allowed(core)
+    core.with { mut c => c.settings.client_plugin = .Some(ClientPlugin { plugins: "C:\\plugins", token: "secret", own: true }) }
+    assert panel_allowed(core)
+    core.with { mut c => c.settings.client_button = false }
+    assert !panel_allowed(core)
+    core.with { mut c => c.settings.client_button = true; c.settings.switch_on_quit = false }
+    assert !panel_allowed(core)
+}
+
+test "each client gives the button time to load" {
+    let s = Silence {}
+    assert !s.lasts(0, 100_000)
+    assert !s.lasts(CLIENT, 100_000) && !s.lasts(CLIENT, 139_999)
+    // Another window in front changes nothing.
+    assert s.lasts(CLIENT, 140_000) && s.lasts(0, 141_000)
+    // The client was started again.
+    assert !s.lasts(OTHER, 142_000) && s.lasts(OTHER, 182_000)
+}
+
 fn panel_state() -> la.view.State {
     let s = la.view.State {}
     for (id, tier) in [("one", "Gold"), ("two", "Master"), ("now", "Challenger")] {

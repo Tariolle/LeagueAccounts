@@ -138,7 +138,7 @@ pub fn Desk.do_work(mut d: Desk, mut s: la.view.State, move work: la.view.Work) 
         .CancelLogin => la.Hub.cancel_login()
         .EnablePlugin => la.Hub.ask(.EnableButton { window: d.window })
         .RemovePlugin => la.Hub.ask(.RemoveButton { window: d.window })
-        .PluginDeclined => { s.settings.client_button_declined = true; la.Hub.ask(.DeclineButton) }
+        .PluginDeclined => { s.settings.pengu_declined = true; la.Hub.ask(.DeclineButton) }
     }
 }
 
@@ -303,7 +303,7 @@ pub fn Desk.propose(mut d: Desk, mut s: la.view.State) {
     d.offer = false
     if s.plugin == .Broken { s.dialogs.push(.PluginBroken); return }
     // A refused question or a failure is worth another try next time.
-    if (s.plugin == .Off || s.plugin == .Outdated) && !s.settings.client_button_declined && s.riot_found && s.settings.login_method == .Riot && s.settings.switch_on_quit && s.settings.client_button { s.dialogs.push(.PluginOffer { offer: true }) }
+    if (s.plugin == .Off || s.plugin == .Outdated) && !s.settings.pengu_declined && s.riot_found && s.settings.login_method == .Riot && s.settings.switch_on_quit && s.settings.client_button { s.dialogs.push(.PluginOffer { offer: true }) }
 }
 
 /// How long a login's success stays up before the window gets out of the way.

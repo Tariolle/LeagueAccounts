@@ -842,8 +842,6 @@ export async function openLeagueSurface(wasmBytes, width, height, reduced) {
 
   return {
     get dead() { return dead },
-    setPanel(on) { return guard(() => !!e.set_demo_panel(handle, on ? 1 : 0)) },
-    isPanelMode() { return guard(() => !!e.is_panel_mode(handle)) },
     isChinese() { return guard(() => !!e.is_chinese(handle)) },
     uiScale() { return guard(() => (e.ui_scale(handle) >>> 0) || 100) },
     demoWakeupMs() { return guard(() => e.demo_wakeup_ms(handle) >>> 0) },
@@ -988,8 +986,6 @@ async function main() {
   const accessBase = document.getElementById('access')
   const accessOverlay = document.getElementById('access-overlay')
   const statusEl = document.getElementById('status')
-  const btnMain = document.getElementById('mode-main')
-  const btnPanel = document.getElementById('mode-panel')
   const ctx = canvas.getContext('2d', { alpha: false })
 
   // Offscreen caches: static base layer + 1/4-resolution frost blur.
@@ -1016,7 +1012,6 @@ async function main() {
 
   let timer = 0, raf = 0, moveRaf = 0, failed = false
   let pendingMove = null
-  let domPanelMode = false
   let curUiScale = 1
   let cjkLoaded = false
   let syncingDom = false
@@ -1050,7 +1045,7 @@ async function main() {
   function logicalSize() {
     const cssW = Math.max(1, surface.clientWidth)
     const cssH = Math.max(1, surface.clientHeight)
-    const scale = domPanelMode ? 1 : curUiScale
+    const scale = curUiScale
     return [cssW / scale, cssH / scale, scale]
   }
 
@@ -1301,13 +1296,6 @@ async function main() {
     }
   }
 
-  function applyDomPanelMode(on) {
-    domPanelMode = !!on
-    btnMain.classList.toggle('active', !domPanelMode)
-    btnPanel.classList.toggle('active', domPanelMode)
-    surface.classList.toggle('panel-mode', domPanelMode)
-  }
-
   const CURSORS = ['default', 'pointer', 'text']
   let inStep = false
   function step(kind = 0, mods = 0, a = 0, b = 0) {
@@ -1317,13 +1305,10 @@ async function main() {
       const now = performance.now()
       const frame = ui.step(now, kind, mods, a, b)
       if (frame.quit) { clearSchedule(); return }
-      const wantPanel = ui.isPanelMode()
       const wantScale = Math.max(0.5, Math.min(2, ui.uiScale() / 100))
-      const modeChanged = wantPanel !== domPanelMode
-      const scaleChanged = !wantPanel && Math.abs(wantScale - curUiScale) > 0.001
-      if (modeChanged) applyDomPanelMode(wantPanel)
-      if (scaleChanged) curUiScale = wantScale
-      if (modeChanged || scaleChanged) {
+      const scaleChanged = Math.abs(wantScale - curUiScale) > 0.001
+      if (scaleChanged) {
+        curUiScale = wantScale
         cachedBaseKey = ''; cachedFrostKey = ''
         const [logW, logH] = logicalSize()
         const resized = ui.step(now, EV.resize, 0, Math.round(logW * 16), Math.round(logH * 16))
@@ -1551,19 +1536,6 @@ async function main() {
   })
 
   new ResizeObserver(() => sendResize()).observe(surface)
-
-  btnMain.addEventListener('click', () => {
-    if (failed || ui.dead) return
-    applyDomPanelMode(false)
-    ui.setPanel(false)
-    sendResize()
-  })
-  btnPanel.addEventListener('click', () => {
-    if (failed || ui.dead) return
-    applyDomPanelMode(true)
-    ui.setPanel(true)
-    sendResize()
-  })
 
   sendResize()
 }

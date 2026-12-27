@@ -4,7 +4,8 @@
 
 .DESCRIPTION
   Saves the screen as picture.png in the current folder. -Panel shows the switch panel under a
-  stand-in for the League client's "Quit?" dialog (quit-dialog.ps1). -SignIn presses the first
+  stand-in for the League client's "Quit?" dialog (quit-dialog.ps1), as when the button is
+  installed but can't load. -SignIn presses the first
   card's LOG IN and then closes the app, and fails if it stopped on the way. Uses a throwaway
   APPDATA and LOCALAPPDATA.
 #>
@@ -25,7 +26,7 @@ $list = foreach ($n in 1..25) {
     }
 }
 [IO.File]::WriteAllText((Join-Path $roaming 'league_accounts.json'), (ConvertTo-Json @($list) -Depth 4))
-[IO.File]::WriteAllText((Join-Path $roaming 'settings.json'), '{"autoRefresh":false,"autoUpdate":false,"clientButtonDeclined":true,"uiLanguage":"en","switchOnQuit":' + $(if ($SignIn) { 'false}' } else { 'true}' }))
+[IO.File]::WriteAllText((Join-Path $roaming 'settings.json'), '{"autoRefresh":false,"autoUpdate":false,"penguDeclined":true,"uiLanguage":"en","switchOnQuit":' + $(if ($SignIn) { 'false' } else { 'true' }) + $(if ($Panel) { ',"clientPlugin":' + (ConvertTo-Json -Compress @{ plugins = "$roaming\client-button\plugins"; token = 'example'; own = $true }) }) + '}')
 $saved = $env:APPDATA, $env:LOCALAPPDATA
 $env:APPDATA = Join-Path $data 'Roaming'; $env:LOCALAPPDATA = Join-Path $data 'Local'
 $app = Start-Process -FilePath $Exe -PassThru
@@ -43,10 +44,11 @@ try {
     if ($Panel) {
         $standIn = Join-Path $data 'LeagueClientUx.exe'
         Copy-Item "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" $standIn
-        $client = Start-Process $standIn -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', "$PSScriptRoot\quit-dialog.ps1" -PassThru
+        $client = Start-Process $standIn -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', "$PSScriptRoot\quit-dialog.ps1", '-Seconds', '90' -PassThru
         Start-Sleep -Seconds 6
         & $click 600 60
-        Start-Sleep -Seconds 1
+        # The panel first gives the button inside the client 40 seconds to load.
+        Start-Sleep -Seconds 45
         # Over the client's close button, which would open the dialog.
         $null = [Win.Mouse]::SetCursorPos(1010, 10)
         Start-Sleep -Seconds 1

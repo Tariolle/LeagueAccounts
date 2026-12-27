@@ -1,7 +1,8 @@
 /// The League client's own "Quit?" dialog, found on screen, so that the switch panel can join it.
 ///
 /// The panel is a separate window placed under that dialog; nothing is put into Riot's programs.
-/// The button inside the client replaces it (button.blood). The client does not report its
+/// It only stands in for the button inside the client (button.blood), when that is installed but
+/// can't load: another tool starts the client, or Rose took the button's entry away. The client does not report its
 /// dialogs, so the dialog is recognized by its frame, and only just after the pointer was on the
 /// client's close button. Pixels are compared in memory and discarded.
 namespace la
@@ -17,6 +18,8 @@ const FAR_LOOK_MS: u64 = 250
 const CLOSE_CLICK_MS: u64 = 2_000
 /// How often the client in front is asked who is signed in.
 const ASK_PLAYER_MS: u64 = 5_000
+/// A button that loads has asked for the accounts by then: it does so every 30 s.
+const BUTTON_WAIT_MS: u64 = 40_000
 /// Without a client in front for this long, the panel is let go.
 const RELEASE_MS: u64 = 60_000
 
@@ -165,16 +168,30 @@ fn Watch.follow_dialog(mut w: Watch, now: u64) needs { Eyes } {
     w.dialog = if !expected && w.dialog.is_none() { .None } else if dialog_on_screen(frame, scale) is .Some(at) { .Some(QuitDialog { at, scale }) } else { .None }
 }
 
+/// How long the button of the client in front has been silent.
+struct Silence { client: u64 = 0, since: u64 = 0 }
+
+/// The button had its time to load in this client, and did not.
+fn Silence.lasts(mut s: Silence, client: u64, now: u64) -> bool {
+    if client != 0 && client != s.client { s = Silence { client, since: now } }
+    s.client != 0 && now >= s.since + BUTTON_WAIT_MS
+}
+
+/// The panel may stand in for the button: the user has it, and it is on. Who said no to it, or was
+/// never asked, gets nothing instead.
+fn panel_allowed(core: Mutex<Core>) -> bool { button_wanted(core) && installed_button(core).is_some() }
+
 /// Watches for the dialog until the app closes, and tells the window where it is.
 pub fn watch_quit_dialog(core: Mutex<Core>) needs { Hub, Eyes, std.sys.Clock } {
     let w = Watch {}
+    let silence = Silence {}
     let told: (bool, Option<QuitDialog>) = (false, .None)
     let ask_at: u64 = 0
     while Hub.rest(if w.client != 0 { CLOSE_LOOK_MS } else { FAR_LOOK_MS }) {
         let now = std.sys.Clock.now() / 1_000_000
-        if !switching_enabled(core) || button_alive(core, now) { w = Watch {} } else {
+        if !panel_allowed(core) || button_alive(core, now) { w = Watch {}; silence = Silence {} } else {
             w.follow_focus(now)
-            w.follow_dialog(now)
+            if silence.lasts(w.client, now) { w.follow_dialog(now) }
         }
         // The panel is ready before the dialog opens, and let go later.
         let near = w.client != 0 || w.seen != 0 && now < w.seen + RELEASE_MS

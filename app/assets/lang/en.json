@@ -203,7 +203,7 @@
  "settings.hideAfterLogin": "Hide after signing in",
  "settings.hideAfterLoginHint": "Moves to the notification area, next to the clock.",
  "settings.switchOnQuit": "Offer to switch accounts when quitting League",
- "settings.switchOnQuitHint": "Adds “Switch account” under the League client's quit window. Closing this window keeps the app in the notification area.",
+ "settings.switchOnQuitHint": "Adds “Switch account” to the League client's quit window, once the button below is set up. Closing this window keeps the app in the notification area.",
  "settings.quickLogin": "Quick login in the Riot Client",
  "settings.quickLoginHint": "Shows your accounts on the Riot Client's own sign-in screen: one click signs in. League Accounts stays hidden in the notification area.",
  "quick.title": "Your accounts",

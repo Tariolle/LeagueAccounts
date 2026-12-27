@@ -16,8 +16,6 @@ enum UpdateSim {
 
 struct DemoModel {
     state: la.view.State
-    panel_mode: bool = false
-    last_mode: la.Mode = .Lol
     last_countdown_sec: u64 = 0
 
     // Independent refresh simulation
@@ -31,11 +29,6 @@ struct DemoModel {
     login_active: bool = false
     login_step: u64 = 0
     login_next_ms: u64 = 0
-
-    // Independent switch-panel login simulation
-    panel_login_active: bool = false
-    panel_login_step: u64 = 0
-    panel_login_next_ms: u64 = 0
 
     // Independent update check / download simulation
     update_sim: UpdateSim = .None
@@ -60,21 +53,11 @@ fn init_model(width: f32, reduced: bool) -> DemoModel {
     state.width = width
     state.still = reduced
     register_web_art(mut state.art)
-    register_web_art(mut state.panel.art)
-    register_panel_mode_art(mut state.panel.art, state.mode == .Tft)
-    state.panel.ready = true
-    state.panel.player = "mainacc01"
     let cd = countdown_sec(state)
-    DemoModel { state: move state, last_mode: .Lol, last_countdown_sec: cd }
+    DemoModel { state: move state, last_countdown_sec: cd }
 }
 
-fn draw_demo(m: DemoModel, mut v: ui.View<la.view.Msg>) {
-    if m.panel_mode {
-        la.view.draw_panel(m.state, mut v)
-    } else {
-        la.view.draw(m.state, mut v)
-    }
-}
+fn draw_demo(m: DemoModel, mut v: ui.View<la.view.Msg>) { la.view.draw(m.state, mut v) }
 
 fn countdown_sec(s: la.view.State) -> u64 {
     if s.refreshing { return 0 }
@@ -84,13 +67,6 @@ fn countdown_sec(s: la.view.State) -> u64 {
 
 fn login_in_progress(s: la.view.State) -> bool {
     if s.login is .Some(l) { l.ending.is_none() } else { false }
-}
-
-fn sync_panel_mode_art(mut m: DemoModel) {
-    if m.state.mode != m.last_mode {
-        m.last_mode = m.state.mode
-        register_panel_mode_art(mut m.state.panel.art, m.state.mode == .Tft)
-    }
 }
 
 fn sync_fontset_rev(mut h: Handle) {
@@ -232,27 +208,6 @@ fn advance_login(mut m: DemoModel) -> bool {
     true
 }
 
-fn advance_panel_login(mut m: DemoModel) -> bool {
-    if !m.panel_login_active || m.state.now < m.panel_login_next_ms { return false }
-    if !m.state.panel.busy() { m.panel_login_active = false; return false }
-    let step = m.panel_login_step
-    m.panel_login_step += 1
-    if step == 0 {
-        m.state.panel_step(.SignOut)
-        m.panel_login_next_ms = m.state.now + 600
-    } else if step == 1 {
-        m.state.panel_step(.SignIn)
-        m.panel_login_next_ms = m.state.now + 950
-    } else if step == 2 {
-        m.state.panel_step(.LaunchGame)
-        m.panel_login_next_ms = m.state.now + 600
-    } else {
-        m.state.panel_end("", .None, false)
-        m.panel_login_active = false
-    }
-    true
-}
-
 fn advance_update(mut m: DemoModel) -> bool {
     if m.update_sim == .None || m.state.now < m.update_next_ms { return false }
     match m.update_sim {
@@ -286,20 +241,13 @@ fn advance_update(mut m: DemoModel) -> bool {
 
 fn advance_all(mut m: DemoModel) -> bool {
     let changed = m.state.tick()
-    if m.panel_mode {
-        let was_moving = m.state.panel.moving()
-        let was_leaving = m.state.panel.leaves_at != 0 && m.state.now >= m.state.panel.leaves_at
-        m.state.panel.tick(m.state.now)
-        if was_moving || was_leaving { changed = true }
-    }
     if advance_refresh(mut m) { changed = true }
     if advance_login(mut m) { changed = true }
-    if advance_panel_login(mut m) { changed = true }
     if advance_update(mut m) { changed = true }
     let cd = countdown_sec(m.state)
     if cd != m.last_countdown_sec {
         m.last_countdown_sec = cd
-        if !m.panel_mode { changed = true }
+        changed = true
     }
     changed
 }
@@ -317,11 +265,8 @@ fn run_work(mut m: DemoModel, move work: la.view.Work) {
             .Maximize => m.state.maximized = !m.state.maximized
             .Minimize | .Close => m.state.toast(.Info, "Browser demo", "Window controls are simulated here.")
         }
-        .ShowApp => {
-            m.panel_mode = false
-            m.state.panel.near = false
-        }
-        .HideWindow | .SavePrefs | .RetryLoad => {}
+        // The demo has no League client, so the panel that joins its quit window never shows.
+        .HideWindow | .SavePrefs | .RetryLoad | .ShowApp | .PanelLogin { .. } => {}
         .Refresh { .. } => {
             let keys: Vec<la.AccountKey> = []
             for a in m.state.accounts { keys.push(a.key()) }
@@ -432,39 +377,13 @@ fn run_work(mut m: DemoModel, move work: la.view.Work) {
         }
         // `.Login` starts only the main login simulation; `show_login` has already run.
         .Login { .. } => {
-            if m.panel_login_active {
-                if m.state.login is .Some(l) {
-                    let l = l.clone()
-                    l.end(.Error, m.state.say("login.failed"), m.state.words.error("login_busy"), false)
-                    m.state.login = .Some(l)
-                }
-            } else {
-                m.login_active = true
-                m.login_step = 0
-                m.login_next_ms = m.state.now + 450
-            }
-        }
-        .PanelLogin { .. } => {
-            if m.login_active {
-                m.state.panel_end("login_busy", .None, false)
-            } else {
-                m.panel_login_active = true
-                m.panel_login_step = 0
-                m.state.panel_step(.OpenClient)
-                m.panel_login_next_ms = m.state.now + 550
-            }
+            m.login_active = true
+            m.login_step = 0
+            m.login_next_ms = m.state.now + 450
         }
         .CancelLogin => {
-            if m.panel_mode && (m.panel_login_active || m.state.panel.busy()) {
-                m.panel_login_active = false
-                m.state.panel_end("login_cancelled", .None, false)
-            } else if m.login_active || m.state.login.is_some() {
-                m.login_active = false
-                m.state.login = .None
-            } else if m.panel_login_active || m.state.panel.busy() {
-                m.panel_login_active = false
-                m.state.panel_end("login_cancelled", .None, false)
-            }
+            m.login_active = false
+            m.state.login = .None
         }
         .LoadSettings => {
             m.state.draft = la.view.Draft {
@@ -510,7 +429,7 @@ fn run_work(mut m: DemoModel, move work: la.view.Work) {
             m.state.plugin = .Off
             m.state.toast(.Info, m.state.say("plugin.removed"), "")
         }
-        .PluginDeclined => { m.state.settings.client_button_declined = true }
+        .PluginDeclined => { m.state.settings.pengu_declined = true }
         .CheckUpdate => {
             m.state.update_shown = true
             m.state.update = la.view.UpdateView { phase: .Checking }
@@ -537,7 +456,6 @@ fn on_demo(mut m: DemoModel, move msg: la.view.Msg, move cmds: ui.Cmds<la.view.M
         let next: Option<la.view.Work> = try m.state.work.remove(0)
         if move next is .Some(work) { run_work(mut m, move work) }
     }
-    sync_panel_mode_art(mut m)
     let _ = advance_all(mut m)
     move c
 }
@@ -566,22 +484,18 @@ fn sooner(best: u64, now: u64, due: u64) -> u64 {
 fn compute_wakeup_ms(m: DemoModel) -> u32 {
     let s = m.state
     let now = s.now
-    // Continuous animations (ring spinner, panel progress bar, wheel momentum, departing cards).
-    let animating_main = !m.panel_mode && !s.still
+    // Continuous animations (ring spinner, departing cards).
+    let animating = !s.still
         && (s.refreshing || !s.pending.is_empty() || login_in_progress(s) || s.opening() || !s.departing.is_empty())
-    let animating_panel = m.panel_mode && !s.still && (s.panel.busy() || s.panel.moving())
-    if animating_main || animating_panel { return 1u32 }
+    if animating { return 1u32 }
 
     let best: u64 = 0u64
     if m.refresh_active { best = sooner(best, now, m.refresh_next_ms) }
     if m.login_active { best = sooner(best, now, m.login_next_ms) }
-    if m.panel_login_active { best = sooner(best, now, m.panel_login_next_ms) }
     if m.update_sim != .None { best = sooner(best, now, m.update_next_ms) }
     if s.still && (!s.departing.is_empty() || s.opening()) { best = sooner(best, now, now + 100u64) }
     if !s.toasts.is_empty() || s.tip.is_some() { best = sooner(best, now, now + 120u64) }
-    if m.panel_mode && s.panel.leaves_at != 0 { best = sooner(best, now, s.panel.leaves_at) }
-    if m.panel_mode && s.panel.moving() { best = sooner(best, now, now + 16u64) }
-    if !m.panel_mode && !s.refreshing {
+    if !s.refreshing {
         if s.settings.next_refresh_at() is .Some(at) && at > now {
             let left = at - now
             let rem = (left - 1u64) % 1000u64 + 1u64
@@ -603,30 +517,6 @@ pub fn open_surface(width: f32, height: f32, reduced: bool) -> u64 {
 @export("close_surface")
 pub fn close_surface(handle: u64) -> bool {
     std.hot.try_box_drop<Handle>(handle)
-}
-
-@export("set_demo_panel")
-pub fn set_demo_panel(handle: u64, on: u32) -> u32 {
-    let .Some(h) = std.hot.try_box_take<Handle>(handle) else { return 0u32 }
-    defer { std.hot.box_put<Handle>(handle, move h) }
-    let want = on != 0u32
-    if h.model.panel_mode != want {
-        h.model.panel_mode = want
-        h.model.state.panel.near = want
-        // Preserve active `.Busy` / `.Done` / `.Failed` states when re-entering panel mode.
-        if want && h.model.state.panel.face is .Idle {
-            h.model.state.panel.face = .List
-        }
-        h.surface.win.invalidate()
-    }
-    1u32
-}
-
-@export("is_panel_mode")
-pub fn is_panel_mode(handle: u64) -> u32 {
-    let .Some(h) = std.hot.try_box_take<Handle>(handle) else { return 0u32 }
-    defer { std.hot.box_put<Handle>(handle, move h) }
-    if h.model.panel_mode { 1u32 } else { 0u32 }
 }
 
 @export("is_chinese")
@@ -666,7 +556,7 @@ pub fn cursor_of(handle: u64) -> u32 {
 pub fn masked_field_id(handle: u64) -> u64 {
     let .Some(h) = std.hot.try_box_take<Handle>(handle) else { return 0u64 }
     defer { std.hot.box_put<Handle>(handle, move h) }
-    if h.model.panel_mode || h.model.state.form.reveal { return 0u64 }
+    if h.model.state.form.reveal { return 0u64 }
     let s = h.model.state
     if !s.dialogs.is_empty() {
         let top = s.dialogs.len() - 1
@@ -687,7 +577,7 @@ pub fn masked_field_id(handle: u64) -> u64 {
 pub fn many_control_id(handle: u64) -> u64 {
     let .Some(h) = std.hot.try_box_take<Handle>(handle) else { return 0u64 }
     defer { std.hot.box_put<Handle>(handle, move h) }
-    if h.model.panel_mode || h.model.state.adding != .Some(true) { return 0u64 }
+    if h.model.state.adding != .Some(true) { return 0u64 }
     path_id(["drawer", "side", "panel", "body", "fields", "many", "lines", "hit"]).bits
 }
 
@@ -725,9 +615,8 @@ pub fn step_surface(
     h.model.state.now = BASE_NOW + now_ns / 1_000_000u64
     if kind == 2u32 && a > 0 { h.model.state.width = a.to_f32() / 16.0 }
     let changed = advance_all(mut h.model)
-    let animating_login = !h.model.panel_mode && !h.model.state.still && login_in_progress(h.model.state)
-    let animating_panel = h.model.panel_mode && !h.model.state.still && h.model.state.panel.busy()
-    if changed || ((kind == 0u32 || kind == 1u32) && (animating_login || animating_panel)) {
+    let animating = !h.model.state.still && login_in_progress(h.model.state)
+    if changed || ((kind == 0u32 || kind == 1u32) && animating) {
         h.surface.win.invalidate()
     }
     sync_fontset_rev(mut h)

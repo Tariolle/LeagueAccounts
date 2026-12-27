@@ -231,6 +231,8 @@ pub enum Msg {
     Submit
     Alternative
     Cancel
+    /// "No thanks" to the button in the League client. Only closing the dialog is no answer.
+    Decline
     Do { work: Work }
     OpenDialog { dialog: Dialog }
     CloseToast { id: u64 }
@@ -719,7 +721,6 @@ fn State.cancel(mut s: State) {
         .Edit { .. } => if !s.form.busy { s.close_dialog(); s.form = Form {} }
         .Settings => if !s.draft.busy { s.close_dialog(); s.update_shown = false }
         .HomeFix { previous } => { s.form.locale = previous; s.close_dialog() }
-        .PluginOffer { offer } => { s.close_dialog(); if offer { s.work.push(.PluginDeclined) } }
         _ => s.close_dialog()
     }
 }
@@ -833,6 +834,7 @@ pub fn State.update(mut s: State, move msg: Msg) {
         .Method { method } => { s.draft.settings.login_method = method }
         .Minutes { minutes } => { s.draft.minutes = "$minutes" }
         .Submit => s.submit()
+        .Decline => { s.close_dialog(); s.work.push(.PluginDeclined) }
         .Alternative => if !s.dialogs.is_empty() && s.dialogs[s.dialogs.len() - 1] is .HomeFix { .. } {
             s.form.locale = "zh_TW"
             s.close_dialog()

@@ -33,8 +33,9 @@ pub struct Settings {
     pub client_plugin: Option<ClientPlugin> = .None
     /// Whether that button is loaded into the client. Off, it stays installed.
     pub client_button: bool = true
-    /// That button was declined, so it is not offered again.
-    pub client_button_declined: bool = false
+    /// That button was declined, so it is not offered again. Until it became the usual way to
+    /// switch from the client, this was "clientButtonDeclined": those answers are asked for once more.
+    pub pengu_declined: bool = false
     /// Show the accounts on the Riot Client's own sign-in screen, with this window hidden.
     pub quick_login: bool = false
     /// Look for new versions by itself.

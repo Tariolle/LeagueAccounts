@@ -51,19 +51,6 @@
     }
     header.demo-bar .brand img { width: 20px; height: 20px; }
     header.demo-bar .spacer { flex: 1; }
-    header.demo-bar .pill {
-      padding: 4px 10px;
-      border: 1px solid rgba(200, 170, 110, 0.3);
-      background: rgba(1, 10, 19, 0.8);
-      color: #cdbe91;
-      cursor: pointer;
-      font: inherit;
-    }
-    header.demo-bar .pill.active {
-      border-color: #c8aa6e;
-      color: #f0e6d2;
-      background: rgba(200, 170, 110, 0.14);
-    }
     header.demo-bar a.dl {
       padding: 5px 12px;
       border: 1px solid #c8aa6e;
@@ -95,11 +82,6 @@
       outline: none;
       user-select: none;
       touch-action: none;
-    }
-    #surface.panel-mode {
-      width: 354px;
-      height: 290px;
-      margin-top: 60px;
     }
     #surface > canvas,
     #surface > #access,
@@ -158,7 +140,6 @@
          targets. The stage pans horizontally while a vertical swipe inside
          the canvas scrolls the actual application. */
       .stage { justify-content: safe center; }
-      #surface.panel-mode { margin-top: 12px; }
     }
   </style>
 </head>
@@ -168,8 +149,6 @@
     <span>Live Blood + WebAssembly demo (sample accounts)</span>
     <span id="status">Loading…</span>
     <span class="spacer"></span>
-    <button class="pill active" id="mode-main" type="button">Main app</button>
-    <button class="pill" id="mode-panel" type="button">Switch panel</button>
     <span class="touch-hint">Swipe sideways to pan the desktop demo, or vertically inside the accounts / drawer to scroll. Tap to activate.</span>
     <a class="dl" href="https://github.com/Tariolle/LeagueAccounts/releases/latest" target="_blank" rel="noopener">Download for Windows</a>
   </header>

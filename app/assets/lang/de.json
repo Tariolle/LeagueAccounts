@@ -203,7 +203,7 @@
  "settings.hideAfterLogin": "Nach der Anmeldung ausblenden",
  "settings.hideAfterLoginHint": "Verschiebt die App in den Infobereich neben der Uhr.",
  "settings.switchOnQuit": "Beim Beenden von League Kontowechsel anbieten",
- "settings.switchOnQuitHint": "Ergänzt „Konto wechseln“ unter dem Beenden-Fenster des League-Clients. Beim Schließen dieses Fensters bleibt die App im Infobereich aktiv.",
+ "settings.switchOnQuitHint": "Ergänzt „Konto wechseln“ im Beenden-Fenster des League-Clients, sobald die Schaltfläche unten eingerichtet ist. Beim Schließen dieses Fensters bleibt die App im Infobereich aktiv.",
  "settings.quickLogin": "Schnellanmeldung im Riot Client",
  "settings.quickLoginHint": "Zeigt deine Konten auf dem Anmeldebildschirm des Riot Clients: Ein Klick genügt. League Accounts bleibt verborgen im Infobereich.",
  "quick.title": "Deine Konten",
