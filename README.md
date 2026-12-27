@@ -11,7 +11,9 @@ One-click login, live ranks and ban countdowns, with passwords kept in Windows C
 ![Windows](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0ac8b9)
 [![License: MIT](https://img.shields.io/badge/license-MIT-b47dff)](LICENSE)
 
-<img src="docs/screenshots/demo.gif" alt="Filtering accounts by a friend's rank, logging in with one click, then switching to TFT ranks" width="960" />
+<a href="https://tariolle.github.io/LeagueAccounts/"><img src="docs/screenshots/main.png" alt="League Accounts showing every account with its rank. Click to try it in your browser." width="960" /></a>
+
+**[▶ Try it in your browser](https://tariolle.github.io/LeagueAccounts/)** · sample accounts, nothing to install
 
 </div>
 
@@ -20,14 +22,12 @@ One-click login, live ranks and ban countdowns, with passwords kept in Windows C
 - **One-click login** to LoL or TFT through the Riot Client, with a prompt before closing an open client or match.
 - **Live ranks** for both games via OP.GG (hover a rank for its last update time).
 - **Duo finder:** filter by [visible Solo/Duo ranks](https://support.riotgames.com/en-us/league-of-legends/gameplay/ranked-tiers-divisions-and-queues) on the same server (hidden MMR still applies; KR disallows Master duos).
-- **Switch from the client:** quitting League offers **Switch account** in its own dialog, while the app stays hidden in the notification area. The app sets this up at its first launch, unless you say no, through [Pengu Loader](https://pengu.lol); **Settings › Button inside the client** turns it on or off later. When another tool keeps the button from loading, the app shows its own **Switch account** right under that dialog instead. The app brings the Pengu Loader core of [Rose](https://github.com/Alban1911/Rose) and sets it up, after one Windows permission prompt, then reloads the open client unless a match is near. Like Rose, it is normally on only while the app runs, so a client started without the app is left alone. If the app is stopped abruptly (a crash, Task Manager, a power cut), it stays on until the app is next opened and closed. An existing Pengu Loader or Rose is kept and only gets one more plugin. With more than six accounts, the list is a wheel that turns without end. Riot does not approve client mods and [its terms](https://www.riotgames.com/en/terms-of-service) forbid unauthorized ones, so this is at your own risk. Its switch in Settings turns it off without another prompt, and so does turning off the offer to switch accounts when quitting League. **Remove** uninstalls it; do that before deleting the app.
-- **Quick login in the Riot Client:** turn it on in **Settings** and League Accounts gets out of sight. Whenever the Riot Client waits for a sign-in, your accounts are on its own screen: click one, and the game starts. Nothing is installed in the Riot Client: the app closes its window and opens it again with a local debugging port, as it does for its other logins, and adds the list there. That port is open only on your PC, and only until you are signed in. Riot does not approve changes to its programs and [its terms](https://www.riotgames.com/en/terms-of-service) forbid unauthorized ones, so this is off by default and at your own risk.
+- **Switch from the client:** quitting League offers **Switch account** in its own dialog. Set up at first launch unless you say no; **Remove** it in Settings before deleting the app. [Details](docs/client-integration.md#switch-from-the-client)
+- **Quick login in the Riot Client:** pick an account right on its sign-in screen. Off by default. [Details](docs/client-integration.md#quick-login-in-the-riot-client)
 - **Ban check & decay countdown:** see remaining ban time before launching, and track [Diamond+ decay](docs/rank-decay.md).
 - **Extras:** bulk add (`username--Name#TAG--password` or `username--password`), launch with Windows, keyboard shortcuts, import/export, automatic updates, 8 languages.
 
-## Browser demo
-
-The interactive browser demo uses sample accounts and simulated actions only. It never signs into a real account. See [browser demo build and hosting instructions](docs/browser-demo.md). Do not enter real credentials.
+Riot does not approve changes to its clients and [its terms](https://www.riotgames.com/en/terms-of-service) forbid unauthorized ones: use **Switch from the client** and **Quick login** at your own risk.
 
 ## Installation
 

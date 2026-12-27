@@ -31,7 +31,7 @@ Version 3 was written in Rust and TypeScript; its last commit is `f9a6178`.
 
 ## Screens without Windows
 
-`blood run la.tools.shot.main -- app/assets out main settings panel-list` draws screens with made-up accounts into `out/`, on Linux too. The scenes are listed in `app/src/tools/shot.blood`. The pictures in `docs/screenshots/` come from there, except the animation, which shows version 3.
+`blood run la.tools.shot.main -- app/assets out main settings panel-list` draws screens with made-up accounts into `out/`, on Linux too. The scenes are listed in `app/src/tools/shot.blood`. The pictures in `docs/screenshots/` come from there.
 
 ## The button inside the client
 
@@ -100,7 +100,7 @@ commits, which matches how this repository already works.
 | `./scripts/build.ps1 -Test` | The app, against simulated services, files and Riot clients |
 | `npm ci; npm test` | The scripts that run inside the Riot Client and the League client. Needs Node 22 and Chrome |
 
-GitHub also opens the built app with made-up accounts (`.github/workflows/blood.yml`). See [tests/README.md](tests/README.md) for the checks to make by hand.
+The browser demo is described in [docs/browser-demo.md](docs/browser-demo.md). GitHub also opens the built app with made-up accounts (`.github/workflows/blood.yml`). See [tests/README.md](tests/README.md) for the checks to make by hand.
 
 ## Client assets
 
