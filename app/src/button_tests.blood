@@ -14,6 +14,8 @@ struct Registry {
     hidden: bool = false
     /// What runs as administrator doesn't manage it.
     breaks: bool = false
+    /// The core's settings can't be written.
+    stuck: bool = false
     asked: Vec<str> = []
 }
 
@@ -35,7 +37,7 @@ layer Loader.Test(start: Registry): Loader, Cabinet needs { Assets, std.sys.Fs }
     fn set_entry(text: str) fails { la.win.WinError } { Shared.with_mutex(state) { mut r => r.entry = text.clone() } }
     fn clear_entry() fails { la.win.WinError } { Shared.with_mutex(state) { mut r => r.entry = "" } }
     fn setting(_file: str, name: str) -> str { Shared.with_mutex(state) { mut r => r.setting(name) } }
-    fn set_setting(_file: str, name: str, value: Option<str>) -> bool { Shared.with_mutex(state) { mut r => r.keep(name, value) }; true }
+    fn set_setting(_file: str, name: str, value: Option<str>) -> bool { Shared.with_mutex(state) { mut r => if !r.stuck { r.keep(name, value) }; !r.stuck } }
     fn major_version(_file: str) -> Option<u64> { Shared.with_mutex(state) { mut r => r.engine } }
     fn elevate(_window: u64, argument: str) -> bool fails { la.win.WinError } {
         let now = Shared.with_mutex(state) { mut r => r.asked.push(argument.clone()); r.clone() }
@@ -175,7 +177,7 @@ test "whose activation is in place" {
     assert identify(ours, SHELF) == .Own
     assert identify(std.text.ascii_upper_str(ours).trim(), SHELF) == .Own
     assert identify("rundll32 \"D:\\Pengu Loader\\core.dll\", #6000 ", SHELF) == .Pengu { folder: "D:\\Pengu Loader" }
-    for other in ["C:\\Tools\\windbg.exe", "rundll32 \"C:\\x\\other.dll\", #1", "é\"C:\\x\\core.dll\"", "rundll32"] { assert identify(other, SHELF) == .Other }
+    for other in ["C:\\Tools\\windbg.exe", "rundll32 \"C:\\x\\other.dll\", #1", "rundll32 \"C:\\x\\core.dll\",_Start ", "rundll32 \"C:\\x\\core.dll\", #6000 \"more\"", "é\"C:\\x\\core.dll\"", "rundll32"] { assert identify(other, SHELF) == .Other }
 }
 
 test "the core is written, repaired and removed whole" {
@@ -349,6 +351,240 @@ test "our core can be removed when the settings no longer know it" {
     } } } }
 }
 
+test "our core never runs without the plugin after another loader had the button" {
+    let start = Registry {}
+    let world = World {}
+    provide { std.sys.SystemFs } { provide { Assets.Folder("la/assets") } { provide { std.sys.MemFs, Log.Null, Hub.Test, std.sys.Random.Live, std.sys.Clock.Test } { provide { Loader.Test(start), Computer(world) } {
+        std.sys.Fs.make_dir_all("C:\\APPDATA")?
+        std.sys.Fs.make_dir_all("C:\\Program Files")?
+        let core = button_core()
+        defer { let _ = Mutex.into_inner(move core) }
+        let ours = "${loader_folder()}\\plugins\\LeagueAccounts\\index.js"
+        let theirs = "D:\\Pengu\\plugins\\LeagueAccounts\\index.js"
+        enable_button(core, 0)
+        Cabinet.registry { mut r => r.entry = "rundll32 \"D:\\Pengu\\core.dll\", #6000 " }
+        enable_button(core, 0)
+        assert there(theirs) && !there(ours)
+        assert !core_is_on(loader_folder())
+        // The other tool gives the entry back. An earlier version had left our core on.
+        Cabinet.registry { mut r => r.entry = activation(SHELF) }
+        assert switch_core_on(loader_folder())
+        let asked = Cabinet.see().asked.len()
+        start_button(core)
+        assert button_status(core) == .On
+        assert there(ours) && !there(theirs)
+        assert core_is_on(loader_folder())
+        assert Cabinet.see().asked.len() == asked
+        pause_button(core)
+        assert !core_is_on(loader_folder())
+        // With no button in the settings, our core is only turned off.
+        assert change_settings(core) { mut s => s.client_plugin = .None }
+        assert switch_core_on(loader_folder())
+        start_button(core)
+        assert !core_is_on(loader_folder())
+        assert button_status(core) == .Broken
+    } } } }
+}
+
+test "our core waits while another tool has the entry" {
+    let start = Registry {}
+    let world = World {}
+    provide { std.sys.SystemFs } { provide { Assets.Folder("la/assets") } { provide { std.sys.MemFs, Log.Null, Hub.Test, std.sys.Random.Live, std.sys.Clock.Test } { provide { Loader.Test(start), Computer(world) } {
+        std.sys.Fs.make_dir_all("C:\\APPDATA")?
+        std.sys.Fs.make_dir_all("C:\\Program Files")?
+        let core = button_core()
+        defer { let _ = Mutex.into_inner(move core) }
+        let theirs = "rundll32 \"D:\\Tool\\core.dll\",_Start "
+        enable_button(core, 0)
+        pause_button(core)
+        // That tool runs before this app.
+        Loader.set_entry(theirs)?
+        start_button(core)
+        assert button_status(core) == .On
+        assert core_is_on(loader_folder())
+        assert !there("D:\\Tool")
+        // Removing our core now would leave League without it once the entry comes back.
+        let asked = Cabinet.see().asked.len()
+        let _ = heard_change()
+        remove_button(core, 0)
+        assert heard_change() == .Some((false, .Failed { conflict: true, incompatible: false }))
+        assert core_intact() && Cabinet.see().asked.len() == asked
+        // Its own switch still works.
+        turn(core, 0, false)
+        assert !core_is_on(loader_folder())
+        turn(core, 0, true)
+        assert core_is_on(loader_folder())
+        // Rose's settings are left alone while it uses them.
+        let _ = Loader.set_setting(rose_settings(), "loaderpath", .Some("C:\\Rose"))
+        start_button(core)
+        assert Cabinet.see().setting("loaderpath") == "C:\\Rose"
+        let _ = Loader.set_setting(rose_settings(), "loaderpath", .Some(loader_folder()))
+        // An earlier version put the button in that tool's folder.
+        let wrong = "D:\\Tool\\plugins"
+        std.sys.Fs.make_dir_all(wrong)?
+        let token = (installed_button(core) ?? ClientPlugin { plugins: "", token: "", own: false }).token.clone()
+        assert install_plugin(wrong, token, false)
+        assert change_settings(core) { mut s => s.client_plugin = .Some(ClientPlugin { plugins: wrong.clone(), token: token.clone(), own: false }) }
+        start_button(core)
+        assert button_status(core) == .On
+        assert !there("$wrong\\LeagueAccounts")
+        assert Cabinet.see().entry == theirs
+        Cabinet.registry { mut r => r.entry = activation(SHELF) }
+        assert button_status(core) == .On && core_is_on(loader_folder())
+    } } } }
+}
+
+test "the button is there with Rose and without it" {
+    let start = Registry {}
+    let world = World {}
+    provide { std.sys.SystemFs } { provide { Assets.Folder("la/assets") } { provide { std.sys.MemFs, Log.Null, Hub.Test, std.sys.Random.Live, std.sys.Clock.Test } { provide { Loader.Test(start), Computer(world) } {
+        std.sys.Fs.make_dir_all("C:\\APPDATA")?
+        std.sys.Fs.make_dir_all("C:\\Program Files")?
+        let core = button_core()
+        defer { let _ = Mutex.into_inner(move core) }
+        enable_button(core, 0)
+        let rose = "${rose_folder()}\\Pengu Loader"
+        let copy = "$rose\\plugins\\LeagueAccounts\\index.js"
+        std.sys.Fs.make_dir_all("$rose\\plugins")?
+        start_button(core)
+        assert there(copy)
+        assert std.sys.Fs.read_text(copy)?.contains("const OWN = false")
+        // Rose runs: it has the entry and the settings.
+        Loader.set_entry(activation(rose))?
+        assert switch_core_on(rose)
+        assert button_status(core) == .On
+        pause_button(core)
+        start_button(core)
+        assert Cabinet.see().setting("loaderpath") == rose && Cabinet.see().setting("disabled") == "0"
+        turn(core, 0, false)
+        assert !there(copy) && Cabinet.see().setting("disabled") == "0"
+        turn(core, 0, true)
+        assert there(copy) && Cabinet.see().setting("loaderpath") == rose
+        // Rose closes and takes the entry with it.
+        Cabinet.registry { mut r => r.entry = ""; r.keep("loaderpath", .Some("")); r.keep("disabled", .Some("1")) }
+        start_button(core)
+        assert button_status(core) == .On
+        assert Cabinet.see().setting("disabled") == "1"
+        remove_button(core, 0)
+        assert !there(copy) && !there(SHELF) && there("$rose\\plugins")
+        assert button_status(core) == .Off
+    } } } }
+}
+
+test "our core is never the active one without knowing its folder" {
+    let start = Registry {}
+    let world = World {}
+    provide { std.sys.SystemFs } { provide { Assets.Folder("la/assets") } { provide { std.sys.MemFs, Log.Null, Hub.Test, std.sys.Random.Live, std.sys.Clock.Test } { provide { Loader.Test(start), Computer(world) } {
+        std.sys.Fs.make_dir_all("C:\\APPDATA")?
+        std.sys.Fs.make_dir_all("C:\\Program Files")?
+        let core = button_core()
+        defer { let _ = Mutex.into_inner(move core) }
+        Cabinet.registry { mut r => r.stuck = true }
+        enable_button(core, 0)
+        assert heard_change() == .Some((true, NOT_DONE))
+        assert Cabinet.see().entry == "" && Cabinet.see().asked.is_empty()
+        assert installed_button(core).is_none()
+    } } } }
+}
+
+test "our core stays off when its plugin can't be written" {
+    let start = Registry {}
+    let world = World {}
+    provide { std.sys.SystemFs } { provide { Assets.Folder("la/assets") } { provide { std.sys.MemFs, Log.Null, Hub.Test, std.sys.Random.Live, std.sys.Clock.Test } { provide { Loader.Test(start), Computer(world) } {
+        std.sys.Fs.make_dir_all("C:\\APPDATA")?
+        std.sys.Fs.make_dir_all("C:\\Program Files")?
+        let core = button_core()
+        defer { let _ = Mutex.into_inner(move core) }
+        enable_button(core, 0)
+        pause_button(core)
+        let file = "${loader_folder()}\\plugins\\LeagueAccounts\\index.js"
+        std.sys.Fs.write(file, bytes_of("// someone else's"))?
+        start_button(core)
+        assert !core_is_on(loader_folder())
+        assert button_status(core) == .Outdated
+        assert there(file)
+        // Once the file is gone, turning it on again repairs it.
+        std.sys.Fs.remove(file)?
+        enable_button(core, 0)
+        assert button_status(core) == .On && core_is_on(loader_folder())
+    } } } }
+}
+
+test "our core keeps its plugin until another loader has the button" {
+    let start = Registry {}
+    let world = World {}
+    provide { std.sys.SystemFs } { provide { Assets.Folder("la/assets") } { provide { std.sys.MemFs, Log.Null, Hub.Test, std.sys.Random.Live, std.sys.Clock.Test } { provide { Loader.Test(start), Computer(world) } {
+        std.sys.Fs.make_dir_all("C:\\APPDATA")?
+        std.sys.Fs.make_dir_all("C:\\Program Files")?
+        let core = button_core()
+        defer { let _ = Mutex.into_inner(move core) }
+        let ours = "${loader_folder()}\\plugins\\LeagueAccounts\\index.js"
+        let theirs = "D:\\Pengu\\plugins\\LeagueAccounts\\index.js"
+        let copy = "${rose_folder()}\\Pengu Loader\\plugins\\LeagueAccounts\\index.js"
+        std.sys.Fs.make_dir_all("D:\\Pengu\\plugins")?
+        enable_button(core, 0)
+        std.sys.Fs.make_dir_all("${rose_folder()}\\Pengu Loader\\plugins")?
+        start_button(core)
+        assert there(copy)
+        Cabinet.registry { mut r => r.entry = "rundll32 \"D:\\Pengu\\core.dll\", #6000 "; r.stuck = true }
+        enable_button(core, 0)
+        assert there(theirs) && there(ours) && core_is_on(loader_folder())
+        Cabinet.registry { mut r => r.stuck = false }
+        start_button(core)
+        enable_button(core, 0)
+        assert !core_is_on(loader_folder())
+        // Rose's copy went with our core's button.
+        assert !there(copy)
+        remove_button(core, 0)
+        assert !there(theirs) && !there(ours) && !there(copy)
+    } } } }
+}
+
+test "another tool's visit leaves the user's own loader alone" {
+    let start = Registry {}
+    let world = World {}
+    provide { std.sys.SystemFs } { provide { Assets.Folder("la/assets") } { provide { std.sys.MemFs, Log.Null, Hub.Test, std.sys.Random.Live, std.sys.Clock.Test } { provide { Loader.Test(start), Computer(world) } {
+        std.sys.Fs.make_dir_all("C:\\APPDATA")?
+        std.sys.Fs.make_dir_all("C:\\Program Files")?
+        let core = button_core()
+        defer { let _ = Mutex.into_inner(move core) }
+        let theirs = "D:\\Pengu\\plugins\\LeagueAccounts\\index.js"
+        let pengu = "rundll32 \"D:\\Pengu\\core.dll\", #6000 "
+        enable_button(core, 0)
+        Loader.set_entry(pengu)?
+        enable_button(core, 0)
+        Cabinet.registry { mut r => r.entry = "rundll32 \"D:\\Tool\\core.dll\",_Start " }
+        start_button(core)
+        assert there(theirs) && !core_is_on(loader_folder())
+        Loader.set_entry(pengu)?
+        assert button_status(core) == .On
+    } } } }
+}
+
+test "nothing is written for a tool that loads no plugins" {
+    let start = Registry {}
+    let world = World {}
+    provide { std.sys.SystemFs } { provide { Assets.Folder("la/assets") } { provide { std.sys.MemFs, Log.Null, Hub.Test, std.sys.Random.Live, std.sys.Clock.Test } { provide { Loader.Test(start), Computer(world) } {
+        std.sys.Fs.make_dir_all("C:\\APPDATA")?
+        std.sys.Fs.make_dir_all("C:\\Program Files")?
+        let core = button_core()
+        defer { let _ = Mutex.into_inner(move core) }
+        let wrong = "D:\\Tool\\plugins"
+        std.sys.Fs.make_dir_all(wrong)?
+        assert change_settings(core) { mut s => s.client_plugin = .Some(ClientPlugin { plugins: wrong.clone(), token: "secret", own: false }) }
+        Cabinet.registry { mut r => r.entry = "rundll32 \"D:\\Tool\\core.dll\",_Start " }
+        start_button(core)
+        assert !there("$wrong\\LeagueAccounts")
+        assert button_status(core) == .Off && installed_button(core).is_none()
+        // Nor when another loader is the active one by now.
+        assert change_settings(core) { mut s => s.client_plugin = .Some(ClientPlugin { plugins: wrong.clone(), token: "secret", own: false }) }
+        Cabinet.registry { mut r => r.entry = "rundll32 \"D:\\Pengu\\core.dll\", #6000 " }
+        start_button(core)
+        assert !there("$wrong\\LeagueAccounts")
+        assert button_status(core) == .Off
+    } } } }
+}
+
 test "a refused question or another tool changes nothing" {
     let start = Registry { allow: false }
     let world = World {}
@@ -396,6 +632,11 @@ test "the administrator's step never replaces another tool" {
         assert there("$SHELF\\core.dll")
         Cabinet.registry { mut r => r.hidden = false }
         assert Cabinet.see().entry == activation(SHELF)
+        // Another tool came while Windows asked: it may give our entry back.
+        Cabinet.registry { mut r => r.entry = "C:\\Tools\\windbg.exe" }
+        assert elevated_step([BUTTON_OFF]) == .Some(STEP_FAILED)
+        assert core_intact()
+        Cabinet.registry { mut r => r.entry = activation(SHELF) }
         assert elevated_step([BUTTON_OFF]) == .Some(0)
         assert Cabinet.see().entry == "" && !there(SHELF)
         Cabinet.registry { mut r => r.entry = "C:\\Tools\\windbg.exe" }

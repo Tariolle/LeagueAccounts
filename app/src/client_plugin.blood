@@ -43,6 +43,9 @@ fn install_plugin(plugins: str, token: str, own: bool) -> bool needs { Assets, s
     try { std.sys.Fs.make_dir_all("$plugins\\LeagueAccounts")?; std.sys.Fs.write(file, bytes_of(text))?; true } catch { std.sys.IoError { .. } => false }
 }
 
+/// Our script is in this plugins folder.
+fn plugin_there(plugins: str) -> bool needs { std.sys.Fs } { ((try std.sys.Fs.read_text("$plugins\\LeagueAccounts\\index.js")).ok() ?? "").starts_with(PLUGIN_MARK) }
+
 fn remove_plugin(plugins: str) -> bool needs { std.sys.Fs } {
     let folder = "$plugins\\LeagueAccounts"
     let file = "$folder\\index.js"
