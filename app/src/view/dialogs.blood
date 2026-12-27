@@ -335,19 +335,19 @@ fn settings_body(mut v: ui.View<Msg>, s: State, size: ui.Size) {
         let half = (std.num.min(860.0, size.w - 64.0) - 65.0) / 2.0
         v.row("columns", ui.Box { w: .Fill, h: .Hug }, |mut v| {
             v.col("left", ui.Box { w: .Fixed { pt: half }, h: .Hug, gap: 14.0, pad: ui.Insets { left: 0.0, top: 0.0, right: 26.0, bottom: 0.0 } }, |mut v| {
-                section(mut v, s, "general", s.say("settings.general"), false, |mut v| settings_general(mut v, s))
-                section(mut v, s, "ranks", s.say("settings.refresh"), true, |mut v| settings_ranks(mut v, s))
+                section(mut v, s, "general", s.say("settings.general"), true, |mut v| settings_general(mut v, s))
             })
             v.rect("divider", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: v.style(ui.Style { bg: .Some(rgba(GOLD, 0.11)) }) })
             v.col("right", ui.Box { w: .Fixed { pt: half }, h: .Hug, gap: 14.0, pad: ui.Insets { left: 26.0, top: 0.0, right: 0.0, bottom: 0.0 } }, |mut v| {
                 section(mut v, s, "login", s.say("settings.login"), false, |mut v| settings_login(mut v, s))
+                section(mut v, s, "ranks", s.say("settings.refresh"), false, |mut v| settings_ranks(mut v, s))
                 section(mut v, s, "updates", s.say("settings.updates"), true, |mut v| settings_updates(mut v, s))
             })
         })
     } else {
         section(mut v, s, "general", s.say("settings.general"), false, |mut v| settings_general(mut v, s))
-        section(mut v, s, "ranks", s.say("settings.refresh"), false, |mut v| settings_ranks(mut v, s))
         section(mut v, s, "login", s.say("settings.login"), false, |mut v| settings_login(mut v, s))
+        section(mut v, s, "ranks", s.say("settings.refresh"), false, |mut v| settings_ranks(mut v, s))
         section(mut v, s, "updates", s.say("settings.updates"), true, |mut v| settings_updates(mut v, s))
     }
     rule(mut v, "data-rule", rgba(GOLD, 0.11))
