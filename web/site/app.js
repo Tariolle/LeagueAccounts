@@ -19,6 +19,7 @@ import {
 import { bindEditor } from './editor.js'
 import { decodeHalf, drawQuads2d, readRuns } from './render.js'
 import { formatTrap } from './trap.js'
+import { beginTouch, advanceTouch, isTap } from './touch.js'
 
 const IMAGE_CLIP_INDEX = 32
 const IMAGE_BAND_SHIFT = 8
@@ -756,7 +757,7 @@ function drawLayer(ctx, frame, layer, layerName, logW, logH, renderScale, art, f
 // ---------------------------------------------------------------------------
 // Hardened WASM wrapper (ABI v2 checks, safe growth, trap poisoning, demo hooks)
 // ---------------------------------------------------------------------------
-async function openLeagueSurface(wasmBytes, width, height, reduced) {
+export async function openLeagueSurface(wasmBytes, width, height, reduced) {
   const { module, instance: { exports: e } } = await WebAssembly.instantiate(wasmBytes, {})
   if (WebAssembly.Module.imports(module).length) throw Error('Unexpected WASM imports')
   let dead = false
@@ -982,6 +983,7 @@ async function preloadFonts(cjk = false) {
 // ---------------------------------------------------------------------------
 async function main() {
   const surface = document.getElementById('surface')
+  const stage = surface.closest('.stage')
   const canvas = document.getElementById('canvas')
   const accessBase = document.getElementById('access')
   const accessOverlay = document.getElementById('access-overlay')
@@ -1019,6 +1021,7 @@ async function main() {
   let cjkLoaded = false
   let syncingDom = false
   let activePointer = null
+  let touchGesture = null
   let pointerCaptured = false
   let detachWindowPointer = null
   let lastCursor = ''
@@ -1380,6 +1383,7 @@ async function main() {
     const id = activePointer
     const wasCaptured = pointerCaptured
     activePointer = null
+    touchGesture = null
     pointerCaptured = false
     if (wasCaptured && typeof surface.releasePointerCapture === 'function') {
       try {
@@ -1392,6 +1396,19 @@ async function main() {
 
   function onPointerUp(e) {
     if (activePointer !== null && e.pointerId !== activePointer) return
+    if (e.pointerType === 'touch') {
+      if (!touchGesture || e.pointerId !== activePointer) return
+      const tap = isTap(touchGesture, e.clientX, e.clientY)
+      const [x, y] = posOf(e)
+      releasePointer()
+      if (tap) {
+        surface.focus({ preventScroll: true })
+        step(EV.move, 0, x, y)
+        step(EV.down, 0, x, y)
+        step(EV.up, 0, x, y)
+      }
+      return
+    }
     if (e.button !== 0 && e.button !== 2) return
     flushPendingMove()
     releasePointer()
@@ -1413,8 +1430,9 @@ async function main() {
     if (failed || ui.dead) return
     if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return
     if (e.button !== 0 && e.button !== 2) return
+    if (activePointer !== null || (e.pointerType === 'touch' && !e.isPrimary)) return
     flushPendingMove()
-    surface.focus({ preventScroll: true })
+    if (e.pointerType !== 'touch') surface.focus({ preventScroll: true })
     const [x, y] = posOf(e)
     const mods = keyMods(e) | (e.button === 2 ? BUTTON_RIGHT_MOD : 0)
     if (e.button === 0 && activePointer === null) {
@@ -1432,6 +1450,12 @@ async function main() {
         }
       }
     }
+    if (e.pointerType === 'touch') {
+      // Defer all activation until release. A swipe must not press a card,
+      // delete button or other control along the path.
+      touchGesture = beginTouch(e.clientX, e.clientY, x, y)
+      return
+    }
     step(EV.down, mods, x, y)
   })
 
@@ -1440,6 +1464,23 @@ async function main() {
     if (failed || ui.dead) return
     if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return
     if (activePointer !== null && e.pointerId !== activePointer) return
+    if (e.pointerType === 'touch') {
+      const touch = touchGesture
+      if (!touch || e.pointerId !== activePointer) return
+      const motion = advanceTouch(touch, e.clientX, e.clientY)
+      if (!motion) return
+      if (motion.axis === 'horizontal') {
+        stage.scrollLeft -= motion.dx
+      } else {
+        // Wheel routing follows the original hovered control, not a row
+        // that happens to pass beneath the finger during the gesture.
+        if (motion.began) step(EV.move, 0, touch.x, touch.y)
+        const rect = surface.getBoundingClientRect()
+        const [, logH] = logicalSize()
+        step(EV.scroll, UI_WHEEL_PRECISE, 0, Math.round(motion.dy * logH / (rect.height || 1) * 16))
+      }
+      return
+    }
     const [x, y] = posOf(e)
     pendingMove = { mods: keyMods(e), x, y }
     if (!moveRaf) {
@@ -1527,7 +1568,7 @@ async function main() {
   sendResize()
 }
 
-main().catch(err => {
+if (typeof document !== 'undefined') main().catch(err => {
   console.error(err)
   const el = document.getElementById('status')
   if (el) el.textContent = `Error: ${err.message}`

@@ -6,7 +6,6 @@ namespace la.web
 const BASE_NOW: u64 = 1_798_203_900_000
 const NEW_VERSION: str = "4.1.0"
 const NEW_SIZE: u64 = 14_680_064
-const PASSWORD_LASTS_SECS: u64 = 30
 
 @derive(Copy, Eq)
 enum UpdateSim {
@@ -328,13 +327,9 @@ fn run_work(mut m: DemoModel, move work: la.view.Work) {
             for a in m.state.accounts { keys.push(a.key()) }
             start_refresh(mut m, keys, true)
         }
-        .Copy { note, .. } => m.state.toast(.Success, m.state.say(note), "")
-        .CopyAccountId { .. } => m.state.toast(.Success, m.state.say("toast.idCopied"), "")
-        .CopyPassword { .. } => m.state.toast(
-            .Success,
-            m.state.say("toast.passCopied"),
-            m.state.words.say_with("toast.passCopiedText", [la.slot("seconds", "$PASSWORD_LASTS_SECS")]),
-        )
+        .Copy { .. } | .CopyAccountId { .. } | .CopyPassword { .. } => {
+            m.state.toast(.Info, "Browser demo", "Copy simulated. Nothing was written to your clipboard.")
+        }
         .OpenProfile { .. } | .OpenUrl { .. } | .OpenLogs => {
             m.state.toast(.Info, "Browser demo", "External links and folders are disabled in the web demo.")
         }
@@ -406,6 +401,8 @@ fn run_work(mut m: DemoModel, move work: la.view.Work) {
                     locale: la.normalize_locale(m.state.form.locale)
                     skip_profile_update: m.state.form.skip_profile, ..m.state.accounts[i].clone()
                 }
+                let password = m.state.form.password.trim().clone()
+                if !password.is_empty() { next.password = password }
                 if renamed { next.level = ""; next.tier = "Unranked"; next.division = ""; next.lp = ""; next.reached_last_season = "N/A" }
                 m.state.accounts[i] = next
                 break
@@ -850,4 +847,18 @@ pub fn read_surface_surfaces(handle: u64, mut out: [ui.web.SurfaceWire]) -> u32 
     defer { std.hot.box_put<Handle>(handle, move h) }
     let len = out.len()
     h.surface.copy_surfaces(mut out[0u64..len])
+}
+
+test "browser SaveEdit replaces a nonblank password and preserves it on blank edit" {
+    let m = init_model(980.0, true)
+    let key = m.state.accounts[0].key()
+    m.state.accounts[0].password = "original-demo-password"
+    m.state.form.name = m.state.accounts[0].name.clone()
+    m.state.form.password = "  new-demo-password  "
+    run_work(mut m, .SaveEdit { key: key.clone() })
+    assert m.state.accounts[0].password == "new-demo-password"
+    m.state.form.name = m.state.accounts[0].name.clone()
+    m.state.form.password = "  "
+    run_work(mut m, .SaveEdit { key })
+    assert m.state.accounts[0].password == "new-demo-password"
 }

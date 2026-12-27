@@ -1,9 +1,10 @@
 """Builds the local Blood + WebAssembly interactive demo into `target/web-demo/`.
 
 Usage:
-    python scripts/build-web.py
+    python scripts/build-web.py [--test]
 """
 
+import argparse
 import base64
 import json
 import os
@@ -13,13 +14,14 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
+from contextlib import contextmanager
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 APP = ROOT / "app"
 WEB = ROOT / "web"
 OUT = ROOT / "target" / "web-demo"
-STAGE = Path(tempfile.gettempdir()) / "leagueaccounts-web-build"
 UI_WEB_CACHE = Path(tempfile.gettempdir()) / "blood-ui-web-0.0.24"
 
 UI_WEB_FILES = [
@@ -181,31 +183,58 @@ def ui_web_complete(root: Path) -> bool:
     return all((root / rel).is_file() and (root / rel).stat().st_size > 0 for rel in UI_WEB_FILES)
 
 
+@contextmanager
+def build_lock(path: Path):
+    """Process-owned lock; OS releases it even when a build crashes."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a+b") as lock:
+        if os.name == "nt":
+            import msvcrt
+            # Lock one byte at offset zero (Windows permits locking past EOF).
+            while True:
+                lock.seek(0)
+                try:
+                    msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+                    break
+                except OSError as exc:
+                    if getattr(exc, "winerror", None) not in (33, 36) and exc.errno != 13:
+                        raise
+                    time.sleep(0.1)
+            try:
+                yield
+            finally:
+                lock.seek(0)
+                msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+
+
 def ensure_ui_web() -> Path:
-    """Fetches pkg/ui/web from anomalyco/blood@v0.0.24 atomically into a temp cache."""
-    if ui_web_complete(UI_WEB_CACHE):
-        return UI_WEB_CACHE
-    tmp_dir = UI_WEB_CACHE.with_name(f"{UI_WEB_CACHE.name}.tmp-{os.getpid()}")
-    if tmp_dir.exists():
-        shutil.rmtree(tmp_dir)
-    try:
-        (tmp_dir / "js").mkdir(parents=True, exist_ok=True)
-        for rel in UI_WEB_FILES:
-            raw = subprocess.check_output(
-                ["gh", "api", f"repos/anomalyco/blood/contents/pkg/ui/web/{rel}?ref=v0.0.24", "--jq", ".content"]
-            )
-            data = base64.b64decode(raw)
-            if not data:
-                raise RuntimeError(f"Downloaded empty file for pkg/ui/web/{rel}")
-            (tmp_dir / rel).write_bytes(data)
-        if not ui_web_complete(tmp_dir):
-            raise RuntimeError("Incomplete pkg/ui/web download")
-        if UI_WEB_CACHE.exists():
-            shutil.rmtree(UI_WEB_CACHE)
-        tmp_dir.rename(UI_WEB_CACHE)
-    finally:
-        if tmp_dir.exists():
-            shutil.rmtree(tmp_dir, ignore_errors=True)
+    """Fetch the pinned package once. Never remove a complete published cache."""
+    with build_lock(UI_WEB_CACHE.with_name(UI_WEB_CACHE.name + ".lock")):
+        if ui_web_complete(UI_WEB_CACHE):
+            return UI_WEB_CACHE
+        with tempfile.TemporaryDirectory(prefix=f"{UI_WEB_CACHE.name}.tmp-", dir=UI_WEB_CACHE.parent) as temp:
+            tmp_dir = Path(temp) / "package"
+            (tmp_dir / "js").mkdir(parents=True)
+            for rel in UI_WEB_FILES:
+                raw = subprocess.check_output(
+                    ["gh", "api", f"repos/anomalyco/blood/contents/pkg/ui/web/{rel}?ref=v0.0.24", "--jq", ".content"]
+                )
+                data = base64.b64decode(raw)
+                if not data:
+                    raise RuntimeError(f"Downloaded empty file for pkg/ui/web/{rel}")
+                (tmp_dir / rel).write_bytes(data)
+            if not ui_web_complete(tmp_dir):
+                raise RuntimeError("Incomplete pkg/ui/web download")
+            if UI_WEB_CACHE.exists():
+                shutil.rmtree(UI_WEB_CACHE)
+            tmp_dir.rename(UI_WEB_CACHE)
     return UI_WEB_CACHE
 
 
@@ -824,12 +853,13 @@ def find_mise_tool(tool: str, exe: str) -> str:
     return str(found)
 
 
-def main() -> None:
-    ui_web_dir = ensure_ui_web()
+def main(run_tests: bool = False) -> None:
+    # Separate compiler staging per invocation, even across different checkouts.
+    with tempfile.TemporaryDirectory(prefix="leagueaccounts-web-build-") as temp:
+        build(Path(temp), ensure_ui_web(), run_tests=run_tests)
 
-    if STAGE.exists():
-        shutil.rmtree(STAGE)
-    STAGE.mkdir(parents=True)
+
+def build(stage: Path, ui_web_dir: Path, *, run_tests: bool = False) -> None:
 
     # Copy locked packages from Blood's cache (matching scripts/blood-workspace.py)
     members = ["la_web"]
@@ -845,7 +875,7 @@ def main() -> None:
             cwd=APP, check=True, capture_output=True, encoding="utf-8",
         )
         src = Path(json.loads(info.stdout)["cache_path"])
-        dst = STAGE / "pkg" / name
+        dst = stage / "pkg" / name
         shutil.copytree(src, dst, ignore=shutil.ignore_patterns("*_tests.blood", ".blood"))
         desc = dst / "package.blood"
         desc.write_text(as_member(desc.read_text("utf-8")), "utf-8")
@@ -855,12 +885,12 @@ def main() -> None:
     for patch in ("ui.patch", "pictures.patch", "motion.patch", "cleartype.patch", "scroll.patch"):
         subprocess.run(
             ["git", "apply", "--whitespace=nowarn", str(APP / "patches" / patch)],
-            cwd=STAGE / "pkg" / "ui", check=True,
-            env={**env, "GIT_CEILING_DIRECTORIES": str(STAGE.parent)},
+            cwd=stage / "pkg" / "ui", check=True,
+            env={**env, "GIT_CEILING_DIRECTORIES": str(stage.parent)},
         )
 
     # Add pkg/ui.web
-    dst_ui_web = STAGE / "pkg" / "ui.web"
+    dst_ui_web = stage / "pkg" / "ui.web"
     dst_ui_web.mkdir(parents=True)
     shutil.copy2(ui_web_dir / "surface.blood", dst_ui_web / "surface.blood")
     (dst_ui_web / "package.blood").write_text(
@@ -868,10 +898,10 @@ def main() -> None:
     )
     members.append("pkg/ui.web")
 
-    js_metrics = patch_ui_web_metrics(STAGE / "pkg" / "ui", dst_ui_web)
+    js_metrics = patch_ui_web_metrics(stage / "pkg" / "ui", dst_ui_web)
 
     # Stage la_web package
-    pkg_dir = STAGE / "la_web"
+    pkg_dir = stage / "la_web"
     src_dir = pkg_dir / "src"
     src_dir.mkdir(parents=True)
     for rel in PURE_SRC:
@@ -909,41 +939,53 @@ def main() -> None:
         "utf-8",
     )
 
-    (STAGE / "workspace.blood").write_text(
+    (stage / "workspace.blood").write_text(
         "Workspace { members: [" + ", ".join(f'"{m}"' for m in members) + "] }\n", "utf-8"
     )
+
+    if run_tests:
+        subprocess.run(
+            [blood_exe, "test", "la_web", "-k", "browser SaveEdit", "--engine", "vm"],
+            cwd=stage, check=True, env=env,
+        )
 
     # Compile to wasm32-unknown-unknown
     env["BLOOD_CC"] = find_mise_tool("clang", "clang.exe")
     env["BLOOD_WASM_LD"] = find_mise_tool("conda:lld", "wasm-ld.exe")
-    wasm_out = STAGE / "surface.wasm"
+    wasm_out = stage / "surface.wasm"
     print("Compiling la_web -> surface.wasm (wasm32-unknown-unknown)...")
     subprocess.run(
         [blood_exe, "build", "la_web", "--emit", "cdylib", "--target", "wasm32-unknown-unknown", "--opt", "2", "-o", str(wasm_out)],
-        cwd=STAGE, check=True, env=env,
+        cwd=stage, check=True, env=env,
     )
     print(f"Built {wasm_out} ({wasm_out.stat().st_size:,} bytes)")
 
-    # Assemble static site into target/web-demo
-    if OUT.exists():
-        shutil.rmtree(OUT)
-    OUT.mkdir(parents=True)
-    shutil.copy2(wasm_out, OUT / "surface.wasm")
-    (OUT / "art.json").write_text(json.dumps({"slots": art_entries, "lineEm": js_metrics}, separators=(",", ":")), "utf-8")
+    # Assemble entirely in the private stage, then serialize publication for
+    # concurrent builds of the same checkout (no mixed files).
+    site = stage / "site"
+    site.mkdir()
+    shutil.copy2(wasm_out, site / "surface.wasm")
+    (site / "art.json").write_text(json.dumps({"slots": art_entries, "lineEm": js_metrics}, separators=(",", ":")), "utf-8")
 
     for js_file in (ui_web_dir / "js").glob("*.js"):
-        shutil.copy2(js_file, OUT / js_file.name)
+        shutil.copy2(js_file, site / js_file.name)
     for site_file in (WEB / "site").iterdir():
         if site_file.is_file():
-            shutil.copy2(site_file, OUT / site_file.name)
+            shutil.copy2(site_file, site / site_file.name)
 
-    # Copy only runtime image + font assets needed by the browser demo
-    assets_out = OUT / "assets"
+    assets_out = site / "assets"
     for sub in ("backgrounds", "controls", "crests", "fonts", "frame", "icons", "ranks"):
         shutil.copytree(APP / "assets" / sub, assets_out / sub)
+
+    with build_lock(OUT.with_suffix(".lock")):
+        if OUT.exists():
+            shutil.rmtree(OUT)
+        shutil.copytree(site, OUT)
 
     print(f"Web demo ready at: {OUT}")
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--test", action="store_true", help="Run the staged Blood demo mutation regression before compiling.")
+    main(run_tests=parser.parse_args().test)

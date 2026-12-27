@@ -21,6 +21,7 @@
     html, body {
       margin: 0;
       min-height: 100%;
+      width: 100%;
       background: #02080f;
       color: #c8aa6e;
       font-family: 'LA-Body', system-ui, sans-serif;
@@ -74,6 +75,7 @@
     }
     .stage {
       width: 100%;
+      min-width: 0;
       flex: 1;
       display: flex;
       justify-content: safe center;
@@ -92,6 +94,7 @@
       overflow: hidden;
       outline: none;
       user-select: none;
+      touch-action: none;
     }
     #surface.panel-mode {
       width: 354px;
@@ -148,6 +151,15 @@
       pointer-events: none;
     }
     #status { font-size: 12px; color: #8c8778; }
+    .touch-hint { display: none; width: 100%; font-size: 12px; color: #cdbe91; }
+    @media (pointer: coarse) {
+      .touch-hint { display: block; }
+      /* Preserve native desktop layout instead of shrinking text and hit
+         targets. The stage pans horizontally while a vertical swipe inside
+         the canvas scrolls the actual application. */
+      .stage { justify-content: safe center; }
+      #surface.panel-mode { margin-top: 12px; }
+    }
   </style>
 </head>
 <body>
@@ -158,6 +170,7 @@
     <span class="spacer"></span>
     <button class="pill active" id="mode-main" type="button">Main app</button>
     <button class="pill" id="mode-panel" type="button">Switch panel</button>
+    <span class="touch-hint">Swipe sideways to pan the desktop demo, or vertically inside the accounts / drawer to scroll. Tap to activate.</span>
     <a class="dl" href="https://github.com/Tariolle/LeagueAccounts/releases/latest" target="_blank" rel="noopener">Download for Windows</a>
   </header>
   <div class="stage">
