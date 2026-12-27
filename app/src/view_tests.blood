@@ -222,10 +222,27 @@ test "a password with any character is hidden" {
     for text in ["密码", "🔑"] { assert !la.view.mask_covers(text) }
 }
 
-test "without animations the wheel turns at once" {
-    let state = la.view.State { still: true, now: 5 }
-    state.panel_act(.Turn { by: 2.0 })
-    assert !state.panel.moving()
+fn offered(plugin: la.view.PluginStatus, declined: bool) -> la.view.State {
+    let s = la.view.State { plugin, riot_found: true }
+    s.settings.pengu_declined = declined
+    let desk = la.app.Desk { window: 0, prefs: "", offer: true, shown: true }
+    desk.propose(mut s)
+    s
+}
+
+test "the button in the client is proposed at the start until it is on or refused" {
+    let s = offered(.Off, false)
+    assert s.dialogs.len() == 1 && s.dialogs[0] is .PluginOffer { offer: true }
+    // Closed without an answer: nothing is remembered, so the next start asks again.
+    s.update(.Cancel)
+    assert s.dialogs.is_empty() && s.work.is_empty()
+    let no = offered(.Off, false)
+    no.update(.Decline)
+    assert no.dialogs.is_empty() && no.work.len() == 1 && no.work[0] is .PluginDeclined
+    let yes = offered(.Off, false)
+    yes.update(.Submit)
+    assert yes.work.len() == 1 && yes.work[0] is .EnablePlugin
+    assert offered(.Off, true).dialogs.is_empty() && offered(.On, false).dialogs.is_empty()
 }
 
 /// Unlike rect_of, this also sees a closing layer after it has given up input.

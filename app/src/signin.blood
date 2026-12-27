@@ -54,8 +54,6 @@ pub struct LoginRequest {
     pub tft: bool
     pub close_league: bool
     pub launch_banned: bool
-    /// Picked in the switch panel, which never ends a match.
-    pub from_panel: bool = false
 }
 
 /// Asks for a login, one at a time. Its place is taken now rather than when a worker is free, so
@@ -74,7 +72,6 @@ fn turn_down(code: str) needs { Hub } {
 fn login(core: Mutex<Core>, r: LoginRequest) needs { Hub, Pc, Http, Renewals, Vault, Log, Assets, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
     let (account, settings) = core.with { mut c => (c.accounts.get(r.key), c.settings.clone()) }
     let .Some(a) = account else { turn_down("not_found"); return }
-    if r.from_panel && committed_to_match() { turn_down("league_running"); return }
     let result: Result<LoginOutcome, LoginError> = provide { Attempt.Live(r.key.clone(), r.launch_banned, false) } {
         try { Result<LoginOutcome, LoginError>.Ok(sign_in_as(a, settings, r)?) } catch { Stopped { why } => .Err(why) }
     }

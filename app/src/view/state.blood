@@ -153,9 +153,6 @@ pub enum WindowAct { Minimize, Maximize, Close }
 /// What the program must do for the window, outside of it.
 @derive(Eq)
 pub enum Work {
-    /// Brings the main window back.
-    ShowApp
-    PanelLogin { key: la.AccountKey }
     Window { act: WindowAct }
     SavePrefs
     Refresh { force: bool }
@@ -231,13 +228,14 @@ pub enum Msg {
     Submit
     Alternative
     Cancel
+    /// "No thanks" to the button in the League client. Only closing the dialog is no answer.
+    Decline
     Do { work: Work }
     OpenDialog { dialog: Dialog }
     CloseToast { id: u64 }
     /// The pointer came onto a message, or left it.
     HoldToast { id: u64, on: bool }
     CloseUpdate
-    Panel { act: PanelAct }
     CancelLogin
     CloseLogin
     RetryLogin
@@ -278,7 +276,6 @@ pub struct State {
     pub plugin: PluginStatus = .Off
     pub riot_found: bool = true
     pub login: Option<Login> = .None
-    pub panel: Panel = Panel {}
     pub toasts: Vec<Toast> = []
     pub toast_ids: u64 = 0
     pub update: UpdateView = UpdateView {}
@@ -719,7 +716,6 @@ fn State.cancel(mut s: State) {
         .Edit { .. } => if !s.form.busy { s.close_dialog(); s.form = Form {} }
         .Settings => if !s.draft.busy { s.close_dialog(); s.update_shown = false }
         .HomeFix { previous } => { s.form.locale = previous; s.close_dialog() }
-        .PluginOffer { offer } => { s.close_dialog(); if offer { s.work.push(.PluginDeclined) } }
         _ => s.close_dialog()
     }
 }
@@ -833,6 +829,7 @@ pub fn State.update(mut s: State, move msg: Msg) {
         .Method { method } => { s.draft.settings.login_method = method }
         .Minutes { minutes } => { s.draft.minutes = "$minutes" }
         .Submit => s.submit()
+        .Decline => { s.close_dialog(); s.work.push(.PluginDeclined) }
         .Alternative => if !s.dialogs.is_empty() && s.dialogs[s.dialogs.len() - 1] is .HomeFix { .. } {
             s.form.locale = "zh_TW"
             s.close_dialog()
@@ -855,7 +852,6 @@ pub fn State.update(mut s: State, move msg: Msg) {
             }
         }
         .CloseUpdate => { let _ = s.update_closed.insert(s.update.key()) }
-        .Panel { act } => s.panel_act(act)
         .CancelLogin => s.cancel_login()
         .CloseLogin => { s.login = .None }
         .KeepLocale => s.close_dialog()
@@ -888,4 +884,8 @@ pub fn UpdateView.key(u: UpdateView) -> str {
         _ => return ""
     }
     "$kind:${u.version}"
+}
+
+pub fn State.ban_text(s: State, ban: la.Ban) -> str {
+    if ban.until is .Some(until) { s.words.say_with("ban.stopped", [la.slot("date", s.words.date_time(until, s.zone)), la.slot("time", s.words.ban_left(until, s.now))]) } else { s.say("ban.stoppedPermanent") }
 }

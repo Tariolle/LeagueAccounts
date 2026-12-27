@@ -3,12 +3,11 @@
   Opens one build of League Accounts with made-up accounts and reports what its window shows.
 
 .DESCRIPTION
-  Saves the screen as picture.png in the current folder. -Panel shows the switch panel under a
-  stand-in for the League client's "Quit?" dialog (quit-dialog.ps1). -SignIn presses the first
-  card's LOG IN and then closes the app, and fails if it stopped on the way. Uses a throwaway
-  APPDATA and LOCALAPPDATA.
+  Saves the screen as picture.png in the current folder. -SignIn presses the first card's LOG IN
+  and then closes the app, and fails if it stopped on the way. Uses a throwaway APPDATA and
+  LOCALAPPDATA.
 #>
-param([Parameter(Mandatory)] [string] $Exe, [int] $WaitSeconds = 8, [switch] $Panel, [switch] $SignIn)
+param([Parameter(Mandatory)] [string] $Exe, [int] $WaitSeconds = 8, [switch] $SignIn)
 $ErrorActionPreference = 'Stop'
 $Exe = (Resolve-Path $Exe).Path
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
@@ -25,7 +24,7 @@ $list = foreach ($n in 1..25) {
     }
 }
 [IO.File]::WriteAllText((Join-Path $roaming 'league_accounts.json'), (ConvertTo-Json @($list) -Depth 4))
-[IO.File]::WriteAllText((Join-Path $roaming 'settings.json'), '{"autoRefresh":false,"autoUpdate":false,"clientButtonDeclined":true,"uiLanguage":"en","switchOnQuit":' + $(if ($SignIn) { 'false}' } else { 'true}' }))
+[IO.File]::WriteAllText((Join-Path $roaming 'settings.json'), '{"autoRefresh":false,"autoUpdate":false,"penguDeclined":true,"uiLanguage":"en","switchOnQuit":' + $(if ($SignIn) { 'false}' } else { 'true}' }))
 $saved = $env:APPDATA, $env:LOCALAPPDATA
 $env:APPDATA = Join-Path $data 'Roaming'; $env:LOCALAPPDATA = Join-Path $data 'Local'
 $app = Start-Process -FilePath $Exe -PassThru
@@ -36,28 +35,9 @@ try {
     Add-Type -Namespace Win -Name Mouse -MemberDefinition @'
 [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
 [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint x, uint y, uint data, System.UIntPtr extra);
-[DllImport("user32.dll")] public static extern System.IntPtr GetForegroundWindow();
-[DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(System.IntPtr window, out uint process);
 '@
     $click = { param($x, $y) $null = [Win.Mouse]::SetCursorPos($x, $y); Start-Sleep -Milliseconds 300; [Win.Mouse]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); [Win.Mouse]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero) }
-    if ($Panel) {
-        $standIn = Join-Path $data 'LeagueClientUx.exe'
-        Copy-Item "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" $standIn
-        $client = Start-Process $standIn -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', "$PSScriptRoot\quit-dialog.ps1" -PassThru
-        Start-Sleep -Seconds 6
-        & $click 600 60
-        Start-Sleep -Seconds 1
-        # Over the client's close button, which would open the dialog.
-        $null = [Win.Mouse]::SetCursorPos(1010, 10)
-        Start-Sleep -Seconds 1
-        $null = [Win.Mouse]::SetCursorPos(700, 500)
-        Start-Sleep -Seconds 3
-        & $click 512 360
-        Start-Sleep -Seconds 2
-        $front = 0
-        $null = [Win.Mouse]::GetWindowThreadProcessId([Win.Mouse]::GetForegroundWindow(), [ref] $front)
-        Write-Output "::notice title=front::$((Get-Process -Id $front).ProcessName), stand-in exited: $($client.HasExited)"
-    } elseif ($SignIn) {
+    if ($SignIn) {
         # There is no Riot client here, so the sign-in screen soon says that it failed.
         & $click 184 594
         Start-Sleep -Seconds 4
@@ -81,6 +61,5 @@ try {
         if ($app.ExitCode -ne 0) { throw "The app stopped while closing: $($app.ExitCode)" }
     }
 } finally {
-    if ($client -and -not $client.HasExited) { Stop-Process -Id $client.Id -Force }
     if (-not $app.HasExited) { Stop-Process -Id $app.Id -Force }
 }

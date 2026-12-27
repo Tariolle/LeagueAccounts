@@ -203,7 +203,7 @@
  "settings.hideAfterLogin": "Giriş yapınca gizle",
  "settings.hideAfterLoginHint": "Saatin yanındaki bildirim alanına taşınır.",
  "settings.switchOnQuit": "League'den çıkarken hesap değiştirmeyi öner",
- "settings.switchOnQuitHint": "League istemcisinin çıkış penceresinin altına “Hesap değiştir” ekler. Bu pencereyi kapatınca uygulama bildirim alanında çalışmaya devam eder.",
+ "settings.switchOnQuitHint": "Aşağıdaki düğme etkinleştirildiğinde League istemcisinin çıkış penceresine “Hesap değiştir” ekler. Bu pencereyi kapatınca uygulama bildirim alanında çalışmaya devam eder.",
  "settings.quickLogin": "Riot Client'ta hızlı giriş",
  "settings.quickLoginHint": "Hesaplarını Riot Client giriş ekranında gösterir: tek tık yeter. League Accounts bildirim alanında gizli kalır.",
  "quick.title": "Hesapların",

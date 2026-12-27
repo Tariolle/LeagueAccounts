@@ -84,7 +84,7 @@ fn dialog(mut v: ui.View<Msg>, s: State, index: u64, d: Dialog, size: ui.Size) {
         .PluginBroken => window(mut v, s, index, size, s.say("plugin.title"), 460.0, [("no", cancel, .Plain, .Cancel), ("yes", s.say("plugin.remove"), .Primary, .Submit)], |mut v| {
             warning(mut v, s, s.say("plugin.broken"), false)
         })
-        .PluginOffer { offer } => window(mut v, s, index, size, s.say("plugin.title"), 460.0, [("no", if offer { s.say("plugin.no") } else { cancel }, .Plain, .Cancel), ("yes", s.say("plugin.install"), .Primary, .Submit)], |mut v| {
+        .PluginOffer { offer } => window(mut v, s, index, size, s.say("plugin.title"), 460.0, [("no", if offer { s.say("plugin.no") } else { cancel }, .Plain, if offer { Msg.Decline } else { .Cancel }), ("yes", s.say("plugin.install"), .Primary, .Submit)], |mut v| {
             hint(mut v, "what", s.say("plugin.hint"))
             hint(mut v, "steps", s.say("plugin.steps"))
             warning(mut v, s, s.say("plugin.risk"), false)

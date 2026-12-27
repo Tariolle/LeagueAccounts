@@ -203,7 +203,7 @@
  "settings.hideAfterLogin": "Ocultar tras iniciar sesión",
  "settings.hideAfterLoginHint": "Pasa al área de notificación, junto al reloj.",
  "settings.switchOnQuit": "Ofrecer cambiar de cuenta al salir de League",
- "settings.switchOnQuitHint": "Añade «Cambiar de cuenta» bajo la ventana de salida del cliente de League. Al cerrar esta ventana, la aplicación sigue en el área de notificación.",
+ "settings.switchOnQuitHint": "Añade «Cambiar de cuenta» a la ventana de salida del cliente de League, una vez activado el botón de abajo. Al cerrar esta ventana, la aplicación sigue en el área de notificación.",
  "settings.quickLogin": "Inicio de sesión rápido en Riot Client",
  "settings.quickLoginHint": "Muestra tus cuentas en la pantalla de inicio de sesión de Riot Client: basta un clic. League Accounts sigue oculto en el área de notificación.",
  "quick.title": "Tus cuentas",
