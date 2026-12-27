@@ -49,25 +49,74 @@ pub fn button_status(core: Mutex<Core>) -> la.view.PluginStatus needs { Loader, 
         // Without its entry in the settings, as with a damaged file or a return to an older
         // version, our core loads a button that can't answer: it must still offer to be removed.
         .Own => if !own { .Broken } else if core_outdated() { .Outdated } else if !core_intact() || !core_compatible() { .Broken } else { .On }
-        .Pengu { .. } => if installed.is_some() && !own { .On } else { .Off }
+        .Pengu { folder } => if installed.is_some() && (!own || rose_plugins() == .Some(plugins_of(folder))) { .On } else { .Off }
         // Rose turns itself on only while it runs.
-        .Nothing => if installed.is_some() && !own && rose_plugins().is_some() { .On } else { .Off }
-        .Other => .Off
+        .Nothing => if installed.is_some() && rose_plugins().is_some() { .On } else { .Off }
+        // Our core waits for that tool to give the entry back. Until then the app shows its own panel.
+        .Other => if own && core_intact() && core_compatible() { .On } else { .Off }
     }
+}
+
+/// Rose replaces our core while it runs, so its plugins get the button too.
+fn place_in_rose(p: ClientPlugin) needs { Pc, Assets, std.sys.Fs } { if p.own && rose_plugins() is .Some(rose) { let _ = install_plugin(rose, p.token, false) } }
+
+fn remove_from_rose(p: ClientPlugin) -> bool needs { Pc, std.sys.Fs } { if p.own && rose_plugins() is .Some(rose) { remove_plugin(rose) } else { true } }
+
+/// Turns our core on for the next client. While another tool has the entry, this is for when it
+/// gives it back.
+fn wake_core(loader: str) -> bool needs { Loader, Pc, std.sys.Fs } {
+    let active = active_loader() catch { la.win.WinError { .. } => return false }
+    match active {
+        .Own => switch_core_on(loader)
+        .Other => if core_settings_free(loader) { switch_core_on(loader) } else { true }
+        _ => true
+    }
+}
+
+/// Reloads the open client, unless another tool started it: our button would not come with it.
+fn reload_for_button() -> bool needs { Loader, Pc, Http, std.sys.Fs } {
+    let active: Option<Active> = try active_loader()
+    active != .Some(.Other) && reload_league_interface()
+}
+
+/// Our core is the active one, or waits for another tool to give the entry back, but the settings
+/// say that another loader has the button, or none. Without our plugin, that core only
+/// shows its own welcome window. Moves the button back to it, or turns it off. Answers whether the
+/// button came back.
+fn reclaim_core(core: Mutex<Core>, wanted: bool) -> bool needs { Loader, Pc, Assets, Log, std.sys.Fs } {
+    let active: Option<Active> = try active_loader()
+    let waits = active == .Some(.Other) && core_present()
+    if active != .Some(.Own) && !waits { return false }
+    let before = installed_button(core)
+    if before is .Some(p) && (p.own || waits && rose_plugins() == .Some(p.plugins.clone())) { return false }
+    let folder = loader_folder()
+    if wanted && core_intact() && core_compatible() && before is .Some(p) {
+        let plugins = (try write_loader_folder(folder)).ok() ?? ""
+        if !plugins.is_empty() && install_plugin(plugins, p.token, true)
+            && (change_settings(core) { mut s => s.client_plugin = .Some(ClientPlugin { plugins: plugins.clone(), token: p.token.clone(), own: true }) }) {
+            if p.plugins != plugins { let _ = remove_plugin(p.plugins) }
+            return true
+        }
+    }
+    rest_core(folder)
+    false
 }
 
 /// At the app's start: the script follows its version, and the core works again.
 pub fn start_button(core: Mutex<Core>) needs { Hub, Loader, Pc, Assets, Log, std.sys.Fs, std.sys.Clock } {
     let wanted = button_wanted(core)
+    let reclaimed = reclaim_core(core, wanted)
     if !wanted { let _ = unload_button(core) } else if installed_button(core) is .Some(p) {
         if p.own { try { std.sys.Fs.make_dir_all(p.plugins)? } catch { std.sys.IoError { .. } => () } }
         let _ = install_plugin(p.plugins, p.token, p.own)
+        place_in_rose(p)
     }
     let status = button_status(core)
     if wanted && status == .On && own_loader(core) is .Some(loader) {
-        let was_on = core_is_on(loader)
-        if !switch_core_on(loader) { Log.record(.ClientButtonFailed, .None) }
-        else if !was_on {
+        let was_on = core_is_on(loader) && !reclaimed
+        let active: Option<Active> = try active_loader()
+        if !wake_core(loader) { Log.record(.ClientButtonFailed, .None) }
+        else if !was_on && active == .Some(.Own) {
             // An open client started without it.
             let clients = league_client_ids()
             let at = std.sys.Clock.now() / 1_000_000 + CATCH_UP_MS
@@ -83,6 +132,7 @@ fn unload_button(core: Mutex<Core>) -> bool needs { Loader, Pc, std.sys.Fs } {
     core.with { mut c => c.button_seen = 0; c.catch_up = .None }
     let .Some(p) = installed_button(core) else { return true }
     if !p.own { return remove_plugin(p.plugins) }
+    if !remove_from_rose(p) { return false }
     let .Some(loader) = own_loader(core) else { return true }
     rest_core(loader)
     !core_is_on(loader)
@@ -93,7 +143,8 @@ fn load_button(core: Mutex<Core>) -> bool needs { Loader, Pc, Assets, std.sys.Fs
     let .Some(p) = installed_button(core) else { return true }
     let ready = try { std.sys.Fs.make_dir_all(p.plugins)?; true } catch { std.sys.IoError { .. } => false }
     if !ready || !install_plugin(p.plugins, p.token, p.own) { return false }
-    if own_loader(core) is .Some(loader) { switch_core_on(loader) } else { true }
+    place_in_rose(p)
+    if own_loader(core) is .Some(loader) { wake_core(loader) } else { true }
 }
 
 /// After a change of the settings: loads the button or takes it out, also in an open client.
@@ -105,7 +156,7 @@ pub fn follow_settings(core: Mutex<Core>, before: bool) needs { Hub, Loader, Pc,
     if on && button_status(core) != .On { return }
     let done = if on { load_button(core) } else { unload_button(core) }
     Log.record(if !done { Event.ClientButtonFailed } else if on { .ClientButtonOn } else { .ClientButtonOff }, .None)
-    let change: Option<(bool, ButtonChange)> = if !done { .Some((on, NOT_DONE)) } else if reload_league_interface() { .Some((on, ButtonChange.Done { reloaded: true })) } else { .None }
+    let change: Option<(bool, ButtonChange)> = if !done { .Some((on, NOT_DONE)) } else if reload_for_button() { .Some((on, ButtonChange.Done { reloaded: true })) } else { .None }
     Hub.tell(.Button { status: button_status(core), change, offer: false })
 }
 
@@ -171,6 +222,10 @@ fn turn_on(core: Mutex<Core>, window: u64) -> ButtonChange needs { Loader, Pc, H
         }
         if done is .Some(allowed) { if !allowed { return .Refused } } else { return NOT_DONE }
         if !switch_core_on(loader_folder()) { return NOT_DONE }
+        if installed_button(core) is .Some(p) { place_in_rose(p) }
+    } else {
+        // Our core may become the active one again, and has no plugin left to load.
+        switch_core_off(loader_folder())
     }
     if !button_wanted(core) { let _ = unload_button(core) }
     .Done { reloaded: reload_league_interface() }
@@ -182,11 +237,15 @@ pub fn remove_button(core: Mutex<Core>, window: u64) needs { Hub, Loader, Pc, Ht
 }
 
 fn turn_off(core: Mutex<Core>, window: u64) -> ButtonChange needs { Loader, Pc, Http, Log, std.sys.Fs } fails { la.win.WinError } {
-    let own = active_loader()? == .Own || core_present()
+    let active = active_loader()?
+    // That tool may give the entry back when it closes. Without our core's file, League would then
+    // not start.
+    if active == .Other && core_present() { return .Failed { conflict: true, incompatible: false } }
+    let own = active == .Own || core_present()
     if own { if !Loader.elevate(window, BUTTON_OFF)? { return .Refused } }
     let installed = installed_button(core)
     if installed is .Some(p) {
-        if !remove_plugin(p.plugins) { return NOT_DONE }
+        if !remove_plugin(p.plugins) || !remove_from_rose(p) { return NOT_DONE }
         // Where an earlier test version kept it.
         if p.own { remove_if_empty(p.plugins) }
     }

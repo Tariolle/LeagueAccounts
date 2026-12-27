@@ -64,7 +64,8 @@ fn identify(entry: str, own: str) -> Active {
     if std.text.eq_ignore_ascii_case(text, activation(own).trim()) { return .Own }
     if text.len() < 8 || !std.text.ascii_lower_str(text).starts_with("rundll32") { return .Other }
     let parts = text.split("\"")
-    if parts.len() < 2 { return .Other }
+    // Other tools start a `core.dll` of theirs in this way too, and don't load Pengu Loader's plugins.
+    if parts.len() < 3 || parts[2].replace(" ", "") != ",#6000" { return .Other }
     let library = parts[1].clone()
     let (_, name) = split_path(library)
     if name == "core.dll" && library.contains("\\") || library.contains("/") && name == "core.dll" { .Pengu { folder: parent_of(library) } } else { .Other }
@@ -214,6 +215,9 @@ fn switch_core_on(loader: str) -> bool needs { Loader, Pc, std.sys.Fs } {
     } catch { std.sys.IoError { .. } => false }
     ready && Loader.set_setting(file, "loaderpath", .Some(loader.clone())) && Loader.set_setting(file, "disabled", .Some("0"))
 }
+
+/// Nobody else uses the core's settings: Rose writes its own path there while it runs.
+fn core_settings_free(loader: str) -> bool needs { Loader, Pc } { loads(loader) || Loader.setting(rose_settings(), "loaderpath").is_empty() }
 
 /// From now on, a client that starts is left alone. Never by emptying the loader's path: the core
 /// then tries to delete itself, and without its file the client would not start.
