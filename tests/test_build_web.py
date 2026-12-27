@@ -2,6 +2,8 @@
 import base64
 import importlib.util
 import multiprocessing
+import os
+import sys
 import tempfile
 import time
 import unittest
@@ -35,6 +37,20 @@ def worker(cache, results, start):
 
 
 class BuildIsolationTest(unittest.TestCase):
+    def test_explicit_tool_skips_mise(self):
+        build = load_build()
+        with patch.dict(os.environ, {"BLOOD_WEB_COMPILER": sys.executable}):
+            with patch.object(build, "find_mise_tool", side_effect=AssertionError("mise called")):
+                resolved = build.find_tool("BLOOD_WEB_COMPILER", "unused", "unused.exe")
+                self.assertTrue(Path(resolved).samefile(sys.executable))
+
+    def test_missing_explicit_tool_fails_clearly(self):
+        build = load_build()
+        with tempfile.TemporaryDirectory() as temp:
+            with patch.dict(os.environ, {"BLOOD_WEB_COMPILER": str(Path(temp) / "missing")}):
+                with self.assertRaisesRegex(SystemExit, "BLOOD_WEB_COMPILER"):
+                    build.find_tool("BLOOD_WEB_COMPILER", "unused", "unused.exe")
+
     def test_concurrent_cache_publication(self):
         with tempfile.TemporaryDirectory() as temp:
             cache = Path(temp) / "pkg"

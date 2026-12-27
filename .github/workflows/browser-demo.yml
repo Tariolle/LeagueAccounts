@@ -1,0 +1,75 @@
+name: Browser demo
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: browser-demo-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Install pinned Blood and WASM toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          tools="$RUNNER_TEMP/browser-demo-tools"
+          mkdir -p "$tools/blood" "$tools/wasi"
+          curl --fail --location --retry 3 https://github.com/anomalyco/blood/releases/download/v0.0.24/blood-0.0.24-linux-x86_64.tar.gz -o "$tools/blood.tar.gz"
+          echo "e17a873659d8efbc8b772a50fdfda5d4caa34918f03d69b7bbc519028aceda94  $tools/blood.tar.gz" | sha256sum --check -
+          tar -xzf "$tools/blood.tar.gz" -C "$tools/blood"
+          curl --fail --location --retry 3 https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-35/wasi-sdk-35.0-x86_64-linux.tar.gz -o "$tools/wasi.tar.gz"
+          echo "92848e3c1e3ba924d88489232ab916af7e7ff143ae9dd5f0e437ee0ba4e88d72  $tools/wasi.tar.gz" | sha256sum --check -
+          tar -xzf "$tools/wasi.tar.gz" --strip-components=1 -C "$tools/wasi"
+          "$tools/blood/blood" --version
+          "$tools/wasi/bin/clang" --version
+          "$tools/wasi/bin/wasm-ld" --version
+          {
+            echo "BLOOD_WEB_COMPILER=$tools/blood/blood"
+            echo "BLOOD_CC=$tools/wasi/bin/clang"
+            echo "BLOOD_WASM_LD=$tools/wasi/bin/wasm-ld"
+          } >> "$GITHUB_ENV"
+      - name: Fetch locked Blood packages
+        working-directory: app
+        run: '"$BLOOD_WEB_COMPILER" pkg fetch'
+      - name: Test build isolation
+        run: python3 -m unittest discover -s tests -p test_build_web.py
+      - name: Build and verify the browser demo
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 scripts/build-web.py --test
+          node --check web/site/app.js
+          node --test tests/web-demo.test.mjs
+      - name: Upload Pages artifact
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && github.repository == 'Tariolle/LeagueAccounts'
+        uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4
+        with:
+          path: target/web-demo
+
+  deploy:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && github.repository == 'Tariolle/LeagueAccounts'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy demo to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4

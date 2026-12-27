@@ -22,7 +22,8 @@ ROOT = Path(__file__).resolve().parent.parent
 APP = ROOT / "app"
 WEB = ROOT / "web"
 OUT = ROOT / "target" / "web-demo"
-UI_WEB_CACHE = Path(tempfile.gettempdir()) / "blood-ui-web-0.0.24"
+UI_WEB_COMMIT = "41b020de0f8213cccfbd1d538d937ca0eb4b9c1a"  # Blood v0.0.24, matching app/package.lock
+UI_WEB_CACHE = Path(tempfile.gettempdir()) / f"blood-ui-web-{UI_WEB_COMMIT}"
 
 UI_WEB_FILES = [
     "package.blood",
@@ -224,7 +225,7 @@ def ensure_ui_web() -> Path:
             (tmp_dir / "js").mkdir(parents=True)
             for rel in UI_WEB_FILES:
                 raw = subprocess.check_output(
-                    ["gh", "api", f"repos/anomalyco/blood/contents/pkg/ui/web/{rel}?ref=v0.0.24", "--jq", ".content"]
+                    ["gh", "api", f"repos/anomalyco/blood/contents/pkg/ui/web/{rel}?ref={UI_WEB_COMMIT}", "--jq", ".content"]
                 )
                 data = base64.b64decode(raw)
                 if not data:
@@ -845,6 +846,17 @@ def patch_ui_web_metrics(ui_dir: Path, ui_web_dir: Path) -> dict:
     return js_metrics
 
 
+def find_tool(variable: str, mise_tool: str, windows_exe: str) -> str:
+    """Use an explicitly provisioned executable, or the existing local mise setup."""
+    explicit = os.environ.get(variable)
+    if explicit:
+        resolved = shutil.which(explicit)
+        if not resolved:
+            sys.exit(f"{variable} does not name an executable: {explicit}")
+        return resolved
+    return find_mise_tool(mise_tool, windows_exe)
+
+
 def find_mise_tool(tool: str, exe: str) -> str:
     root = subprocess.check_output(["mise", "where", tool], text=True).strip()
     found = next(Path(root).rglob(exe), None)
@@ -865,7 +877,7 @@ def build(stage: Path, ui_web_dir: Path, *, run_tests: bool = False) -> None:
     members = ["la_web"]
     lock_text = (APP / "package.lock").read_text("utf-8")
     env = {**os.environ}
-    blood_exe = find_mise_tool("github:anomalyco/blood", "blood.exe")
+    blood_exe = find_tool("BLOOD_WEB_COMPILER", "github:anomalyco/blood", "blood.exe")
 
     for name in re.findall(r'LockedDep \{\s*name: "([^"]+)"', lock_text):
         if name in ("ui.app", "ui.desktop"):
@@ -877,6 +889,9 @@ def build(stage: Path, ui_web_dir: Path, *, run_tests: bool = False) -> None:
         src = Path(json.loads(info.stdout)["cache_path"])
         dst = stage / "pkg" / name
         shutil.copytree(src, dst, ignore=shutil.ignore_patterns("*_tests.blood", ".blood"))
+        # Blood caches can be read-only on Unix; only the private stage is patched.
+        for entry in [dst, *dst.rglob("*")]:
+            entry.chmod(entry.stat().st_mode | 0o200)
         desc = dst / "package.blood"
         desc.write_text(as_member(desc.read_text("utf-8")), "utf-8")
         members.append(f"pkg/{name}")
@@ -950,8 +965,8 @@ def build(stage: Path, ui_web_dir: Path, *, run_tests: bool = False) -> None:
         )
 
     # Compile to wasm32-unknown-unknown
-    env["BLOOD_CC"] = find_mise_tool("clang", "clang.exe")
-    env["BLOOD_WASM_LD"] = find_mise_tool("conda:lld", "wasm-ld.exe")
+    env["BLOOD_CC"] = find_tool("BLOOD_CC", "clang", "clang.exe")
+    env["BLOOD_WASM_LD"] = find_tool("BLOOD_WASM_LD", "conda:lld", "wasm-ld.exe")
     wasm_out = stage / "surface.wasm"
     print("Compiling la_web -> surface.wasm (wasm32-unknown-unknown)...")
     subprocess.run(
