@@ -39,6 +39,11 @@ Version 3 was written in Rust and TypeScript; its last commit is `f9a6178`.
 
 `app/assets/pengu/core.dll` loads that plugin. It is the signed library that Rose ships, made from Pengu Loader 1.1.6 and pinned by its SHA-256 in `app/src/pengu.blood`. Rose does not publish the source of its changes. The app copies it to `Program Files\LeagueAccounts Client Button` and registers it the way Pengu Loader does, in an elevated run of itself that does only this. When the client starts, the library reads `%LOCALAPPDATA%\Rose\config.ini`: the app sets `disabled=0` when it starts and `disabled=1` when it closes, without elevation. Never empty `loaderpath` there while the library is registered: it then tries to delete itself, and League cannot start without it. It works only with clients built on Chromium 108 (`libcef.dll`); after a client engine update, both the library and the expected version need a change. Never hide it from Riot or Vanguard.
 
+Only one tool at a time can start in place of the client's interface. The button follows whichever does:
+
+- Rose, or the user's own Pengu Loader (an entry that ends with `#6000`), loads the plugin from its own folder. Rose shares `config.ini` with our library, and its settings are left alone while it runs. When it closes it takes the entry away, also ours: the app then shows its panel over League's quit window until Rose runs again.
+- Any other tool keeps the entry. The app writes nothing in its folder and shows that same panel. Our library stays installed, because such a tool may put our entry back when it closes, and League cannot start when that entry names a missing file.
+
 ## The accounts inside the Riot Client
 
 With **Quick login in the Riot Client** on, `app/src/quick.blood` looks for a Riot Client on screen that waits for a login. It replaces that window with the one the app starts for every login (`app/src/riot_window.blood`) and runs `app/assets/quick_login.js` in it, which draws the list and answers which account was picked. The page gets names, ranks and random-looking ids, never the list's passwords: the one of the picked account goes into Riot's own form, as for the other logins. `wheel.js` is copied into that script too.
