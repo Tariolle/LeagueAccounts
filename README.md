@@ -25,6 +25,10 @@ One-click login, live ranks and ban countdowns, with passwords kept in Windows C
 - **Ban check & decay countdown:** see remaining ban time before launching, and track [Diamond+ decay](docs/rank-decay.md).
 - **Extras:** bulk add (`username--Name#TAG--password` or `username--password`), launch with Windows, keyboard shortcuts, import/export, automatic updates, 8 languages.
 
+## Browser demo
+
+The interactive browser demo uses sample accounts and simulated actions only. It never signs into a real account. See [browser demo build and hosting instructions](docs/browser-demo.md). Do not enter real credentials.
+
 ## Installation
 
 1. Download **`LeagueAccounts.exe`** from the [latest release](https://github.com/Tariolle/LeagueAccounts/releases/latest).
