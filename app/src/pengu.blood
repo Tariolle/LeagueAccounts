@@ -65,11 +65,20 @@ fn identify(entry: str, own: str) -> Active {
     if text.len() < 8 || !std.text.ascii_lower_str(text).starts_with("rundll32") { return .Other }
     let parts = text.split("\"")
     // Other tools start a `core.dll` of theirs in this way too, and don't load Pengu Loader's plugins.
-    if parts.len() < 3 || parts[2].replace(" ", "") != ",#6000" { return .Other }
+    if parts.len() != 3 || parts[2].replace(" ", "") != ",#6000" { return .Other }
     let library = parts[1].clone()
     let (_, name) = split_path(library)
     if name == "core.dll" && library.contains("\\") || library.contains("/") && name == "core.dll" { .Pengu { folder: parent_of(library) } } else { .Other }
 }
+
+/// The plugins folder beside the library that another tool's entry names. Nothing loads our plugin
+/// from there.
+fn other_tools_plugins() -> Option<str> needs { Loader, std.sys.Fs } {
+    let parts = ((try Loader.entry()).ok() ?? "").split("\"")
+    if parts.len() < 3 { .None } else { .Some(plugins_of(parent_of(parts[1]))) }
+}
+
+fn same_path(a: str, b: str) -> bool { std.text.eq_ignore_ascii_case(a, b) }
 
 /// Where the Pengu Loader in `folder` looks for plugins.
 fn plugins_of(folder: str) -> str needs { std.sys.Fs } {
@@ -198,10 +207,10 @@ fn loads(loader: str) -> bool needs { Loader, Pc } { std.text.eq_ignore_ascii_ca
 /// Whether the core loads `loader`'s plugins when the client starts.
 fn core_is_on(loader: str) -> bool needs { Loader, Pc } { loads(loader) && Loader.setting(rose_settings(), "disabled") == "0" }
 
-/// From now on, a client that starts loads the plugins of `loader`.
-fn switch_core_on(loader: str) -> bool needs { Loader, Pc, std.sys.Fs } {
+/// The core's settings file is there to be written.
+fn settings_ready() -> bool needs { Pc, std.sys.Fs } {
     let file = rose_settings()
-    let ready = try {
+    try {
         std.sys.Fs.make_dir_all(rose_folder())?
         if !there(file) {
             // Windows keeps a file's encoding, and any user name fits in this one.
@@ -213,7 +222,12 @@ fn switch_core_on(loader: str) -> bool needs { Loader, Pc, std.sys.Fs } {
         }
         true
     } catch { std.sys.IoError { .. } => false }
-    ready && Loader.set_setting(file, "loaderpath", .Some(loader.clone())) && Loader.set_setting(file, "disabled", .Some("0"))
+}
+
+/// From now on, a client that starts loads the plugins of `loader`.
+fn switch_core_on(loader: str) -> bool needs { Loader, Pc, std.sys.Fs } {
+    let file = rose_settings()
+    settings_ready() && Loader.set_setting(file, "loaderpath", .Some(loader.clone())) && Loader.set_setting(file, "disabled", .Some("0")) && core_is_on(loader)
 }
 
 /// Nobody else uses the core's settings: Rose writes its own path there while it runs.
@@ -224,10 +238,16 @@ fn core_settings_free(loader: str) -> bool needs { Loader, Pc } { loads(loader) 
 fn switch_core_off(loader: str) needs { Loader, Pc } { if loads(loader) { let _ = Loader.set_setting(rose_settings(), "disabled", .Some("1")) } }
 
 /// Leaves the core installed but off. It is first told where its plugins are when it doesn't know:
-/// without a path it would delete itself.
-fn rest_core(loader: str) needs { Loader, Pc, std.sys.Fs } {
-    if Loader.setting(rose_settings(), "loaderpath").is_empty() { let _ = switch_core_on(loader) }
+/// without a path it would delete itself. Answers whether it knows, and is off.
+fn rest_core(loader: str) -> bool needs { Loader, Pc, std.sys.Fs } {
+    let file = rose_settings()
+    if Loader.setting(file, "loaderpath").is_empty() {
+        if !settings_ready() { return false }
+        let _ = Loader.set_setting(file, "disabled", .Some("1"))
+        let _ = Loader.set_setting(file, "loaderpath", .Some(loader.clone()))
+    }
     switch_core_off(loader)
+    !Loader.setting(file, "loaderpath").is_empty() && !core_is_on(loader)
 }
 
 /// Takes our settings out again, once the core is removed.
@@ -266,6 +286,9 @@ fn install_core() needs { Loader, Assets, std.sys.Fs } fails { la.win.WinError, 
 /// The entry goes first: it must never name a file that is gone.
 fn uninstall_core() needs { Loader, std.sys.Fs } fails { la.win.WinError, std.sys.IoError } {
     let folder = Loader.own_folder()?
-    if identify(Loader.entry()?, folder) == .Own { Loader.clear_entry()? }
+    let found = identify(Loader.entry()?, folder)
+    // That tool may have come while Windows asked, and may give our entry back when it closes.
+    if found == .Other && there("$folder\\core.dll") { fail refused(folder) }
+    if found == .Own { Loader.clear_entry()? }
     for path in remove_core(folder)? { Loader.delete_at_restart(path) }
 }
