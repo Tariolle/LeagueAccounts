@@ -230,6 +230,12 @@ fn offered(plugin: la.view.PluginStatus, declined: bool) -> la.view.State {
     s
 }
 
+test "without animations the wheel turns at once" {
+    let state = la.view.State { still: true, now: 5 }
+    state.panel_act(.Turn { by: 2.0 })
+    assert !state.panel.moving()
+}
+
 test "the button in the client is proposed at the start until it is on or refused" {
     let s = offered(.Off, false)
     assert s.dialogs.len() == 1 && s.dialogs[0] is .PluginOffer { offer: true }

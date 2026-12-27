@@ -10,7 +10,7 @@ const NEW_SIZE: u64 = 14_680_064
 struct Demo { accounts: Vec<la.Account>, settings: la.Settings, startup: bool = false }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, la.win.User, la.win.Mem, la.win.Kernel, la.win.HttpApi } {
+    provide { std.sys.Host, la.win.User, la.win.Mem, la.win.Kernel, la.win.HttpApi, la.win.Gdi } {
         provide { la.Log.Null, la.Hub.Windows, la.Assets.Program, ui.WindowHost, ui.desktop.Host.Live, std.tasks.PoolTasks } {
             let folder = "${la.read_folders().lookup("LOCALAPPDATA") ?? ""}\\LeagueAccounts\\dev"
             try { std.sys.Fs.make_dir_all(folder)? } catch { std.sys.IoError { .. } => () }
@@ -120,7 +120,7 @@ fn answer(demo: Mutex<Demo>, move job: la.Job) needs { la.Hub, std.sys.Clock } {
         .Login { .. } => sign_in(demo)
         .EnableButton { .. } => la.Hub.tell(.Button { status: .On, change: .Some((true, .Done { reloaded: false })), offer: false })
         .RemoveButton { .. } => la.Hub.tell(.Button { status: .Off, change: .Some((false, .Done { reloaded: false })), offer: false })
-        .DeclineButton | .CatchUp | .RememberSignIn { .. } | .Opened => {}
+        .DeclineButton | .CatchUp | .WhoPlays | .RememberSignIn { .. } | .Opened => {}
     }
 }
 

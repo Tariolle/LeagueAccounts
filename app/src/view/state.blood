@@ -153,6 +153,9 @@ pub enum WindowAct { Minimize, Maximize, Close }
 /// What the program must do for the window, outside of it.
 @derive(Eq)
 pub enum Work {
+    /// Brings the main window back.
+    ShowApp
+    PanelLogin { key: la.AccountKey }
     Window { act: WindowAct }
     SavePrefs
     Refresh { force: bool }
@@ -236,6 +239,7 @@ pub enum Msg {
     /// The pointer came onto a message, or left it.
     HoldToast { id: u64, on: bool }
     CloseUpdate
+    Panel { act: PanelAct }
     CancelLogin
     CloseLogin
     RetryLogin
@@ -276,6 +280,7 @@ pub struct State {
     pub plugin: PluginStatus = .Off
     pub riot_found: bool = true
     pub login: Option<Login> = .None
+    pub panel: Panel = Panel {}
     pub toasts: Vec<Toast> = []
     pub toast_ids: u64 = 0
     pub update: UpdateView = UpdateView {}
@@ -852,6 +857,7 @@ pub fn State.update(mut s: State, move msg: Msg) {
             }
         }
         .CloseUpdate => { let _ = s.update_closed.insert(s.update.key()) }
+        .Panel { act } => s.panel_act(act)
         .CancelLogin => s.cancel_login()
         .CloseLogin => { s.login = .None }
         .KeepLocale => s.close_dialog()
@@ -884,8 +890,4 @@ pub fn UpdateView.key(u: UpdateView) -> str {
         _ => return ""
     }
     "$kind:${u.version}"
-}
-
-pub fn State.ban_text(s: State, ban: la.Ban) -> str {
-    if ban.until is .Some(until) { s.words.say_with("ban.stopped", [la.slot("date", s.words.date_time(until, s.zone)), la.slot("time", s.words.ban_left(until, s.now))]) } else { s.say("ban.stoppedPermanent") }
 }

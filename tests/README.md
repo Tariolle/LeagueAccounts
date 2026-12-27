@@ -10,7 +10,8 @@ plugin, in a page shaped like its quit dialog. `quick-login.test.mjs` does the s
 accounts on the Riot Client's sign-in screen.
 
 On GitHub, `.github/workflows/blood.yml` also opens the built app on Windows with made-up
-accounts (`tests/picture.ps1`) and keeps a picture of each with the run.
+accounts, and the switch panel under a stand-in for the League client's quit dialog
+(`tests/picture.ps1`), and keeps a picture of each with the run.
 
 None of this replaces the checks below with the installed clients. The endpoints used are
 described in the [extracted Riot API documentation](https://github.com/KebsCS/lcu-and-riotclient-api/blob/main/riotclient/data_info.json)

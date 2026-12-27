@@ -1,0 +1,399 @@
+/// "Switch account", drawn as the lower part of the League client's own "Quit?" dialog. One point
+/// is one pixel of the client at 1280x720.
+namespace la.view
+
+pub const PANEL_WIDTH: f32 = 354.0
+const PANEL_HEIGHT: f32 = 50.0
+const PANEL_ROW: f32 = 36.0
+/// The height of the wheel. Up to `PANEL_MANY` rows need none.
+const WHEEL: f32 = 184.0
+const PANEL_MANY: u64 = 6
+const WHEEL_RADIUS: f64 = 96.0
+const WHEEL_STEP: f64 = 3.141592653589793 / 7.5
+/// How far to drag to turn it by one row.
+const WHEEL_ROW: f64 = 38.0
+
+pub enum PanelFace {
+    Idle
+    List
+    Busy { key: la.AccountKey, text: str }
+    Done { key: la.AccountKey }
+    /// `retry`: the account to try again, after a failure that may pass.
+    Failed { text: str, retry: Option<la.AccountKey> }
+}
+
+@derive(Copy)
+struct Drag { y: f64, from: f64, last: f64, time: u64, speed: f64 = 0.0, moved: bool = false }
+
+pub struct Panel {
+    /// A League client is in front, or was a moment ago.
+    pub near: bool = false
+    pub dialog: Option<la.QuitDialog> = .None
+    /// Who is signed in to the client.
+    pub player: str = ""
+    pub face: PanelFace = PanelFace.Idle
+    /// Stays up wherever the focus is: a login started here is running, or its failure has not
+    /// been seen yet.
+    pub pinned: bool = false
+    /// When a success leaves. 0: not yet.
+    pub leaves_at: u64 = 0
+    /// Its pictures are ready.
+    pub ready: bool = false
+    pub art: Art = Art.new()
+    /// The row in the middle of the wheel, the one it turns to, and when it last moved.
+    turn: f64 = 0.0
+    target: f64 = 0.0
+    turned_at: u64 = 0
+    settle_at: u64 = 0
+    drag: Option<Drag> = .None
+}
+
+pub enum PanelAct {
+    Toggle
+    Pick { key: la.AccountKey }
+    Retry
+    OpenApp
+    Dismiss
+    Cancel
+    /// Turns the wheel by this many rows.
+    Turn { by: f64 }
+    Grab { y: f64, time: u64 }
+    Pull { y: f64, time: u64 }
+    Release { time: u64, key: Option<la.AccountKey> }
+}
+
+/// Every other login, best rank first.
+pub fn State.panel_accounts(s: State) -> Vec<la.Account> {
+    let out: Vec<la.Account> = []
+    for a in s.accounts { if !std.text.eq_ignore_ascii_case(a.account_id, s.panel.player) { out.push(a.clone()) } }
+    let mode = s.mode
+    out.sort_by { a, b =>
+        let (x, y) = (a.rank(mode), b.rank(mode))
+        let first = la.rank_sort_key(x.tier, x.division, x.lp).cmp(la.rank_sort_key(y.tier, y.division, y.lp))
+        if first == .Equal { std.text.lower(label(a)).cmp(std.text.lower(label(b))) } else { first }
+    }
+    out
+}
+
+/// The panel's height, in points.
+pub fn State.panel_height(s: State) -> f32 {
+    if !(s.panel.face is .List) { return PANEL_HEIGHT }
+    let count = s.panel_accounts().len()
+    PANEL_HEIGHT + (if count > PANEL_MANY { WHEEL } else { count.to_f32() * PANEL_ROW })
+}
+
+/// Whether the panel is to be seen. A login from the main window has its own screen.
+pub fn State.panel_shown(s: State) -> bool {
+    let elsewhere = if s.login is .Some(l) { l.ending.is_none() } else { false }
+    s.panel.ready && s.panel.dialog.is_some() && (s.panel.pinned || !elsewhere && !s.accounts.is_empty())
+}
+
+/// What the watch saw. While a login of the panel runs, the client may close and open again: the
+/// panel stays in place.
+pub fn Panel.follow(mut p: Panel, near: bool, dialog: Option<la.QuitDialog>) {
+    p.near = near
+    if p.pinned && p.dialog.is_some() { return }
+    p.dialog = dialog
+    if dialog.is_none() && p.face is .List { p.face = .Idle }
+}
+
+pub fn Panel.busy(p: Panel) -> bool { p.face is .Busy { .. } }
+
+fn Panel.away(mut p: Panel) { p.face = .Idle; p.pinned = false; p.leaves_at = 0 }
+
+pub fn State.panel_act(mut s: State, act: PanelAct) {
+    // Without animations the wheel is at once where it would turn to.
+    defer { if s.still { s.panel.turn = s.panel.target } }
+    match act {
+        .Toggle => {
+            s.panel.face = if s.panel.face is .List { .Idle } else { .List }
+            s.panel.turn = 0.0; s.panel.target = 0.0; s.panel.drag = .None
+        }
+        .Pick { key } => s.panel_login(key)
+        .Retry => if s.panel.face is .Failed { retry: .Some(key), .. } { s.panel_login(key.clone()) }
+        .OpenApp => { s.panel.away(); s.work.push(.ShowApp) }
+        .Dismiss => s.panel.away()
+        .Cancel => s.work.push(.CancelLogin)
+        .Turn { by } => s.panel.turn_to(if s.still { std.f64.round(s.panel.target + by) } else { s.panel.target + by }, s.now, if s.still { 0 } else { 140 })
+        .Grab { y, time } => { s.panel.drag = .Some(Drag { y, from: s.panel.target, last: y, time }) }
+        .Pull { y, time } => if s.panel.drag is .Some(held) {
+            let d = held
+            if !d.moved && std.f64.abs(y - d.y) < 5.0 { return }
+            d.moved = true
+            d.speed = (d.last - y) / std.num.max(time - d.time, 1).to_f64()
+            d.last = y
+            d.time = time
+            s.panel.drag = .Some(d)
+            s.panel.turn_to(d.from + (d.y - y) / WHEEL_ROW, s.now, 0)
+        }
+        .Release { time, key } => if s.panel.drag is .Some(held) {
+            let d = held
+            s.panel.drag = .None
+            // Letting go of the wheel is not picking the account under the pointer.
+            if !d.moved { if key is .Some(k) { s.panel_login(k.clone()) }; return }
+            // A flick keeps turning, unless the pointer had stopped before it was lifted.
+            let speed: f64 = if time - d.time < 60 { d.speed } else { 0.0 }
+            s.panel.turn_to(std.f64.round(s.panel.target + speed * 180.0 / WHEEL_ROW), s.now, 0)
+        }
+    }
+}
+
+fn Panel.turn_to(mut p: Panel, target: f64, now: u64, settle: u64) {
+    if p.turn == p.target { p.turned_at = now }
+    p.target = target
+    p.settle_at = if settle == 0 { 0 } else { now + settle }
+}
+
+/// The wheel is turning.
+pub fn Panel.moving(p: Panel) -> bool { p.face is .List && (p.turn != p.target || p.settle_at != 0) }
+
+/// Moves the wheel to where it is at this moment, and lets a finished login leave.
+pub fn Panel.tick(mut p: Panel, now: u64) {
+    if p.leaves_at != 0 && now >= p.leaves_at { p.away() }
+    if p.settle_at != 0 && now >= p.settle_at { p.settle_at = 0; if p.turn == p.target { p.turned_at = now }; p.target = std.f64.round(p.target) }
+    if p.turn == p.target { return }
+    let passed = std.num.min(now - std.num.min(p.turned_at, now), 50).to_f64()
+    p.turned_at = now
+    p.turn = p.turn + (p.target - p.turn) * (1.0 - std.f64.exp(0.0 - passed / 70.0))
+    if std.f64.abs(p.target - p.turn) < 0.002 { p.turn = p.target }
+}
+
+/// Picking an account here is the request to leave the open client.
+fn State.panel_login(mut s: State, key: la.AccountKey) {
+    if s.panel.busy() { return }
+    let .Some(a) = s.account(key) else { return }
+    s.panel.drag = .None
+    // Going on despite a ban takes a confirmation, which only the app asks for.
+    if s.settings.launch_game && a.ban is .Some(ban) && ban.active(s.now) { s.panel.face = .Failed { text: s.ban_text(ban), retry: .None }; return }
+    s.panel.face = .Busy { key: key.clone(), text: s.say("login.title") }
+    s.panel.pinned = true
+    s.panel.leaves_at = 0
+    s.work.push(.PanelLogin { key: key.clone() })
+}
+
+pub fn State.ban_text(s: State, ban: la.Ban) -> str {
+    if ban.until is .Some(until) { s.words.say_with("ban.stopped", [la.slot("date", s.words.date_time(until, s.zone)), la.slot("time", s.words.ban_left(until, s.now))]) } else { s.say("ban.stoppedPermanent") }
+}
+
+pub fn State.panel_step(mut s: State, step: Step) {
+    if step == .Focus || step == .Type || step == .Done { return }
+    if s.panel.face is .Busy { key, .. } { s.panel.face = .Busy { key: key.clone(), text: s.say(step_name(step)) } }
+}
+
+pub fn State.panel_update(mut s: State, percent: u64) {
+    if s.panel.face is .Busy { key, .. } { s.panel.face = .Busy { key: key.clone(), text: "${s.say("login.step.updating")} · $percent%" } }
+}
+
+const LEAVES_AFTER_MS: u64 = 2_500
+
+/// The end of a login of the panel: a success leaves by itself, a failure stays until it is closed.
+pub fn State.panel_end(mut s: State, code: str, ban: Option<la.Ban>, final_: bool) {
+    let .Busy { key, .. } = s.panel.face else { return }
+    let key = key.clone()
+    if code.is_empty() { s.panel.face = .Done { key }; s.panel.leaves_at = s.now + LEAVES_AFTER_MS; return }
+    if code == "login_cancelled" { s.panel.away(); return }
+    let text = if ban is .Some(b) { s.ban_text(b) } else if code == "league_running" { s.say("login.inGameTitle") } else { s.words.error(code) }
+    s.panel.face = .Failed { text, retry: if final_ || ban.is_some() { .None } else { .Some(key) } }
+}
+
+/// Prepares the panel's own pictures: windows don't share theirs.
+pub fn Art.load_panel(mut a: Art, mut w: ui.Window, mode: la.Mode, scale: f32) needs { la.Assets, ui.WindowHost } fails { la.Missing, image.Error } {
+    for tier in 0..la.UNRANKED + 1 {
+        let name = std.text.ascii_lower_str(la.TIERS[tier])
+        let mini = open(if mode == .Tft && tier != la.UNRANKED { "crests/$name-tft.png" } else { "crests/$name.png" })?
+        for size in [22u64, 26u64] { a.put_fit(mut w, "row/$size/$tier", mini, (size, size), scale)? }
+    }
+    for (file, size, ink) in [("warning", 12u64, 0xFF2345u32), ("check", 16u64, 0x67CDB0u32), ("control-close", 12u64, 0xA09B8Cu32)] {
+        let mask = fit(open("icons/$file.png")?, px(size, scale), px(size, scale))?
+        a.put(mut w, "panel/$file", tint(mask, ink), mask.w, mask.h)
+    }
+}
+
+fn panel_picture(mut v: ui.View<Msg>, s: State, key: str, name: str, size: f32) { v.image(key, ui.Size { w: size, h: size }, s.panel.art.find(name)) }
+
+fn act(what: PanelAct) -> Msg { .Panel { act: what.clone() } }
+
+/// Draws the panel's window.
+pub fn draw_panel(s: State, mut v: ui.View<Msg>) {
+    v.stack("panel", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(VOID)), clip_children: true }) }, |mut v| {
+        v.col("inside", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 2.0, top: 0.0, right: 2.0, bottom: 2.0 } }, |mut v| {
+            match s.panel.face {
+                .Busy { key, text } => {
+                    panel_status(mut v, s, key, text, .Some((s.say("common.cancel"), PanelAct.Cancel)))
+                }
+                .Done { key } => panel_status(mut v, s, key, s.say("login.success"), .None)
+                .Failed { text, retry } => panel_failure(mut v, s, text, retry.is_some())
+                _ => {
+                    v.row("top", ui.Box { w: .Fill, h: .Fixed { pt: 48.0 }, align: .Center, justify: .Center }, |mut v|
+                        button(mut v, s, "switch", s.say("panel.switch"), ButtonSpec { docked: true, size: 14.0, pad: 20.0 }, act(.Toggle)))
+                    if s.panel.face is .List { panel_list(mut v, s) }
+                }
+            }
+        })
+        panel_frame(mut v)
+        if s.panel.busy() { panel_progress(mut v, s) }
+    })
+}
+
+/// The dialog's frame goes on around the panel, open towards the dialog.
+fn panel_frame(mut v: ui.View<Msg>) {
+    let gold = v.style(ui.Style { bg: .Some(rgb(BRONZE)) })
+    v.row("sides", ui.Box { w: .Fill, h: .Fill }, |mut v| {
+        v.rect("left", ui.Box { w: .Fixed { pt: 2.0 }, h: .Fill, style: gold })
+        v.space()
+        v.rect("right", ui.Box { w: .Fixed { pt: 2.0 }, h: .Fill, style: gold })
+    })
+    v.col("foot", ui.Box { w: .Fill, h: .Fill }, |mut v| { v.space(); v.rect("line", ui.Box { w: .Fill, h: .Fixed { pt: 2.0 }, style: gold }) })
+}
+
+/// The line that runs along the bottom during a login.
+fn panel_progress(mut v: ui.View<Msg>, s: State) {
+    let whole = PANEL_WIDTH - 4.0
+    // Without animations the line stands in the middle.
+    let t = if s.still { 0.5 } else { (s.now % 1400).to_f64() / 1400.0 }
+    let eased = if t < 0.5 { 2.0 * t * t } else { 1.0 - 2.0 * (1.0 - t) * (1.0 - t) }
+    let x = (0.35 * (eased * 3.9 - 1.0)).to_f32() * whole
+    let (from, to): (f32, f32) = (std.num.max(x, 0.0), std.num.min(x + 0.35 * whole, whole))
+    if to <= from { return }
+    v.col("progress", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 2.0 + from, top: 0.0, right: 0.0, bottom: 2.0 } }, |mut v| {
+        v.space()
+        v.rect("part", ui.Box { w: .Fixed { pt: to - from }, h: .Fixed { pt: 2.0 }, style: v.style(ui.Style { bg: .Some(rgb(GOLD)) }) })
+    })
+}
+
+fn panel_link(mut v: ui.View<Msg>, key: str, text: str, move msg: Msg) {
+    let id = v.scope_id().child(key)
+    let over = v.hover_within(id)
+    v.stack(key, ui.Box { w: .Hug, h: .Fixed { pt: 24.0 } }, |mut v| {
+        v.col("middle", ui.Box { w: .Hug, h: .Fill, justify: .Center }, |mut v| line(mut v, "text", text, 12.0, STRONG, rgb(if over { CREAM } else { TAN })))
+        hit(mut v, text, move msg)
+    })
+}
+
+fn panel_status(mut v: ui.View<Msg>, s: State, key: la.AccountKey, text: str, link: Option<(str, PanelAct)>) {
+    let .Some(a) = s.account(key) else { return }
+    let room: f32 = PANEL_WIDTH - 4.0 - 28.0 - 26.0 - 20.0
+    let end: f32 = if link is .Some((name, _)) { v.measure_text(name, ui.Font.sized(12.0, STRONG)) } else { 16.0 }
+    v.row("status", ui.Box { w: .Fill, h: .Fixed { pt: 48.0 }, align: .Center, gap: 10.0, pad: ui.Insets.xy(14.0, 0.0) }, |mut v| {
+        panel_picture(mut v, s, "crest", "row/26/${std.num.min(a.rank(s.mode).index(), la.UNRANKED)}", 26.0)
+        v.col("who", ui.Box { w: .Fill, h: .Hug, gap: 3.0 }, |mut v| {
+            line(mut v, "name", fitted(mut v, label(a), 13.0, STRONG, room - end), 13.0, STRONG, rgb(CREAM))
+            line(mut v, "text", fitted(mut v, text, 11.0, BODY, room - end), 11.0, BODY, rgb(MUTED))
+        })
+        if link is .Some((name, what)) { panel_link(mut v, "link", name, act(what.clone())) } else { panel_picture(mut v, s, "check", "panel/check", 16.0) }
+    })
+}
+
+fn panel_failure(mut v: ui.View<Msg>, s: State, text: str, retry: bool) {
+    v.row("status", ui.Box { w: .Fill, h: .Fixed { pt: 48.0 }, align: .Center, gap: 10.0, pad: ui.Insets.xy(14.0, 0.0) }, |mut v| {
+        prose(mut v, "message", text, 11.0, rgb(MUTED))
+        panel_link(mut v, "link", if retry { s.say("load.retry") } else { "League Accounts" }, act(if retry { .Retry } else { .OpenApp }))
+        v.stack("close", ui.Box.fixed(12.0, 24.0), |mut v| {
+            v.col("art", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }, |mut v| panel_picture(mut v, s, "cross", "panel/control-close", 12.0))
+            hit(mut v, s.say("common.close"), act(.Dismiss))
+        })
+    })
+}
+
+/// One account's line. `size` and `alpha` shrink and fade it on the wheel.
+fn panel_row(mut v: ui.View<Msg>, s: State, a: la.Account, lit: bool, size: f32, alpha: f32) {
+    let rank = a.rank(s.mode)
+    let division = if la.is_apex(rank.index()) || rank.index() >= la.UNRANKED { "" } else { rank.division.clone() }
+    let standing = if rank.index() == la.TIER_ERROR { s.say("rank.error") } else { "${s.words.tier(la.TIERS[rank.index()])} $division".trim().clone() }
+    let banned = if a.ban is .Some(b) { b.active(s.now) } else { false }
+    let used = v.measure_text(standing, ui.Font.sized(12.0 * size, BODY)) + (22.0 + 10.0 + 10.0 + (if banned { 22.0 } else { 0.0 })) * size + 32.0
+    v.row("row", ui.Box { w: .Fill, h: .Fixed { pt: PANEL_ROW }, align: .Center, gap: 10.0 * size, pad: ui.Insets.xy(16.0, 0.0), style: v.style(ui.Style { opacity: alpha }) }, |mut v| {
+        panel_picture(mut v, s, "crest", "row/22/${std.num.min(rank.index(), la.UNRANKED)}", 22.0 * size)
+        line(mut v, "name", fitted(mut v, label(a), 13.0 * size, BODY, PANEL_WIDTH - 4.0 - used), 13.0 * size, BODY, rgb(if lit { CREAM } else { TAN }))
+        v.space()
+        if banned { panel_picture(mut v, s, "ban", "panel/warning", 12.0 * size) }
+        line(mut v, "rank", standing, 12.0 * size, BODY, rgb(MUTED))
+    })
+}
+
+fn panel_list(mut v: ui.View<Msg>, s: State) {
+    let accounts = s.panel_accounts()
+    if accounts.len() > PANEL_MANY { panel_wheel(mut v, s, accounts); return }
+    for a in accounts {
+        let name = "account-${a.key().credential()}"
+        let lit = v.hover_within(v.scope_id().child(name))
+        v.stack(name, ui.Box { w: .Fill, h: .Fixed { pt: PANEL_ROW } }, |mut v| {
+            if lit { v.rect("light", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(0x191F25)) }) }) }
+            v.rect("line", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(rgb(SLATE)) }) })
+            panel_row(mut v, s, a, lit, 1.0, 1.0)
+            hit(mut v, label(a), act(.Pick { key: a.key() }))
+        })
+    }
+}
+
+/// Rows between this one and the middle, by the shorter way around.
+fn row_offset(index: u64, count: u64, turn: f64) -> f64 {
+    let whole = count.to_f64()
+    let part = index.to_f64() - turn
+    let off = part - std.f64.floor(part / whole) * whole
+    if off > whole / 2.0 { off - whole } else { off }
+}
+
+/// Where a row that far from the middle is drawn: its height, size and strength.
+fn row_pose(offset: f64) -> (f64, f64, f64) {
+    let angle = offset * WHEEL_STEP
+    let facing = std.f64.cos(angle)
+    // Farther back on the wheel, so smaller.
+    let far = 600.0 / (600.0 + WHEEL_RADIUS * (1.0 - facing))
+    let y = WHEEL_RADIUS * std.f64.sin(angle) * far
+    // A row turned away looks flat. Letters can't be flattened, so they shrink and fade instead.
+    let size = far * (0.7 + 0.3 * std.num.max(facing, 0.0))
+    let edge = std.num.clamp((WHEEL.to_f64() / 2.0 - std.f64.abs(y)) / (WHEEL.to_f64() * 0.22), 0.0, 1.0)
+    (y, size, std.num.max(1.0 - 0.25 * std.f64.abs(offset), 0.0) * std.num.max(facing, 0.0) * edge)
+}
+
+/// The account at this height of the wheel.
+fn row_at(accounts: [la.Account], turn: f64, y: f64) -> Option<la.AccountKey> {
+    let best: Option<la.AccountKey> = .None
+    let closest = 1000.0
+    for i in 0..accounts.len() {
+        let offset = row_offset(i, accounts.len(), turn)
+        if std.f64.abs(offset) >= 3.5 { continue }
+        let (at, _, _) = row_pose(offset)
+        let far = std.f64.abs(at - y)
+        if far < closest { closest = far; best = .Some(accounts[i].key()) }
+    }
+    best
+}
+
+fn across(from: u32, to: u32) -> ui.Gradient { ui.Gradient { from: rgb(from), to: rgb(to), vertical: false } }
+
+/// The accounts on a wheel that turns without end.
+fn panel_wheel(mut v: ui.View<Msg>, s: State, accounts: [la.Account]) {
+    let turn = s.panel.turn
+    let middle = WHEEL / 2.0
+    v.stack("wheel", ui.Box { w: .Fill, h: .Fixed { pt: WHEEL }, style: v.style(ui.Style { clip_children: true }) }, |mut v| {
+        v.col("band-place", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 0.0, top: middle - 18.0, right: 0.0, bottom: 0.0 } }, |mut v| {
+            v.stack("band", ui.Box { w: .Fill, h: .Fixed { pt: 34.0 } }, |mut v| {
+                v.row("glow", ui.Box.fill(), |mut v| {
+                    v.rect("rise", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { gradient: .Some(across(VOID, 0x191E1E)) }) })
+                    v.rect("fall", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { gradient: .Some(across(0x191E1E, VOID)) }) })
+                })
+                v.col("lines", ui.Box.fill(), |mut v| { rule(mut v, "over", rgb(BRONZE)); v.space(); rule(mut v, "under", rgb(BRONZE)) })
+            })
+        })
+        for i in 0..accounts.len() {
+            let offset = row_offset(i, accounts.len(), turn)
+            if std.f64.abs(offset) >= 3.5 { continue }
+            let (y, size, alpha) = row_pose(offset)
+            if alpha <= 0.0 { continue }
+            v.col("place-$i", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 } }, |mut v| {
+                v.spacer("above", .Fixed { pt: 1.0 }, .Fixed { pt: std.num.max(middle - 18.0 + y.to_f32(), 0.0) })
+                panel_row(mut v, s, accounts[i], false, size.to_f32(), alpha.to_f32())
+            })
+        }
+        v.col("touch", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }, |mut v| v.space())
+        v.on_input({ move e => match e.kind {
+            .Wheel { dy, precise, .. } => .Send(act(.Turn { by: if precise { std.num.clamp(dy.to_f64() / 100.0, -1.0, 1.0) } else if dy > 0.0 { 1.0 } else { -1.0 } }))
+            .Down { button: .Left, .. } => .Send(act(.Grab { y: e.y.to_f64(), time: e.time_ns / 1_000_000 }))
+            .Move => if s.panel.drag.is_some() { .Send(act(.Pull { y: e.y.to_f64(), time: e.time_ns / 1_000_000 })) } else { .Pass }
+            .Up { .. } | .Cancel => .Send(act(.Release { time: e.time_ns / 1_000_000, key: row_at(accounts, turn, e.y.to_f64() - middle.to_f64()) }))
+            _ => .Pass
+        } })
+    })
+}

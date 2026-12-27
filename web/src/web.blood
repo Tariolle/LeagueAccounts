@@ -265,7 +265,8 @@ fn run_work(mut m: DemoModel, move work: la.view.Work) {
             .Maximize => m.state.maximized = !m.state.maximized
             .Minimize | .Close => m.state.toast(.Info, "Browser demo", "Window controls are simulated here.")
         }
-        .HideWindow | .SavePrefs | .RetryLoad => {}
+        // The demo has no League client, so the panel that joins its quit window never shows.
+        .HideWindow | .SavePrefs | .RetryLoad | .ShowApp | .PanelLogin { .. } => {}
         .Refresh { .. } => {
             let keys: Vec<la.AccountKey> = []
             for a in m.state.accounts { keys.push(a.key()) }
