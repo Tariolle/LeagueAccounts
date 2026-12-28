@@ -32,6 +32,18 @@ pub struct ImportLine {
     pub password: str
 }
 
+/// `Name#TAG`, whose tag has the 3 to 5 letters or digits that Riot allows, in any alphabet.
+fn is_riot_id(text: str) -> bool {
+    let parts = text.split("#")
+    if parts.len() != 2 || parts[0].trim().is_empty() { return false }
+    let size: u64 = 0
+    for c in parts[1].trim().chars() {
+        if c < 128 && !std.text.is_ascii_alnum(c.to_u8()) { return false }
+        size += 1
+    }
+    size >= 3 && size <= 5
+}
+
 /// Splits `account--password` or `account--Name#TAG--password`.
 ///
 /// The separator is the literal `--`, not a run of dashes, so a password that starts with one dash
@@ -39,15 +51,16 @@ pub struct ImportLine {
 /// starts with `--` fails to import instead of silently losing its dashes. Keep it that way:
 /// trimming dashes is how a password gets corrupted without anyone noticing.
 ///
-/// The middle field must look like a Riot ID. Otherwise `user--pa--ss`, or a line in the old `---`
-/// form, would import another account with a cut password.
+/// The middle field must be a whole Riot ID. Otherwise `user--pa--ss`, `user--pa#--ss`, or a line in
+/// the old `---` form, would import another account with a cut password. A password that holds a
+/// whole one before `--` can't be told from a name.
 pub fn parse_account_line(line: str) -> Option<ImportLine> {
     let parts = line.split("--")
     let (id, name, password) = match parts.len() {
         2 => (parts[0].trim(), "", parts[1].trim())
         3 => {
             let middle = parts[1].trim()
-            if !middle.contains("#") || middle.starts_with("-") { return .None }
+            if middle.starts_with("-") || !is_riot_id(middle) { return .None }
             (parts[0].trim(), middle, parts[2].trim())
         }
         _ => return .None

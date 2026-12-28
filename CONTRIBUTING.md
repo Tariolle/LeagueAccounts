@@ -100,7 +100,9 @@ commits, which matches how this repository already works.
 | `./scripts/build.ps1 -Test` | The app, against simulated services, files and Riot clients |
 | `npm ci; npm test` | The scripts that run inside the Riot Client and the League client. Needs Node 22 and Chrome |
 
-The browser demo is described in [docs/browser-demo.md](docs/browser-demo.md). GitHub also opens the built app with made-up accounts (`.github/workflows/blood.yml`). See [tests/README.md](tests/README.md) for the checks to make by hand.
+The browser demo is described in [docs/browser-demo.md](docs/browser-demo.md). A test tagged `generated` draws its input (`mut t: std.Tape`), and the build runs it on 2,000 inputs. When it fails, Blood prints the smallest input it found and a `blood test --replay` command for it.
+
+GitHub also opens the built app with made-up accounts (`.github/workflows/blood.yml`). See [tests/README.md](tests/README.md) for the checks to make by hand.
 
 ## Client assets
 

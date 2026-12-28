@@ -33,6 +33,10 @@ function Invoke-Step([string] $name, [scriptblock] $command) {
     if ($failed) { throw "Failed: $name" }
 }
 
+# Blood builds for processors with AVX2 unless told otherwise, and the program then doesn't start on
+# any other. This is every 64-bit processor.
+$env:BLOOD_CPU = 'x86-64'
+
 if (Test-Path $Work) { Remove-Item $Work -Recurse -Force }
 $null = New-Item $Work -ItemType Directory
 Push-Location "$root/app"
@@ -44,5 +48,9 @@ try {
     Invoke-Step 'build' { blood build $entry -o $Out }
     Invoke-Step 'pack tool' { blood build la.tools.pack.main -o "$Work/pack.exe" }
     Invoke-Step 'pack' { & "$Work/pack.exe" $Out "$root/app/assets" "$root/app/icon.ico" }
-    if ($Test) { Invoke-Step 'tests' { blood test la } }
+    if ($Test) {
+        Invoke-Step 'tests' { blood test la }
+        # The tests that draw their input run on 8 inputs above, and on many more here.
+        Invoke-Step 'generated tests' { blood test la --tag generated --fuzz 2000 }
+    }
 } finally { Pop-Location }
