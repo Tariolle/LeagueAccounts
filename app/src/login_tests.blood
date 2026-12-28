@@ -358,7 +358,7 @@ layer Computer(move start: World): Pc, Http, Attempt, Lab {
     fn free_port() -> Option<u64> { .Some(5003) }
     fn hide(_programs: Vec<u32>) { Shared.with_mutex(state) { mut w => w.asked.push("hide") } }
     fn shown(programs: Vec<u32>) -> la.win.Shown { Shared.with_mutex(state) { mut w => w.shown(programs) } }
-    fn type_login(_service: str, name: str, password: str) -> bool { Shared.with_mutex(state) { mut w => w.asked.push("type $name"); password == w.good_password } }
+    fn type_login(_service: str, name: str, password: Password) -> bool { Shared.with_mutex(state) { mut w => w.asked.push("type $name"); password.reveal() == w.good_password } }
     fn unlock(_path: str) -> bool { false }
     fn lock(_path: str) { () }
     fn page_open(_port: u64, _path: str) -> la.win.PageLine fails { la.win.HttpFault } { la.win.PageLine { session: 0, connection: 0, request: 0, socket: 1 } }
@@ -402,7 +402,7 @@ fn set_up_files() needs { std.sys.Fs } {
     put("C:\\Riot Games\\League of Legends\\lockfile", "LeagueClient:20:5002:local:https")
 }
 
-fn as_player() -> LoginOptions { LoginOptions { name: "Player", password: "dummy-password", game: .Some(.League) } }
+fn as_player() -> LoginOptions { LoginOptions { name: "Player", password: Password.of("dummy-password"), game: .Some(.League) } }
 
 /// Signs in on this computer. Answers how it ended, and the computer afterwards.
 fn attempt(w: World, o: LoginOptions) -> (Result<LoginOutcome, LoginError>, World) {
@@ -705,7 +705,7 @@ test "TFT goes straight to a fresh Riot Client when the old one starts nothing a
 test "the previous window is typed into only with the right method" {
     for (password, ends) in [("dummy-password", true), ("wrong", false)] {
         provide { std.sys.MemFs, Computer(World {}) } {
-            let done = try { type_login("player", password)?; true } catch { Stopped { why } => { assert why == .TypingFailed; false } }
+            let done = try { type_login("player", Password.of(password))?; true } catch { Stopped { why } => { assert why == .TypingFailed; false } }
             assert done == ends
             assert Lab.look().asked == ["type player"]
         }

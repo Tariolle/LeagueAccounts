@@ -15,10 +15,10 @@ pub fn main() -> u8 {
         provide { la.Vault.Windows, la.Http.Windows, la.Log.Null } {
             let name = "euw:la-probe-account"
             let kept = try {
-                la.set_password(name, "pässword 1")?
+                la.set_password(name, la.Password.of("pässword 1"))?
                 let back = la.load_password(name)?
                 la.delete_password(name)?
-                back == .Some("pässword 1") && la.load_password(name)?.is_none()
+                back == .Some(la.Password.of("pässword 1")) && la.load_password(name)?.is_none()
             } catch { la.Fault { .. } => false }
             say("credentials $kept")
             for url in std.os.args() { show_answer(url) }

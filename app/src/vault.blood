@@ -9,22 +9,22 @@ pub const SERVICE: str = "LeagueAccounts"
 
 pub shareable service Vault {
     fn read(target: str) -> Option<Secret> fails { Fault };
-    fn write(target: str, username: str, password: str) fails { Fault };
+    fn write(target: str, username: str, password: Password) fails { Fault };
     /// Deleting an entry that isn't there is fine.
     fn delete(target: str) fails { Fault };
 }
 
 /// One stored entry.
 @derive(Eq)
-pub struct Secret { pub username: str, pub password: str }
+pub struct Secret { pub username: str, pub password: Password }
 
 pub layer Vault.Windows: Vault needs { la.win.Mem, la.win.CredApi } {
     fn read(target: str) -> Option<Secret> fails { Fault } {
         let found = la.win.cred_read(target) catch { la.win.WinError { .. } => fail Fault.of(.CredentialStore) }
-        if found is .Some(c) { .Some(Secret { username: c.username.clone(), password: c.password.clone() }) } else { .None }
+        if found is .Some(c) { .Some(Secret { username: c.username.clone(), password: Password.of(c.password) }) } else { .None }
     }
-    fn write(target: str, username: str, password: str) fails { Fault } {
-        la.win.cred_write(target, username, password) catch { la.win.WinError { .. } => fail Fault.of(.CredentialStore) }
+    fn write(target: str, username: str, password: Password) fails { Fault } {
+        la.win.cred_write(target, username, password.reveal()) catch { la.win.WinError { .. } => fail Fault.of(.CredentialStore) }
     }
     fn delete(target: str) fails { Fault } {
         la.win.cred_delete(target) catch { la.win.WinError { .. } => fail Fault.of(.CredentialStore) }
@@ -36,17 +36,17 @@ pub fn AccountKey.credential(k: AccountKey) -> str { "${k.server}:${k.account_id
 
 priv fn target_of(username: str) -> str { "$username@$SERVICE" }
 
-pub fn get_password(username: str) -> Option<str> needs { Vault, Log } fails { Fault } {
+pub fn get_password(username: str) -> Option<Password> needs { Vault, Log } fails { Fault } {
     let found = Vault.read(target_of(username)) catch { e => { Log.record(.CredentialReadFailed, .CredentialStore); fail e } }
     if found is .Some(secret) { .Some(secret.password.clone()) } else { .None }
 }
 
-pub fn set_password(username: str, password: str) needs { Vault, Log } fails { Fault } {
+pub fn set_password(username: str, password: Password) needs { Vault, Log } fails { Fault } {
     Vault.write(target_of(username), username, password) catch { e => { Log.record(.CredentialWriteFailed, .CredentialStore); fail e } }
 }
 
 /// The old entry shared by every account: its stored username says whose it is.
-priv fn legacy_password(username: str) -> Option<str> needs { Vault } fails { Fault } {
+priv fn legacy_password(username: str) -> Option<Password> needs { Vault } fails { Fault } {
     if Vault.read(SERVICE)? is .Some(secret) && secret.username == username { return .Some(secret.password.clone()) }
     .None
 }
@@ -57,7 +57,7 @@ priv fn delete_legacy(username: str) needs { Vault } fails { Fault } {
 
 /// Loads an account's password, moving an old shared entry to the account's own target if needed.
 /// Only for loading the accounts file, never inside a change or its rollback.
-pub fn load_password(username: str) -> Option<str> needs { Vault, Log } fails { Fault } {
+pub fn load_password(username: str) -> Option<Password> needs { Vault, Log } fails { Fault } {
     if get_password(username)? is .Some(password) {
         // The account's own entry always wins, so a matching old copy is stale.
         delete_legacy(username) catch { _e => Log.record(.CredentialDeleteFailed, .CredentialStore) }
@@ -92,7 +92,7 @@ priv fn delete_both(username: str) needs { Vault } fails { Fault } {
 }
 
 /// Everything stored for an account before a change, to undo it.
-pub struct PasswordSnapshot { primary: Option<str>, legacy: Option<str> }
+pub struct PasswordSnapshot { primary: Option<Password>, legacy: Option<Password> }
 
 pub fn PasswordSnapshot.take(username: str) -> PasswordSnapshot needs { Vault, Log } fails { Fault } {
     let primary = get_password(username)?

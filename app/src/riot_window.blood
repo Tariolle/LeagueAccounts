@@ -217,7 +217,7 @@ fn check_form(code: str) needs { Log } fails { Stopped } {
 }
 
 /// Signs in on Riot's login form.
-fn RiotWindow.sign_in(mut w: RiotWindow, name: str, password: str) needs { Attempt, Pc, Http, Log, Assets, std.sys.Fs } fails { Stopped } {
+fn RiotWindow.sign_in(mut w: RiotWindow, name: str, password: Password) needs { Attempt, Pc, Http, Log, Assets, std.sys.Fs } fails { Stopped } {
     if password.is_empty() { fail stop(.AuthRejected) }
     go_on()?
     Attempt.step(.SignIn)
@@ -240,7 +240,7 @@ fn RiotWindow.take_over(mut w: RiotWindow, name: str) -> bool needs { Attempt, P
 
 /// Sends the login with the form of the window this app started. `stay`: the account was picked
 /// in that window, so it stays on screen.
-fn RiotWindow.submit(mut w: RiotWindow, name: str, password: str, stay: bool) needs { Attempt, Pc, Http, Log, std.sys.Fs } fails { Stopped } {
+fn RiotWindow.submit(mut w: RiotWindow, name: str, password: Password, stay: bool) needs { Attempt, Pc, Http, Log, std.sys.Fs } fails { Stopped } {
     let .Some((_, port)) = w.usual else { fail stop(.RendererFailed) }
     let started = Attempt.clock()
     while !(w.run_script("globalThis.__leagueAccountsLogin.ready()", .RendererFormCheck)? is .Bool { value: true }) {
@@ -251,7 +251,7 @@ fn RiotWindow.submit(mut w: RiotWindow, name: str, password: str, stay: bool) ne
     if Attempt.clock() - w.opened < SETTLED_MS { pause(1500)? }
     let .Some(now) = riot_api() else { fail stop(.RendererFailed) }
     if now.port != port || now.session() != .SignedOut { fail stop(.AccountMismatch) }
-    let filled = w.run_script("globalThis.__leagueAccountsLogin.fill(${std.json.encode(name)},${std.json.encode(password)},$stay)", .RendererFill)?
+    let filled = w.run_script("globalThis.__leagueAccountsLogin.fill(${std.json.encode(name)},${std.json.encode(password.reveal().to_owned())},$stay)", .RendererFill)?
     if !(filled is .Bool { value: true }) { fail broken(fill_failure(filled.as_str() ?? "")) }
     if !(w.run_script("globalThis.__leagueAccountsLogin.submit()", .RendererSubmit)? is .Bool { value: true }) { fail broken(.RendererSubmit) }
     w.wait_for_answer(name, port)?

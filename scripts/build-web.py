@@ -358,11 +358,11 @@ pub struct QuitDialog { pub at: la.win.Rect, pub scale: f64 }
 
 pub fn AccountKey.credential(k: AccountKey) -> str { "${k.server}:${k.account_id}" }
 
-pub fn new_account(id: str, name: str, server: str, password: str, description: str, locale: str, skip_profile: bool) -> Option<Account> {
+pub fn new_account(id: str, name: str, server: str, password: Password, description: str, locale: str, skip_profile: bool) -> Option<Account> {
     let code = region_from_display(server)?
     .Some(Account {
         account_id: id.trim().clone(), name: name.trim().clone(), server: code, region_display: server.clone()
-        password: password.trim().clone(), description: description.trim().clone(), locale: normalize_locale(locale)
+        password: password.clone(), description: description.trim().clone(), locale: normalize_locale(locale)
         skip_profile_update: skip_profile, tier: "Unranked", reached_last_season: "N/A", finished_last_season: "N/A"
     })
 }

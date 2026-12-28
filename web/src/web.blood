@@ -281,7 +281,7 @@ fn run_work(mut m: DemoModel, move work: la.view.Work) {
         .Add => {
             match la.new_account(
                 m.state.form.account_id, m.state.form.name, m.state.form.server,
-                m.state.form.password, m.state.form.description, m.state.form.locale,
+                la.Password.of(m.state.form.password.trim()), m.state.form.description, m.state.form.locale,
                 m.state.form.skip_profile,
             ) {
                 .Some(account) => {
@@ -346,7 +346,7 @@ fn run_work(mut m: DemoModel, move work: la.view.Work) {
                     locale: la.normalize_locale(m.state.form.locale)
                     skip_profile_update: m.state.form.skip_profile, ..m.state.accounts[i].clone()
                 }
-                let password = m.state.form.password.trim().clone()
+                let password = la.Password.of(m.state.form.password.trim())
                 if !password.is_empty() { next.password = password }
                 if renamed { next.level = ""; next.tier = "Unranked"; next.division = ""; next.lp = ""; next.reached_last_season = "N/A" }
                 m.state.accounts[i] = next
@@ -360,7 +360,7 @@ fn run_work(mut m: DemoModel, move work: la.view.Work) {
             if !m.state.still {
                 let shown = m.state.cards()
                 for i in 0..shown.len() {
-                    if shown[i].key() == key { m.state.departing.push((shown[i].to_file(), i, m.state.now + 200)); break }
+                    if shown[i].key() == key { m.state.departing.push((shown[i].without_password(), i, m.state.now + 200)); break }
                 }
             }
             let kept: Vec<la.Account> = []
@@ -741,13 +741,13 @@ pub fn read_surface_surfaces(handle: u64, mut out: [ui.web.SurfaceWire]) -> u32 
 test "browser SaveEdit replaces a nonblank password and preserves it on blank edit" {
     let m = init_model(980.0, true)
     let key = m.state.accounts[0].key()
-    m.state.accounts[0].password = "original-demo-password"
+    m.state.accounts[0].password = la.Password.of("original-demo-password")
     m.state.form.name = m.state.accounts[0].name.clone()
     m.state.form.password = "  new-demo-password  "
     run_work(mut m, .SaveEdit { key: key.clone() })
-    assert m.state.accounts[0].password == "new-demo-password"
+    assert m.state.accounts[0].password.reveal() == "new-demo-password"
     m.state.form.name = m.state.accounts[0].name.clone()
     m.state.form.password = "  "
     run_work(mut m, .SaveEdit { key })
-    assert m.state.accounts[0].password == "new-demo-password"
+    assert m.state.accounts[0].password.reveal() == "new-demo-password"
 }

@@ -27,7 +27,7 @@ layer Hub.Quick(end_after: u64): Hub needs { Lab, std.sys.Clock } {
     fn login_cancelled() -> bool { login_.load(.Acquire) == LOGIN_STOPS || rested_.load(.Acquire) >= end_after }
 }
 
-fn quick_account(id: str, name: str, password: str) -> Account { Account { account_id: id.clone(), name: name.clone(), server: "euw", region_display: "EUW", password: password.clone(), tier: "Gold", division: "II" } }
+fn quick_account(id: str, name: str, password: str) -> Account { Account { account_id: id.clone(), name: name.clone(), server: "euw", region_display: "EUW", password: Password.of(password), tier: "Gold", division: "II" } }
 
 /// Runs the app, with two accounts, until it closes.
 fn quick_run(settings: Settings) -> (World, Vec<News>) needs { Hub, Lab, Pc, Http, Renewals, Vault, Log, Assets, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {

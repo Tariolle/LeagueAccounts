@@ -98,7 +98,7 @@ pub fn Desk.do_work(mut d: Desk, mut s: la.view.State, move work: la.view.Work) 
                 s.toast_error("toast.logsFailed", "logs_folder")
             }
         }
-        .Add => match la.new_account(s.form.account_id, s.form.name, s.form.server, s.form.password, s.form.description, s.form.locale, s.form.skip_profile) {
+        .Add => match la.new_account(s.form.account_id, s.form.name, s.form.server, la.Password.of(s.form.password.trim()), s.form.description, s.form.locale, s.form.skip_profile) {
             .Some(account) => la.Hub.ask(.Add { account })
             .None => { s.form.busy = false; s.form.error = s.words.error("invalid_region") }
         }
@@ -109,7 +109,7 @@ pub fn Desk.do_work(mut d: Desk, mut s: la.view.State, move work: la.view.Work) 
         }
         .SaveEdit { key } => la.Hub.ask(.Edit { key, changes: la.AccountChanges {
             name: s.form.name.trim().clone(), description: s.form.description.trim().clone(), locale: la.normalize_locale(s.form.locale)
-            skip_profile_update: s.form.skip_profile, password: s.form.password.trim().clone()
+            skip_profile_update: s.form.skip_profile, password: la.Password.of(s.form.password.trim())
         } })
         .Delete { key } => la.Hub.ask(.Delete { key })
         .LoadSettings => la.Hub.ask(.ReadSettings { open: true })
@@ -191,7 +191,7 @@ pub fn Desk.hear(mut d: Desk, mut s: la.view.State, news: la.News) needs { la.As
             if !s.still {
                 let shown = s.cards()
                 for i in 0..shown.len() {
-                    if shown[i].key() == key { s.departing.push((shown[i].to_file(), i, s.now + 200)); break }
+                    if shown[i].key() == key { s.departing.push((shown[i].without_password(), i, s.now + 200)); break }
                 }
             }
             let kept: Vec<la.Account> = []

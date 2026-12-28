@@ -2,21 +2,29 @@
 /// either version reads the other's file.
 namespace la
 
+/// The password of an account. It can't be written as text or JSON: without `Show` and `Json`,
+/// `"$password"` and `@derive(std.Json)` on a struct that holds one don't compile. What needs the
+/// text asks for it with `reveal`.
+@derive(Eq)
+pub struct Password { priv text: str = "" }
+
+pub fn Password.of(text: str) -> Password { Password { text: text.clone() } }
+pub fn Password.is_empty(p: Password) -> bool { p.text.is_empty() }
+/// The password itself, for Windows, for Riot's sign-in form and for an export the user asked for.
+pub fn Password.reveal(p: Password) -> view str { p.text }
+
 /// One League account tracked by the application.
-@derive(std.Json, Eq)
+@derive(Eq)
 pub struct Account {
     pub account_id: str
     pub name: str
     /// Set only when both OP.GG profiles report that the saved Riot ID is missing.
     pub riot_id_not_found: bool = false
     /// The region's saved value, such as `euw`. (`region` is a keyword in Blood.)
-    @std.Json(rename: "region")
     pub server: str
     pub region_display: str
-    /// Never written to the accounts file (see `Account.to_file`): it lives in Windows Credential
-    /// Manager and is only held here while the app runs.
-    @std.Json(omit_empty: true)
-    pub password: str = ""
+    /// It lives in Windows Credential Manager, and is only held here while the app runs.
+    pub password: Password = Password {}
     pub description: str = ""
     pub tier: str = "Unranked"
     pub division: str = ""
@@ -30,17 +38,44 @@ pub struct Account {
     pub rank_provenance: Option<RankProvenance> = .None
     pub tft_provenance: Option<RankProvenance> = .None
     /// Product locale the game should start in, whatever the region. `.None` leaves Riot's choice.
-    @std.Json(omit_empty: true)
     pub locale: Option<str> = .None
     /// Skip Riot's "update your profile" step at sign-in, which blocks VN accounts.
     pub skip_profile_update: bool = false
     /// League suspension Riot reported at the last sign-in through the app.
-    @std.Json(omit_empty: true)
     pub ban: Option<Ban> = .None
     /// Whether Riot reported a verified phone number, which Clash needs. `.None`: not checked yet.
-    @std.Json(omit_empty: true)
     pub phone_verified: Option<bool> = .None
     /// Rank decay the League client last reported for this account.
+    pub decay: Option<Decay> = .None
+}
+
+/// An account as the accounts file stores it: everything but its password. See
+/// `Account` for what the fields mean.
+@derive(std.Json)
+pub struct StoredAccount {
+    pub account_id: str
+    pub name: str
+    pub riot_id_not_found: bool = false
+    @std.Json(rename: "region")
+    pub server: str
+    pub region_display: str
+    pub description: str = ""
+    pub tier: str = "Unranked"
+    pub division: str = ""
+    pub lp: str = ""
+    pub level: str = ""
+    pub reached_last_season: str = "N/A"
+    pub finished_last_season: str = "N/A"
+    pub tft: TftRank = TftRank {}
+    pub rank_provenance: Option<RankProvenance> = .None
+    pub tft_provenance: Option<RankProvenance> = .None
+    @std.Json(omit_empty: true)
+    pub locale: Option<str> = .None
+    pub skip_profile_update: bool = false
+    @std.Json(omit_empty: true)
+    pub ban: Option<Ban> = .None
+    @std.Json(omit_empty: true)
+    pub phone_verified: Option<bool> = .None
     @std.Json(omit_empty: true)
     pub decay: Option<Decay> = .None
 }
@@ -56,8 +91,42 @@ pub fn Account.key(a: Account) -> AccountKey {
     AccountKey { account_id: a.account_id.clone(), server: a.server.clone() }
 }
 
-/// The account as the file stores it: without its password.
-pub fn Account.to_file(a: Account) -> Account { Account { password: "", ..a.clone() } }
+/// The account as the file stores it. Both ways name every field, so that a new one can't be left
+/// out here.
+pub fn Account.to_file(a: Account) -> StoredAccount {
+    let Account {
+        account_id, name, riot_id_not_found, server, region_display,
+        description, tier, division, lp, level,
+        reached_last_season, finished_last_season, tft, rank_provenance, tft_provenance,
+        locale, skip_profile_update, ban, phone_verified, decay,
+        password: _
+    } = a.clone()
+    StoredAccount {
+        account_id, name, riot_id_not_found, server, region_display
+        description, tier, division, lp, level
+        reached_last_season, finished_last_season, tft, rank_provenance, tft_provenance
+        locale, skip_profile_update, ban, phone_verified, decay
+    }
+}
+
+pub fn StoredAccount.to_account(s: StoredAccount) -> Account {
+    let StoredAccount {
+        account_id, name, riot_id_not_found, server, region_display,
+        description, tier, division, lp, level,
+        reached_last_season, finished_last_season, tft, rank_provenance, tft_provenance,
+        locale, skip_profile_update, ban, phone_verified, decay
+    } = s.clone()
+    Account {
+        account_id, name, riot_id_not_found, server, region_display
+        description, tier, division, lp, level
+        reached_last_season, finished_last_season, tft, rank_provenance, tft_provenance
+        locale, skip_profile_update, ban, phone_verified, decay
+        password: Password {}
+    }
+}
+
+/// The account for a place that only shows it.
+pub fn Account.without_password(a: Account) -> Account { Account { password: Password {}, ..a.clone() } }
 
 /// A League suspension read from Riot's account information.
 @derive(Copy, Eq, std.Json)

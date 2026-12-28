@@ -101,11 +101,11 @@ fn add(core: Mutex<Core>, account: Account) needs { Hub, Http, Renewals, Vault, 
     }
 }
 
-pub fn new_account(id: str, name: str, server: str, password: str, description: str, locale: str, skip_profile: bool) -> Option<Account> {
+pub fn new_account(id: str, name: str, server: str, password: Password, description: str, locale: str, skip_profile: bool) -> Option<Account> {
     let code = region_from_display(server)?
     .Some(Account {
         account_id: id.trim().clone(), name: name.trim().clone(), server: code, region_display: server.clone()
-        password: password.trim().clone(), description: description.trim().clone(), locale: normalize_locale(locale)
+        password: password.clone(), description: description.trim().clone(), locale: normalize_locale(locale)
         skip_profile_update: skip_profile, tier: "Unranked", reached_last_season: "N/A", finished_last_season: "N/A"
     })
 }
@@ -147,16 +147,16 @@ fn edit(core: Mutex<Core>, key: AccountKey, changes: AccountChanges) needs { Hub
 }
 
 /// The password of an account, from memory or Windows' credential store. Empty when unknown.
-pub fn password_of(account: Account) -> str needs { Vault, Log } {
+pub fn password_of(account: Account) -> Password needs { Vault, Log } {
     if !account.password.is_empty() { return account.password.clone() }
-    try { get_password(account.key().credential())? ?? "" } catch { Fault { .. } => "" }
+    try { get_password(account.key().credential())? ?? Password {} } catch { Fault { .. } => Password {} }
 }
 
 fn copy_password(core: Mutex<Core>, key: AccountKey) needs { Hub, la.win.User, la.win.Mem, Vault, Log, std.sys.Clock } {
     let account = core.with { mut c => c.accounts.get(key) }
-    let password = if account is .Some(a) { password_of(a) } else { "" }
+    let password = if account is .Some(a) { password_of(a) } else { Password {} }
     if password.is_empty() { Hub.tell(.Failed { title: "toast.passFailed", code: "no_password" }); return }
-    if !la.win.copy_text(password) {
+    if !la.win.copy_text(password.reveal()) {
         Log.record(.ClipboardFailed, .Other)
         Hub.tell(.Failed { title: "toast.passFailed", code: "clipboard" })
         return
@@ -168,7 +168,7 @@ fn copy_password(core: Mutex<Core>, key: AccountKey) needs { Hub, la.win.User, l
 
 /// Wipes a copied password when its time is over, unless something else was copied since.
 fn wipe_password(core: Mutex<Core>, now: u64) needs { Hub, la.win.User, la.win.Mem } {
-    let due: Option<str> = core.with { mut c =>
+    let due: Option<Password> = core.with { mut c =>
         if c.copied is .Some((password, until)) && (now >= until || Hub.stopping()) {
             let password = password.clone()
             c.copied = .None
@@ -176,7 +176,7 @@ fn wipe_password(core: Mutex<Core>, now: u64) needs { Hub, la.win.User, la.win.M
         }
         .None
     }
-    if due is .Some(password) && la.win.clipboard_text() == .Some(password.clone()) { la.win.clear_clipboard() }
+    if due is .Some(password) && la.win.clipboard_text() == .Some(password.reveal().to_owned()) { la.win.clear_clipboard() }
 }
 
 fn save_settings(core: Mutex<Core>, settings: Settings, startup: bool, lang: Lang) needs { Hub, Loader, Pc, Http, Assets, la.win.User, la.win.Mem, Log, std.sys.Fs } {

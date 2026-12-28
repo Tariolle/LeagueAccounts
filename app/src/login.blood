@@ -130,7 +130,7 @@ fn pause(ms: u64) needs { Attempt } fails { Stopped } { go_on()?; Attempt.wait(m
 
 pub struct LoginOptions {
     pub name: str
-    pub password: str
+    pub password: Password
     /// What to start once signed in.
     pub game: Option<Game> = .None
     pub locale: Option<str> = .None
@@ -596,7 +596,7 @@ fn launch(game: Game, o: LoginOptions) -> bool needs { Attempt, Pc, Http, Log, s
 }
 
 /// Types the login into the window used before this one.
-pub fn type_login(name: str, password: str) needs { Attempt, Pc, std.sys.Fs } fails { Stopped } {
+pub fn type_login(name: str, password: Password) needs { Attempt, Pc, std.sys.Fs } fails { Stopped } {
     Attempt.step(.Focus)
     Attempt.step(.Type)
     if !Pc.type_login(riot_client_path() ?? "", name, password) { fail stop(.TypingFailed) }
