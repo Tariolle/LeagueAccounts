@@ -719,7 +719,8 @@ fn State.submit(mut s: State) {
         .Delete { key } => { s.close_dialog(); s.work.push(.Delete { key }) }
         .Banned { key } => { s.close_dialog(); s.start_checked(key, false, true) }
         .CloseLeague { key, launch_banned, .. } => { s.close_dialog(); s.show_login(key, true, launch_banned) }
-        .Settings => if !s.draft.busy {
+        // The add panel under it may still be at work.
+        .Settings => if !busy(s) {
             s.draft.busy = true
             s.draft.error = ""
             let minutes = (try std.num.parse_u64(s.draft.minutes)).ok() ?? 30
@@ -856,7 +857,7 @@ pub fn State.update(mut s: State, move msg: Msg) {
             s.work.push(.Refresh { force })
         }
         .Retry => s.work.push(.RetryLoad)
-        .OpenSettings => { s.leave_login(); s.work.push(.LoadSettings) }
+        .OpenSettings => if s.dialogs.is_empty() { s.leave_login(); s.popup = .None; s.work.push(.LoadSettings) }
         .OpenAdd => if !s.load_failed && s.adding.is_none() {
             s.form = Form { server: s.last_server.clone(), locale: s.last_locale.clone() }
             s.adding = .Some(false)

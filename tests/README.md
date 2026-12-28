@@ -67,6 +67,8 @@ flows to verify that the lifecycle/endpoint/identity safeguards are retained.
 6. During a login, press Minimize, Escape or a game's tab. The login must go on in a card in
    the corner while accounts, settings and the add panel keep working. Cancel it from the
    card, and let another one finish there.
+7. Over a login, the add panel and the settings, use every button of the title bar: both
+   games, settings, minimize, maximize and close.
 
 ## Riot's sign-in form
 

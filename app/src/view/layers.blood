@@ -3,12 +3,15 @@ namespace la.view
 
 /// Everything over the page, from the lowest to the highest.
 pub fn layers(mut v: ui.View<Msg>, s: State, size: ui.Size) {
-    if s.login is .Some(l) && !l.aside { login_screen(mut v, s, l, size) } else {
-        if s.adding.is_none() { notices(mut v, s, size, false) }
-        if s.adding is .Some(many) { drawer(mut v, s, many, size) }
-        if s.adding.is_some() { notices(mut v, s, size, true) }
-        for i in 0..s.dialogs.len() { dialog(mut v, s, i, s.dialogs[i], size) }
-    }
+    // Below the title bar, whose buttons go on working.
+    v.stack("over", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 0.0, top: TITLE_BAR, right: 0.0, bottom: 0.0 } }, |mut v| {
+        if s.login is .Some(l) && !l.aside { login_screen(mut v, s, l, size) } else {
+            if s.adding.is_none() { notices(mut v, s, size, false) }
+            if s.adding is .Some(many) { drawer(mut v, s, many, size) }
+            if s.adding.is_some() { notices(mut v, s, size, true) }
+            for i in 0..s.dialogs.len() { dialog(mut v, s, i, s.dialogs[i], size) }
+        }
+    })
     if s.popup is .Some(p) { popup(mut v, s, p, size) }
     if s.tip is .Some(t) && t.shown { tip(mut v, s, t, size) }
 }
@@ -30,7 +33,7 @@ fn screen_shade(mut v: ui.View<Msg>, shade: ui.Color, motion: ui.Style, move awa
     v.button_box("shade", "", .Fill, .Fill, v.style(ui.Style { bg: .Some(shade), hover_bg: .Some(shade), pressed_bg: .Some(shade), color: .Some(ui.Color.clear()), ..motion }), move away)
 }
 
-/// The blur covers the same area as the shade, below the title bar.
+/// The blur covers the same area as the shade.
 fn modal_shade(mut v: ui.View<Msg>, s: State) {
     let motion = fade(mut v, s, "shade-fade", 250, true)
     screen_shade(mut v, veil(0x020911, 0.67), ui.Style { frost: 1.0, ..motion }, .Cancel)

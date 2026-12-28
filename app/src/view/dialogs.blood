@@ -54,7 +54,7 @@ fn dialog(mut v: ui.View<Msg>, s: State, index: u64, d: Dialog, size: ui.Size) {
         .Edit { key } => {
             let vietnam = key.server == "vn"
             window(mut v, s, index, size, s.say("edit.title"), 460.0, [("no", cancel, .Plain, .Cancel), ("yes", s.say("common.save"), .Primary, .Submit)], |mut v| {
-                form_error(mut v, s)
+                form_error(mut v, s, s.form.error)
                 labelled(mut v, "name", s.say("edit.riotId"), s.say("add.optional"), |mut v| boxed(mut v, s, .Name, s.form.name, s.say("add.riotIdPh"), false))
                 labelled(mut v, "description", s.say("edit.description"), "", |mut v| boxed(mut v, s, .Description, s.form.description, s.say("edit.descriptionPh"), false))
                 labelled(mut v, "locale", s.say("edit.locale"), "", |mut v| select(mut v, s, "list", SelectSpec { what: .FormLocale, name: s.say("edit.locale"), w: .Fill, h: 42.0 }))
@@ -99,7 +99,7 @@ fn dialog(mut v: ui.View<Msg>, s: State, index: u64, d: Dialog, size: ui.Size) {
 fn window(mut v: ui.View<Msg>, s: State, index: u64, size: ui.Size, title: str, w: f32, actions: [(str, str, Look, Msg)], body: |mut ui.View<Msg>| -> ()) {
     let w = std.num.min(w, size.w - 64.0)
     let room = size.h - TITLE_BAR - 64.0 - if actions.is_empty() { 96.0 } else { 128.0 }
-    let layer = v.style(ui.Style { overlay: true, blocks_input: true, pad: ui.Insets { left: 0.0, top: TITLE_BAR, right: 0.0, bottom: 0.0 } })
+    let layer = v.style(ui.Style { overlay: true, blocks_input: true })
     let over = v.open_stack("dialog-$index", ui.Box { w: .Fill, h: .Fill, style: layer })
     modal_shade(mut v, s)
     v.key(.Escape, ui.Mods {}, .Cancel)
@@ -170,8 +170,7 @@ fn round_close(mut v: ui.View<Msg>, s: State) {
 
 pub fn hint(mut v: ui.View<Msg>, key: str, text: str) { prose(mut v, key, text, 12.0, rgb(0x7C8D98)) }
 
-fn form_error(mut v: ui.View<Msg>, s: State) {
-    let text = if s.form.error.is_empty() { s.draft.error.clone() } else { s.form.error.clone() }
+fn form_error(mut v: ui.View<Msg>, s: State, text: str) {
     if text.is_empty() { return }
     let style = v.style(ui.Style { bg: .Some(rgb(0x251B24)), radius: 6.0 })
     v.row("form-error", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center, style, pad: ui.Insets.xy(14.0, 10.0) }, |mut v| {
@@ -330,7 +329,7 @@ fn settings_data(mut v: ui.View<Msg>, s: State) {
 }
 
 fn settings_body(mut v: ui.View<Msg>, s: State, size: ui.Size) {
-    form_error(mut v, s)
+    form_error(mut v, s, s.draft.error)
     if size.w >= 760.0 {
         let half = (std.num.min(860.0, size.w - 64.0) - 65.0) / 2.0
         v.row("columns", ui.Box { w: .Fill, h: .Hug }, |mut v| {
@@ -402,7 +401,7 @@ fn drawer_body(mut v: ui.View<Msg>, s: State, many: bool, w: f32) {
                 let opacity = interactive(enter(mut v, if many { "bulk" } else { "single" }, 200))
                 let offset_x = if s.form.attempts > 0 { shake(enter(mut v, "shake-${s.form.attempts}", 400)) } else { 0.0 }
                 v.col("fields", ui.Box { w: .Fill, h: .Hug, style: v.style(ui.Style { opacity, offset_x }), gap: 14.0, pad: ui.Insets { left: 26.0, top: 20.0, right: 26.0, bottom: 26.0 } }, |mut v| {
-                    form_error(mut v, s)
+                    form_error(mut v, s, s.form.error)
                     if many { add_many(mut v, s) } else { add_one(mut v, s) }
                 })
             })
@@ -412,7 +411,7 @@ fn drawer_body(mut v: ui.View<Msg>, s: State, many: bool, w: f32) {
 
 fn drawer(mut v: ui.View<Msg>, s: State, many: bool, size: ui.Size) {
     let w = std.num.min(440.0, size.w)
-    let layer = v.style(ui.Style { overlay: true, pad: ui.Insets { left: 0.0, top: TITLE_BAR, right: 0.0, bottom: 0.0 } })
+    let layer = v.style(ui.Style { overlay: true })
     v.stack("drawer", ui.Box { w: .Fill, h: .Fill, style: layer }, |mut v| {
         modal_shade(mut v, s)
         v.key(.Escape, ui.Mods {}, .Cancel)
