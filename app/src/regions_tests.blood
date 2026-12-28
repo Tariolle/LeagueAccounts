@@ -23,6 +23,34 @@ test "a password may start with a single dash" {
     assert fields("user--Name#TAG---abc") == "user|Name#TAG|-abc"
 }
 
+test "a password that looks like a Riot ID in part is refused, not cut" {
+    for line in ["user--a#--b", "user--#--b", "user--#TAG--b", "user--a#b--c", "user--a#b#c--d", "user--Name#a.b1--c", "user--Name#TAGTAG--c"] { assert fields(line) == "refused" }
+    assert fields("user--Name#TAG--a#b") == "user|Name#TAG|a#b"
+    assert fields("user--은하 수#KR1--a#b") == "user|은하 수#KR1|a#b"
+    assert fields("user--Name#한국어--a#b") == "user|Name#한국어|a#b"
+}
+
+/// Up to `most` characters, among those that lines are split at and a letter.
+fn drawn_password(mut t: std.Tape, most: u64) -> str {
+    let out = ""
+    for _ in 0..t.pick(most) + 1 { out.push(["a", "#", "-"][t.pick(3)]) }
+    out
+}
+
+// Seven characters are too few for a password to hold a whole Riot ID, `--` and one more: a longer
+// one such as `a#aaa--a` can't be told from a line with a name.
+@tag("generated")
+test "an imported password is whole, or its line is refused" (seed: u64, mut t: std.Tape) {
+    let password = drawn_password(mut t, 7)
+    if parse_account_line("user--$password") is .Some(l) { assert "${l.account_id}|${l.name}|${l.password}" == "user||$password" }
+}
+
+@tag("generated")
+test "an imported password after a Riot ID is whole, or its line is refused" (seed: u64, mut t: std.Tape) {
+    let password = drawn_password(mut t, 12)
+    if parse_account_line("user--Name#TAG--$password") is .Some(l) { assert "${l.account_id}|${l.name}|${l.password}" == "user|Name#TAG|$password" }
+}
+
 test "ranks sort by tier, division, then LP" {
     assert rank_sort_key("Challenger", "", "1") < rank_sort_key("Master", "", "999")
     assert rank_sort_key("Gold", "I", "100") < rank_sort_key("Gold", "II", "999")
