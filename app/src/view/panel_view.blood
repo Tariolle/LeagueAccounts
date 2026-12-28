@@ -273,7 +273,7 @@ fn panel_link(mut v: ui.View<Msg>, key: str, text: str, move msg: Msg) {
 fn panel_status(mut v: ui.View<Msg>, s: State, key: la.AccountKey, text: str, link: Option<(str, PanelAct)>) {
     let .Some(a) = s.account(key) else { return }
     let room: f32 = PANEL_WIDTH - 4.0 - 28.0 - 26.0 - 20.0
-    let end: f32 = if link is .Some((name, _)) { v.measure_text(name, ui.Font.sized(12.0, STRONG)) } else { 16.0 }
+    let end: f32 = if link is .Some((name, _)) { v.measure_text(name, sized(12.0, STRONG)) } else { 16.0 }
     v.row("status", ui.Box { w: .Fill, h: .Fixed { pt: 48.0 }, align: .Center, gap: 10.0, pad: ui.Insets.xy(14.0, 0.0) }, |mut v| {
         panel_picture(mut v, s, "crest", "row/26/${std.num.min(a.rank(s.mode).index(), la.UNRANKED)}", 26.0)
         v.col("who", ui.Box { w: .Fill, h: .Hug, gap: 3.0 }, |mut v| {
@@ -301,7 +301,7 @@ fn panel_row(mut v: ui.View<Msg>, s: State, a: la.Account, lit: bool, size: f32,
     let division = if la.is_apex(rank.index()) || rank.index() >= la.UNRANKED { "" } else { rank.division.clone() }
     let standing = if rank.index() == la.TIER_ERROR { s.say("rank.error") } else { "${s.words.tier(la.TIERS[rank.index()])} $division".trim().clone() }
     let banned = if a.ban is .Some(b) { b.active(s.now) } else { false }
-    let used = v.measure_text(standing, ui.Font.sized(12.0 * size, BODY)) + (22.0 + 10.0 + 10.0 + (if banned { 22.0 } else { 0.0 })) * size + 32.0
+    let used = v.measure_text(standing, sized(12.0 * size, BODY)) + (22.0 + 10.0 + 10.0 + (if banned { 22.0 } else { 0.0 })) * size + 32.0
     v.row("row", ui.Box { w: .Fill, h: .Fixed { pt: PANEL_ROW }, align: .Center, gap: 10.0 * size, pad: ui.Insets.xy(16.0, 0.0), style: v.style(ui.Style { opacity: alpha }) }, |mut v| {
         panel_picture(mut v, s, "crest", "row/22/${std.num.min(rank.index(), la.UNRANKED)}", 22.0 * size)
         line(mut v, "name", fitted(mut v, label(a), 13.0 * size, BODY, PANEL_WIDTH - 4.0 - used), 13.0 * size, BODY, rgb(if lit { CREAM } else { TAN }))

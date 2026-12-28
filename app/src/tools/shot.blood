@@ -8,6 +8,7 @@ fn few(list: [la.Account]) -> Vec<la.Account> { let out: Vec<la.Account> = []; f
 
 fn scene(name: str, mut s: la.view.State) {
     if name == "tft" { s.mode = .Tft }
+    if name == "friend" { s.friend = .Some(4) }
     if name == "list" { s.list = true }
     if name == "hover" { s.selected = .Some(s.accounts[0].key()) }
     if name == "pending" { s.refreshing = true; s.refresh_total = 11; s.refresh_done = 3; for a in s.accounts { let _ = s.pending.insert(a.key()) } }

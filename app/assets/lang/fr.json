@@ -327,7 +327,7 @@
  "edit.locale": "Langue du jeu",
  "edit.localeHint": "Indépendante de la région du compte. Le client change de langue avant le lancement du jeu.",
  "edit.password": "Mot de passe",
- "edit.passwordPh": "Laisser vide pour conserver le mot de passe enregistré",
+ "edit.passwordPh": "Laisser vide pour garder le mot de passe enregistré",
  "locale.auto": "Choix de Riot",
  "err.invalid_locale": "Cette langue de jeu n'est pas disponible.",
  "vn.skip": "Ignorer la mise à jour du profil",

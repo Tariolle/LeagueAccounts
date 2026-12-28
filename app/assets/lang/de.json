@@ -327,7 +327,7 @@
  "edit.locale": "Spielsprache",
  "edit.localeHint": "Unabhängig von der Region des Kontos. Der Client wechselt die Sprache vor dem Spielstart.",
  "edit.password": "Passwort",
- "edit.passwordPh": "Leer lassen, um das gespeicherte Passwort zu behalten",
+ "edit.passwordPh": "Leer lassen, um das Passwort zu behalten",
  "locale.auto": "Riots Wahl",
  "err.invalid_locale": "Diese Spielsprache ist nicht verfügbar.",
  "vn.skip": "Profilaktualisierung überspringen",

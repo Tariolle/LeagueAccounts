@@ -52,5 +52,10 @@ try {
         Invoke-Step 'tests' { blood test la }
         # The tests that draw their input run on 8 inputs above, and on many more here.
         Invoke-Step 'generated tests' { blood test la --tag generated --fuzz 2000 }
+        # Clicks and keys at random, 8 rounds of them above.
+        Invoke-Step 'random clicks' { blood test la --tag clicks --seeds 100 }
+        # Every screen in every language, for texts that don't fit.
+        Invoke-Step 'cut texts tool' { blood build la.tools.cuts.main -o "$Work/cuts.exe" }
+        Invoke-Step 'cut texts' { & "$Work/cuts.exe" "$root/app/assets" }
     }
 } finally { Pop-Location }

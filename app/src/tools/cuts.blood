@@ -1,0 +1,91 @@
+/// Draws every screen in every language with the real fonts, and says which texts are cut:
+/// `blood run la.tools.cuts.main -- app/assets`. Fails when one is.
+namespace la.tools.cuts
+
+const SCREENS: [str; 28] = [
+    "grid", "list", "friend", "tft", "pending", "empty", "menu", "restart", "update", "toasts", "settings", "settings-on", "delete", "edit", "plugin"
+    "banned", "keys", "export", "home", "welcome", "add", "many", "login", "login-update", "login-check", "failed", "login-card", "login-card-error"
+]
+const PANELS: [str; 5] = ["panel", "panel-list", "panel-busy", "panel-done", "panel-failed"]
+
+/// What Windows draws of a line wider than its box by more than this ends with an ellipsis.
+const SLACK: f32 = 1.0
+/// A narrower box is never cut.
+const NARROW: f32 = 20.0
+
+fn cut_texts(scene: ui.Scene<la.view.Msg>, w: ui.Window) -> Vec<str> needs { ui.WindowHost } {
+    let frame = ui.engine.FrameBuffers.empty()
+    frame.ensure_for(scene.slab.v.decl, scene.slab.shown)
+    ui.engine.encode_gpu(scene.slab.v.decl, scene.slab.shown, .Dark, mut frame)
+    let found: Vec<str> = []
+    for run in frame.runs {
+        let box = run.rect.to_array()
+        let size = run.size_milli.to_f32() / 16.0
+        // Unseen names for screen readers, and text that wraps.
+        if run.rgba[3] == 0 || box[2] <= NARROW || ui.engine.text_run_is_wrapped(run.align, size, box[3]) { continue }
+        let text = std.text.from_utf8_lossy(scene.slab.v.decl.bytes[run.byte_off.to_u64()..(run.byte_off + run.byte_len).to_u64()])
+        // A hint that ends with an ellipsis already looks the same.
+        if text.ends_with("…") { continue }
+        let wide = w.measure_text(text, size, run.face, "")
+        if wide > box[2] + SLACK { found.push("\"$text\" is $wide wide in ${box[2]}") }
+    }
+    found
+}
+
+/// Lays out `names` at each of `sizes`, and returns how many texts are cut. Nothing is painted.
+fn look(assets: str, names: [str], lang: la.Lang, sizes: [(f32, f32)], scale: ui.BackingScale) -> u64 needs { ui.WindowHost, la.Assets, std.sys.Stdio } fails { la.Missing } {
+    let r = ui.app.Runner.open_headless<u64, la.view.Msg>(scale)
+    defer r.close()
+    let fonts = ui.app.FontSet.new()
+    for (face, file) in la.view.font_files(lang.chinese()) { fonts.add(face, "$assets/fonts/$file") }
+    r.set_fonts(move fonts)
+    let english = std.text.from_utf8_lossy(la.Assets.read("lang/en.json")?)
+    let words = la.Words.read(lang, english, std.text.from_utf8_lossy(la.Assets.read("lang/${lang.code()}.json")?))
+    // The window measures the text.
+    let none: u64 = 0
+    let _ = r.next(mut none,
+        { _s, sh => sh.window_with(1, "League Accounts", ui.app.WindowSpec { kind: .Standard { initial_size: ui.app.Size { w: 400.0, h: 300.0 } }, capacity: 64 }) },
+        { _id, _s, _v => {} }, { _s, move _m, _c => {} })
+    let count: u64 = 0
+    for name in names {
+        for (w, h) in sizes {
+            let state = la.tools.demo.state(la.tools.shot.NOW)
+            state.words = words.clone()
+            state.still = true
+            la.tools.shot.scene(name, mut state)
+            let _ = r.with_window(1) { window =>
+                let scene = ui.Scene.open<la.view.Msg>(4096, w, h)
+                for _pass in 0..3 {
+                    scene.invalidate()
+                    let _ = scene.step_host_with(state, mut window) { s, v => if s.panel.near { la.view.draw_panel(s, mut v) } else { la.view.draw(s, mut v) } }
+                }
+                for text in cut_texts(scene, window) {
+                    std.sys.Stdio.eprintln("$name in ${lang.code()}, ${w.to_i64()} x ${h.to_i64()}: $text")
+                    count += 1
+                }
+            }
+        }
+    }
+    count
+}
+
+pub fn main() -> u8 {
+    let count: u64 = 0
+    provide { std.sys.Host, ui.WindowHost } {
+        let args = std.os.args()
+        if args.is_empty() { return 2 }
+        provide { la.Assets.Folder(args[0].clone()) } {
+            for (lang, _, _) in la.LANGUAGES {
+                if args.len() > 1 && !args.contains(lang.code()) { continue }
+                for scale in [ui.BackingScale.Scale1x, .Retina2x] {
+                    try {
+                        count += look(args[0], SCREENS, lang, [(1440.0, 810.0), (980.0, 640.0)], scale)?
+                        count += look(args[0], PANELS, lang, [(la.view.PANEL_WIDTH, 600.0)], scale)?
+                    } catch { la.Missing { name } => { std.sys.Stdio.eprintln("missing $name"); return 1 } }
+                }
+            }
+        }
+        std.sys.Stdio.eprintln("$count texts are cut")
+    }
+    if count == 0 { 0 } else { 1 }
+}
