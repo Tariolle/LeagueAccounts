@@ -1,6 +1,6 @@
 Package {
     name: "leagueaccounts"
-    version: "4.0.1"
+    version: "4.0.2"
     entry: "la.main"
     src: "src"
     deps: [
