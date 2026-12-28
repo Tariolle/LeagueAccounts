@@ -20,7 +20,7 @@ fn empty_vault() -> Shared<Mutex<VaultState>> {
     Shared.new_mutex(VaultState { entries: Map.new(), refuse_write: "", break_write: "", refuse_delete: "" })
 }
 
-fn vault_write(mut s: VaultState, target: str, username: str, password: str) -> bool {
+fn vault_write(mut s: VaultState, target: str, username: str, password: Password) -> bool {
     if s.refuse_write == username { return false }
     s.entries.insert(target.clone(), Secret { username: username.clone(), password: password.clone() })
     if s.break_write != username { return true }
@@ -37,7 +37,7 @@ fn vault_delete(mut s: VaultState, target: str) -> bool {
 layer Vault.Memory: Vault, VaultControl {
     let state: Shared<Mutex<VaultState>> = empty_vault()
     fn read(target: str) -> Option<Secret> { Shared.with_mutex(state) { mut s => s.entries.lookup(target) } }
-    fn write(target: str, username: str, password: str) fails { Fault } {
+    fn write(target: str, username: str, password: Password) fails { Fault } {
         if !Shared.with_mutex(state, { mut s => vault_write(mut s, target, username, password) }) { fail Fault.of(.CredentialStore) }
     }
     fn delete(target: str) fails { Fault } {
@@ -49,18 +49,18 @@ layer Vault.Memory: Vault, VaultControl {
 }
 
 fn sample(id: str) -> Account {
-    Account { account_id: id.clone(), name: "", server: "euw", region_display: "EUW", password: "dummy-password" }
+    Account { account_id: id.clone(), name: "", server: "euw", region_display: "EUW", password: Password.of("dummy-password") }
 }
 
 fn euw(id: str) -> AccountKey { AccountKey { account_id: id.clone(), server: "euw" } }
 
 fn stored(username: str) -> str needs { Vault } fails { Fault } {
-    if Vault.read("$username@LeagueAccounts")? is .Some(s) { s.password.clone() } else { "" }
+    if Vault.read("$username@LeagueAccounts")? is .Some(s) { s.password.reveal().to_owned() } else { "" }
 }
 
 const FILE: str = "/data/league_accounts.json"
 
-fn renamed(name: str, password: str) -> AccountChanges { AccountChanges { name: name.clone(), password: password.clone() } }
+fn renamed(name: str, password: str) -> AccountChanges { AccountChanges { name: name.clone(), password: Password.of(password) } }
 
 test "a missing file loads empty and stays writable" {
     provide { std.sys.MemFs, Vault.Memory, Log.Null } {
@@ -106,13 +106,13 @@ test "an edit changes the details and the password together" {
         let a = Accounts.at(FILE)
         let _ = a.add([Account { name: "Old#EUW", tier: "Diamond", ..sample("user") }])?
         let .Some(job) = a.begin_refresh(euw("user")) else { fail Fault.of(.NotFound) }
-        let changes = AccountChanges { name: "New#EUW", description: "note", locale: .Some("zh_MY"), skip_profile_update: true, password: "new-password" }
+        let changes = AccountChanges { name: "New#EUW", description: "note", locale: .Some("zh_MY"), skip_profile_update: true, password: Password.of("new-password") }
         assert a.update(euw("user"), changes)?
         assert a.list[0].name == "New#EUW" && a.list[0].tier == "Unranked"
-        assert a.list[0].password == "new-password" && stored("euw:user")? == "new-password"
+        assert a.list[0].password.reveal() == "new-password" && stored("euw:user")? == "new-password"
         assert !a.apply_rank(job, RankInfo { tier: "Gold" })
-        let saved = std.json.decode<Vec<Account>>(std.sys.Fs.read_text(FILE)?)?
-        assert saved[0].locale == .Some("zh_MY") && saved[0].password == ""
+        let saved = std.json.decode<Vec<StoredAccount>>(std.sys.Fs.read_text(FILE)?)?
+        assert saved[0].locale == .Some("zh_MY") && !std.sys.Fs.read_text(FILE)?.contains("new-password")
         assert !a.update(euw("user"), renamed("New#EUW", ""))?
         assert stored("euw:user")? == "new-password"
     }
@@ -147,11 +147,23 @@ test "a batch skips duplicates and refused passwords, by position" {
     }
 }
 
+test "a password whose storing is reported as failed is put back" {
+    provide { std.sys.MemFs, Vault.Memory, Log.Null } {
+        let a = Accounts.at(FILE)
+        Vault.write("euw:old@LeagueAccounts", "euw:old", Password.of("original"))?
+        VaultControl.break_write("euw:old")
+        assert a.add([sample("old")])?.skipped == [0]
+        VaultControl.break_write("euw:new")
+        assert a.add([sample("new")])?.skipped == [0]
+        assert a.list.is_empty() && stored("euw:old")? == "original" && stored("euw:new")? == ""
+    }
+}
+
 test "a batch that can't be saved restores earlier passwords" {
     provide { std.sys.MemFs, Vault.Memory, Log.Null } {
         std.sys.Fs.make_dir_all("/blocked/inside")?
         let a = Accounts.at("/blocked")
-        Vault.write("euw:old@LeagueAccounts", "euw:old", "original")?
+        Vault.write("euw:old@LeagueAccounts", "euw:old", Password.of("original"))?
         assert (try a.add([sample("old"), sample("new")])).is_err()
         assert a.list.is_empty() && stored("euw:old")? == "original" && stored("euw:new")? == ""
     }
@@ -166,7 +178,7 @@ test "a refused deletion keeps the account" {
         VaultControl.refuse_delete("")
         a.delete(euw("user"))?
         assert a.list.is_empty() && stored("euw:user")? == ""
-        assert std.json.decode<Vec<Account>>(std.sys.Fs.read_text(FILE)?)?.is_empty()
+        assert std.json.decode<Vec<StoredAccount>>(std.sys.Fs.read_text(FILE)?)?.is_empty()
     }
 }
 
@@ -219,11 +231,11 @@ test "a backup with an unknown region or language changes nothing" {
 
 test "a matching old shared password moves to the account's own entry" {
     provide { Vault.Memory, Log.Null } {
-        Vault.write(SERVICE, "euw:user", "legacy")?
+        Vault.write(SERVICE, "euw:user", Password.of("legacy"))?
         assert load_password("euw:other")? == .None
-        assert load_password("euw:user")? == .Some("legacy")
+        assert load_password("euw:user")? == .Some(Password.of("legacy"))
         assert stored("euw:user")? == "legacy" && Vault.read(SERVICE)? == .None
-        Vault.write(SERVICE, "euw:other", "theirs")?
+        Vault.write(SERVICE, "euw:other", Password.of("theirs"))?
         delete_password("euw:user")?
         assert Vault.read(SERVICE)?.is_some()
     }

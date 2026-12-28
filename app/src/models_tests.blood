@@ -52,12 +52,12 @@ test "a failed fetch keeps the last known standing" {
 
 test "an account saved by the Rust version is read and written back the same" {
     let saved = r#"{"account_id":"u","name":"N#T","riot_id_not_found":false,"region":"euw","region_display":"EUW","description":"","tier":"Gold","division":"I","lp":"3","level":"9","reached_last_season":"N/A","finished_last_season":"N/A","tft":{"tier":"Unranked","division":"","lp":"","last_set":"N/A"},"rank_provenance":{"source":"OP.GG","fetchedAt":5,"sourceUpdatedAt":null,"freshness":"stale","freshUntil":null,"renewalAttempted":true,"renewalSucceeded":false,"error":"rate_limited"},"tft_provenance":null,"skip_profile_update":true,"ban":{"until":null},"phone_verified":true,"decay":{"readAt":1,"seenAt":2,"games":3,"solo":4,"flex":null,"flexDecayLimit":null}}"#
-    let account = std.json.decode<Account>(saved)?
+    let account = std.json.decode<StoredAccount>(saved)?.to_account()
     assert account.decay is .Some(_)
-    assert std.json.encode(account) == saved
+    assert std.json.encode(account.to_file()) == saved
 }
 
 test "the password never reaches the file" {
-    let account = Account { account_id: "u", name: "", server: "euw", region_display: "EUW", password: "secret" }
+    let account = Account { account_id: "u", name: "", server: "euw", region_display: "EUW", password: Password.of("secret") }
     assert !std.json.encode(account.to_file()).contains("secret")
 }

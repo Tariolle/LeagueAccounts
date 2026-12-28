@@ -27,7 +27,7 @@ layer Hub.Quick(end_after: u64): Hub needs { Lab, std.sys.Clock } {
     fn login_cancelled() -> bool { login_.load(.Acquire) == LOGIN_STOPS || rested_.load(.Acquire) >= end_after }
 }
 
-fn quick_account(id: str, name: str, password: str) -> Account { Account { account_id: id.clone(), name: name.clone(), server: "euw", region_display: "EUW", password: password.clone(), tier: "Gold", division: "II" } }
+fn quick_account(id: str, name: str, password: str) -> Account { Account { account_id: id.clone(), name: name.clone(), server: "euw", region_display: "EUW", password: Password.of(password), tier: "Gold", division: "II" } }
 
 /// Runs the app, with two accounts, until it closes.
 fn quick_run(settings: Settings) -> (World, Vec<News>) needs { Hub, Lab, Pc, Http, Renewals, Vault, Log, Assets, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
@@ -113,6 +113,14 @@ test "closing the window closes the Riot Client, and it isn't opened again" {
     provide { std.sys.SystemFs } { provide { Assets.Folder("la/assets") } { provide { std.sys.MemFs, Log.Null, Vault.Memory, std.sys.Random.Live, std.sys.Clock.Test, Renewals.Live, std.tasks.PoolTasks, Computer(world) } { provide { Hub.Quick(20_000) } {
         let (w, _) = quick_run(quick_on())
         assert !w.own && !w.window && !w.service && w.started.len() == 2
+    } } } }
+}
+
+test "a deleted account picked on a page that stops answering gives Riot's own window back" {
+    let world = World { lost_pick: true, ..open_riot() }
+    provide { std.sys.SystemFs } { provide { Assets.Folder("la/assets") } { provide { std.sys.MemFs, Log.Null, Vault.Memory, std.sys.Random.Live, std.sys.Clock.Test, Renewals.Live, std.tasks.PoolTasks, Computer(world) } { provide { Hub.Quick(6_000) } {
+        let (w, _) = quick_run(quick_on())
+        assert w.page_lost && w.window && !w.own
     } } } }
 }
 

@@ -130,7 +130,7 @@ fn pause(ms: u64) needs { Attempt } fails { Stopped } { go_on()?; Attempt.wait(m
 
 pub struct LoginOptions {
     pub name: str
-    pub password: str
+    pub password: Password
     /// What to start once signed in.
     pub game: Option<Game> = .None
     pub locale: Option<str> = .None
@@ -184,6 +184,7 @@ fn start_afresh() needs { Attempt, Pc, std.sys.Fs } {
     if in_match() { return }
     let .Some(service) = riot_client_path() else { return }
     let w = RiotWindow { service }
+    defer RiotWindow.done(move w)
     try { w.kept = w.service_args()? } catch { Stopped { .. } => return }
     w.close_client() catch { Stopped { .. } => () }
     if !runs(Pc.running(), "riotclientservices.exe") { w.start_service(false) catch { Stopped { .. } => () } }
@@ -195,6 +196,7 @@ fn sign_in_once(o: LoginOptions) -> LoginOutcome needs { Attempt, Pc, Http, Log,
     // Whatever happens, the hosts file and Riot's own window come back.
     let service = riot_client_path() ?? ""
     let window = RiotWindow { service: service.clone() }
+    defer RiotWindow.done(move window)
     let result: Result<LoginOutcome, LoginError> = try {
         if service.is_empty() { fail stop(.ClientMissing) }
         Result<LoginOutcome, LoginError>.Ok(sign_in_with(o, mut window)?)
@@ -596,7 +598,7 @@ fn launch(game: Game, o: LoginOptions) -> bool needs { Attempt, Pc, Http, Log, s
 }
 
 /// Types the login into the window used before this one.
-pub fn type_login(name: str, password: str) needs { Attempt, Pc, std.sys.Fs } fails { Stopped } {
+pub fn type_login(name: str, password: Password) needs { Attempt, Pc, std.sys.Fs } fails { Stopped } {
     Attempt.step(.Focus)
     Attempt.step(.Type)
     if !Pc.type_login(riot_client_path() ?? "", name, password) { fail stop(.TypingFailed) }

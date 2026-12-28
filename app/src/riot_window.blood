@@ -11,7 +11,8 @@ const UNREADABLE_MS: u64 = 2_000
 /// Riot's form is ready for a login this long after its window opened.
 const SETTLED_MS: u64 = 8_000
 
-pub struct RiotWindow {
+/// Holds the window this app started and the line to it, so it ends with `RiotWindow.done`.
+pub linear struct RiotWindow {
     /// `RiotClientServices.exe`.
     service: str
     /// The window this app started.
@@ -26,6 +27,13 @@ pub struct RiotWindow {
     away: bool = false
     /// Arguments of the service this app replaced, for every later start.
     kept: Vec<str> = []
+}
+
+/// Ends the window this app started if it is still there. Riot's usual one is `restore`'s work.
+fn RiotWindow.done(move w: RiotWindow) needs { Pc } {
+    let RiotWindow { own, line, .. } = w
+    if move line is .Some(open) { Pc.page_close(move open) }
+    if move own is .Some(started) { let _ = Pc.end(move started) }
 }
 
 /// Whether a restarted client needs this argument. Chat proxies such as Deceive start it with
@@ -92,12 +100,9 @@ fn RiotWindow.close_own(mut w: RiotWindow) needs { Attempt, Pc } fails { Stopped
     if w.line is .Some(line) { let _ = Pc.page_say(line, "{\"id\":0,\"method\":\"Browser.close\"}") }
     let started = Attempt.clock()
     if w.own is .Some(own) { while !Pc.ended(own) && Attempt.clock() - started < 3000 { Attempt.rest(100) } }
-    if w.line is .Some(line) { Pc.page_close(line) }
-    w.line = .None
-    if w.own is .Some(own) {
-        w.own = .None
-        if !Pc.end(own) { fail stop(.RendererFailed) }
-    }
+    let (line, own) = (std.mem.replace(mut w.line, .None), std.mem.replace(mut w.own, .None))
+    if move line is .Some(open) { Pc.page_close(move open) }
+    if move own is .Some(program) { if !Pc.end(move program) { fail stop(.RendererFailed) } }
 }
 
 /// Brings Riot's usual window back if this app closed it.
@@ -217,7 +222,7 @@ fn check_form(code: str) needs { Log } fails { Stopped } {
 }
 
 /// Signs in on Riot's login form.
-fn RiotWindow.sign_in(mut w: RiotWindow, name: str, password: str) needs { Attempt, Pc, Http, Log, Assets, std.sys.Fs } fails { Stopped } {
+fn RiotWindow.sign_in(mut w: RiotWindow, name: str, password: Password) needs { Attempt, Pc, Http, Log, Assets, std.sys.Fs } fails { Stopped } {
     if password.is_empty() { fail stop(.AuthRejected) }
     go_on()?
     Attempt.step(.SignIn)
@@ -240,7 +245,7 @@ fn RiotWindow.take_over(mut w: RiotWindow, name: str) -> bool needs { Attempt, P
 
 /// Sends the login with the form of the window this app started. `stay`: the account was picked
 /// in that window, so it stays on screen.
-fn RiotWindow.submit(mut w: RiotWindow, name: str, password: str, stay: bool) needs { Attempt, Pc, Http, Log, std.sys.Fs } fails { Stopped } {
+fn RiotWindow.submit(mut w: RiotWindow, name: str, password: Password, stay: bool) needs { Attempt, Pc, Http, Log, std.sys.Fs } fails { Stopped } {
     let .Some((_, port)) = w.usual else { fail stop(.RendererFailed) }
     let started = Attempt.clock()
     while !(w.run_script("globalThis.__leagueAccountsLogin.ready()", .RendererFormCheck)? is .Bool { value: true }) {
@@ -251,7 +256,7 @@ fn RiotWindow.submit(mut w: RiotWindow, name: str, password: str, stay: bool) ne
     if Attempt.clock() - w.opened < SETTLED_MS { pause(1500)? }
     let .Some(now) = riot_api() else { fail stop(.RendererFailed) }
     if now.port != port || now.session() != .SignedOut { fail stop(.AccountMismatch) }
-    let filled = w.run_script("globalThis.__leagueAccountsLogin.fill(${std.json.encode(name)},${std.json.encode(password)},$stay)", .RendererFill)?
+    let filled = w.run_script("globalThis.__leagueAccountsLogin.fill(${std.json.encode(name)},${std.json.encode(password.reveal().to_owned())},$stay)", .RendererFill)?
     if !(filled is .Bool { value: true }) { fail broken(fill_failure(filled.as_str() ?? "")) }
     if !(w.run_script("globalThis.__leagueAccountsLogin.submit()", .RendererSubmit)? is .Bool { value: true }) { fail broken(.RendererSubmit) }
     w.wait_for_answer(name, port)?
@@ -313,9 +318,11 @@ fn RiotWindow.open_own(mut w: RiotWindow, api: LocalApi) needs { Attempt, Pc, Ht
     let .Some(port) = Pc.free_port() else { fail broken(.RendererSpawn) }
     go_on()?
     for extra in ["--allow-chrome-dev-tools", "--remote-debugging-address=127.0.0.1", "--remote-debugging-port=$port"] { args.push(extra.clone()) }
-    w.own = .Some(Pc.start_owned(window_program(w.service), args) catch {
+    let started_program = Pc.start_owned(window_program(w.service), args) catch {
         la.win.WinError { code } => { if code == la.win.ELEVATION_REQUIRED { fail stop(.RiotElevated) }; fail broken(.RendererSpawn) }
-    })
+    }
+    let earlier = std.mem.replace(mut w.own, .Some(move started_program))
+    if move earlier is .Some(program) { let _ = Pc.end(move program) }
     let started = Attempt.clock()
     loop {
         go_on()?
@@ -326,7 +333,9 @@ fn RiotWindow.open_own(mut w: RiotWindow, api: LocalApi) needs { Attempt, Pc, Ht
             for page in json_items(json_read(answer.text()), []) {
                 if json_text(page, ["type"]) != "page" || json_text(page, ["title"]) != "Riot Client" { continue }
                 if page_path(json_text(page, ["webSocketDebuggerUrl"]), port) is .Some(path) {
-                    w.line = .Some(Pc.page_open(port, path) catch { _ => fail broken(.RendererConnect) })
+                    let line = Pc.page_open(port, path) catch { _ => fail broken(.RendererConnect) }
+                    let earlier_line = std.mem.replace(mut w.line, .Some(move line))
+                    if move earlier_line is .Some(open) { Pc.page_close(move open) }
                     w.opened = Attempt.clock()
                     return
                 }

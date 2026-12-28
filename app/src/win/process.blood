@@ -46,14 +46,23 @@ const NO_HANDLE: u64 = 0xFFFF_FFFF_FFFF_FFFF
 /// Windows' error for a program that must run as administrator.
 pub const ELEVATION_REQUIRED: u32 = 740
 
+/// An open handle of Windows. It must be closed once, on every way out of the code that holds it:
+/// Blood refuses to compile anything else.
+pub linear struct Handle { priv raw: u64 }
+
+/// `.None` for what Windows answers when it couldn't open one.
+pub fn Handle.of(raw: u64) -> Option<Handle> { if raw == 0 || raw == NO_HANDLE { .None } else { .Some(Handle { raw }) } }
+
+pub fn Handle.close(move h: Handle) needs { Kernel } { let Handle { raw } = h; let _ = Kernel.close(raw) }
+
+fn open_process(access: u32, process: u32) -> Option<Handle> needs { Kernel } { Handle.of(Kernel.open_process(access, 0, process)) }
+
 /// Waits until a process ends. False when it takes too long.
 pub fn wait_for_exit(process: u64, ms: u32) -> bool needs { Kernel } {
-    let handle = Kernel.open_process(SYNCHRONIZE, 0, process.to_u32())
-    // Windows doesn't know it any more.
-    if handle == 0 { return true }
-    let ended = Kernel.wait(handle, ms) == 0
-    let _ = Kernel.close(handle)
-    ended
+    // Otherwise Windows doesn't know it any more.
+    let .Some(handle) = open_process(SYNCHRONIZE, process.to_u32()) else { return true }
+    defer Handle.close(move handle)
+    Kernel.wait(handle.raw, ms) == 0
 }
 
 /// A running program, its file name in lower case.
@@ -62,67 +71,61 @@ pub struct Running { pub name: str, pub process: u32, pub parent: u32 }
 
 pub fn processes() -> Vec<Running> needs { Kernel, Mem } {
     let out: Vec<Running> = []
-    let snapshot = Kernel.snapshot(2, 0)
-    if snapshot == NO_HANDLE { return out }
+    let .Some(snapshot) = Handle.of(Kernel.snapshot(2, 0)) else { return out }
+    defer Handle.close(move snapshot)
     let pad = Pad.new(640)
     let entry = pad.reserve(568)
     pad.put_u32(entry, 568)
-    let more = Kernel.first_process(snapshot, entry) != 0
+    let more = Kernel.first_process(snapshot.raw, entry) != 0
     while more {
         out.push(Running { name: std.text.ascii_lower_str(read_wide(entry + 44, 260)), process: read_u32(entry + 8), parent: read_u32(entry + 32) })
-        more = Kernel.next_process(snapshot, entry) != 0
+        more = Kernel.next_process(snapshot.raw, entry) != 0
     }
     Pad.close(move pad)
-    let _ = Kernel.close(snapshot)
     out
 }
 
-fn image_of(handle: u64) -> Option<str> needs { Kernel, Mem } {
+fn image_of(handle: Handle) -> Option<str> needs { Kernel, Mem } {
     let pad = Pad.new(8208)
     defer Pad.close(move pad)
     let buffer = pad.reserve(8192)
     let size: u32 = 4096
-    if Kernel.image_name(handle, 0, buffer, mut size) == 0 { return .None }
+    if Kernel.image_name(handle.raw, 0, buffer, mut size) == 0 { return .None }
     .Some(read_wide(buffer, size.to_u64()))
 }
 
 /// Where the program running as `process` is.
 pub fn process_path(process: u32) -> Option<str> needs { Kernel, Mem } {
-    let handle = Kernel.open_process(LIMITED_INFORMATION, 0, process)
-    if handle == 0 { return .None }
-    let path = image_of(handle)
-    let _ = Kernel.close(handle)
-    path
+    let .Some(handle) = open_process(LIMITED_INFORMATION, process) else { return .None }
+    defer Handle.close(move handle)
+    image_of(handle)
 }
 
 /// Whether `process` ended, also while Windows still lists it. False when that can't be read.
 pub fn has_exited(process: u32) -> bool needs { Kernel, Mem } {
-    let handle = Kernel.open_process(LIMITED_INFORMATION, 0, process)
-    if handle == 0 { return Mem.last_error() == NO_SUCH_PROCESS }
+    let .Some(handle) = open_process(LIMITED_INFORMATION, process) else { return Mem.last_error() == NO_SUCH_PROCESS }
+    defer Handle.close(move handle)
     let code: u32 = 0
-    let read = Kernel.exit_code(handle, mut code) != 0
-    let _ = Kernel.close(handle)
+    let read = Kernel.exit_code(handle.raw, mut code) != 0
     read && code != STILL_ACTIVE
 }
 
 /// Whether Windows refuses to let this app end `process`, as for one running as administrator.
 pub fn protected(process: u32) -> bool needs { Kernel, Mem } {
-    let handle = Kernel.open_process(TERMINATE, 0, process)
-    if handle == 0 { return Mem.last_error() == ACCESS_DENIED }
-    let _ = Kernel.close(handle)
+    let .Some(handle) = open_process(TERMINATE, process) else { return Mem.last_error() == ACCESS_DENIED }
+    Handle.close(move handle)
     false
 }
 
 /// What `process` was started with, the program itself first.
 pub fn process_args(process: u32) -> Option<Vec<str>> needs { Kernel, Mem } {
-    let handle = Kernel.open_process(LIMITED_INFORMATION, 0, process)
-    if handle == 0 { return .None }
+    let .Some(handle) = open_process(LIMITED_INFORMATION, process) else { return .None }
+    defer Handle.close(move handle)
     let pad = Pad.new(131_200)
     defer Pad.close(move pad)
     let needed: u32 = 0
     let buffer = pad.reserve(66_000)
-    let status = Kernel.query(handle, 60, buffer, 66_000, mut needed)
-    let _ = Kernel.close(handle)
+    let status = Kernel.query(handle.raw, 60, buffer, 66_000, mut needed)
     if status < 0 { return .None }
     let units = (read_u32(buffer) & 0xFFFF).to_u64() / 2
     let line = read_wide(read_u64(buffer + 8), units)
@@ -152,16 +155,15 @@ pub fn clean_environment() needs { Kernel, Mem } {
     Pad.close(move pad)
 }
 
-/// A started program: its handle, and the job that ends it with this app (0 when it stays).
-@derive(Copy, Eq)
-pub struct Started { pub handle: u64, pub job: u64 }
+/// A started program: its handle, and the job that ends it with this app.
+pub linear struct Started { priv handle: Handle, priv job: Handle }
 
 /// Where a new program goes: beside this app, inside a job, or under another program, whose jobs
 /// it gets instead of this app's.
 @derive(Copy, Eq)
 enum Place { Beside, Inside(u64), Under(u64) }
 
-fn create(program: str, args: [str], flags: u32, place: Place) -> u64 needs { Kernel, Mem } fails { WinError } {
+fn create(program: str, args: [str], flags: u32, place: Place) -> Handle needs { Kernel, Mem } fails { WinError } {
     let line = command_line(program, args)
     let pad = Pad.new(1024 + (program.len() + line.len()) * 2)
     defer Pad.close(move pad)
@@ -200,7 +202,7 @@ fn create(program: str, args: [str], flags: u32, place: Place) -> u64 needs { Ke
     if extended { Kernel.attributes_end(list) }
     if ok == 0 { fail WinError { code } }
     let _ = Kernel.close(read_u64(out + 8))
-    read_u64(out)
+    Handle { raw: read_u64(out) }
 }
 
 /// Starts a program that outlives this app, also when this app runs inside a job of its own.
@@ -212,45 +214,42 @@ pub fn start_free(program: str, args: [str]) needs { Kernel, User, Mem } fails {
             try { create_under_desktop(program, args)? } catch { WinError { .. } => create(program, args, 0, .Beside)? }
         } else { fail WinError { code } }
     }
-    let _ = Kernel.close(handle)
+    Handle.close(move handle)
 }
 
-fn create_under_desktop(program: str, args: [str]) -> u64 needs { Kernel, User, Mem } fails { WinError } {
+fn create_under_desktop(program: str, args: [str]) -> Handle needs { Kernel, User, Mem } fails { WinError } {
     let window = User.desktop()
     let process: u32 = 0
     if window != 0 { let _ = User.window_thread(window, mut process) }
     if process == 0 { fail WinError { code: Mem.last_error() } }
-    let desktop = Kernel.open_process(CREATE_CHILD, 0, process)
-    if desktop == 0 { fail WinError { code: Mem.last_error() } }
-    defer { let _ = Kernel.close(desktop) }
-    create(program, args, 0, .Under(desktop))?
+    let .Some(desktop) = open_process(CREATE_CHILD, process) else { fail WinError { code: Mem.last_error() } }
+    defer Handle.close(move desktop)
+    create(program, args, 0, .Under(desktop.raw))?
 }
 
 /// Starts a program that ends with this app, however this app ends, along with all it started.
 pub fn start_owned(program: str, args: [str]) -> Started needs { Kernel, Mem } fails { WinError } {
-    let job = Kernel.create_job(0, 0)
-    if job == 0 { fail WinError { code: Mem.last_error() } }
-    try {
-        let pad = Pad.new(192)
-        let limits = pad.reserve(144)
-        pad.put_u32(limits + 16, 0x2000)
-        let ok = Kernel.set_job(job, 9, limits, 144)
-        let code = if ok == 0 { Mem.last_error() } else { 0 }
-        Pad.close(move pad)
-        if ok == 0 { fail WinError { code } }
-        Started { handle: create(program, args, 0, .Inside(job))?, job }
-    } catch {
-        WinError { code } => { let _ = Kernel.close(job); fail WinError { code } }
-    }
+    let .Some(job) = Handle.of(Kernel.create_job(0, 0)) else { fail WinError { code: Mem.last_error() } }
+    errdefer Handle.close(move job)
+    let pad = Pad.new(192)
+    let limits = pad.reserve(144)
+    pad.put_u32(limits + 16, 0x2000)
+    let ok = Kernel.set_job(job.raw, 9, limits, 144)
+    let code = if ok == 0 { Mem.last_error() } else { 0 }
+    Pad.close(move pad)
+    if ok == 0 { fail WinError { code } }
+    let handle = create(program, args, 0, .Inside(job.raw))?
+    Started { handle, job }
 }
 
-pub fn Started.ended(s: Started) -> bool needs { Kernel } { Kernel.wait(s.handle, 0) == 0 }
+pub fn Started.ended(s: Started) -> bool needs { Kernel } { Kernel.wait(s.handle.raw, 0) == 0 }
 
 /// Ends an owned program with everything it started. False when it doesn't close.
-pub fn Started.end(s: Started) -> bool needs { Kernel } {
-    if s.job != 0 { let _ = Kernel.close(s.job) }
-    let ended = Kernel.wait(s.handle, 5000) == 0
-    let _ = Kernel.close(s.handle)
+pub fn Started.end(move s: Started) -> bool needs { Kernel } {
+    let Started { handle, job } = s
+    Handle.close(move job)
+    let ended = Kernel.wait(handle.raw, 5000) == 0
+    Handle.close(move handle)
     ended
 }
 
@@ -258,8 +257,8 @@ pub fn Started.end(s: Started) -> bool needs { Kernel } {
 pub fn run_hidden(program: str, args: [str], ms: u32) -> bool needs { Kernel, Mem } {
     try {
         let handle = create(program, args, 0, .Beside)?
-        let done = Kernel.wait(handle, ms) == 0
-        let _ = Kernel.close(handle)
+        let done = Kernel.wait(handle.raw, ms) == 0
+        Handle.close(move handle)
         done
     } catch { WinError { .. } => false }
 }
@@ -406,18 +405,17 @@ pub fn type_into_riot(service: str, name: str, password: str) -> bool needs { Ke
         stable += 1
         if stable < 3 { continue }
         // One handle for the whole time: the number of a closed process can be used again.
-        let handle = Kernel.open_process(LIMITED_INFORMATION | SYNCHRONIZE, 0, process)
-        if handle == 0 { return false }
+        let .Some(handle) = open_process(LIMITED_INFORMATION | SYNCHRONIZE, process) else { return false }
         let right = if image_of(handle) is .Some(image) { is_riot_window(image, service) } else { false }
         let typed = right && type_login(handle, process, now, name, password)
-        let _ = Kernel.close(handle)
+        Handle.close(move handle)
         return typed
     }
     false
 }
 
 /// Name, Tab, password, Enter. Checks before each that the same window still has the keyboard.
-fn type_login(handle: u64, process: u32, window: u64, name: str, password: str) -> bool needs { Kernel, User, Mem, std.sys.Clock } {
+fn type_login(handle: Handle, process: u32, window: u64, name: str, password: str) -> bool needs { Kernel, User, Mem, std.sys.Clock } {
     let done = keys_released()
     for step in 0..4 {
         let text = if step == 0 { name.clone() } else if step == 2 { password.clone() } else { "" }
@@ -436,10 +434,10 @@ fn type_login(handle: u64, process: u32, window: u64, name: str, password: str) 
     done
 }
 
-fn still_there(handle: u64, process: u32, window: u64) -> bool needs { Kernel, User } {
+fn still_there(handle: Handle, process: u32, window: u64) -> bool needs { Kernel, User } {
     let now: u32 = 0
     let _ = User.window_thread(window, mut now)
-    Kernel.wait(handle, 0) == 258 && User.foreground() == window && now == process
+    Kernel.wait(handle.raw, 0) == 258 && User.foreground() == window && now == process
 }
 
 test "only the Riot Client of this installation is typed into" {

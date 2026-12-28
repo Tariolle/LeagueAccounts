@@ -1,7 +1,7 @@
 namespace la
 
 fn fields(line: str) -> str {
-    if parse_account_line(line) is .Some(f) { "${f.account_id}|${f.name}|${f.password}" } else { "refused" }
+    if parse_account_line(line) is .Some(f) { "${f.account_id}|${f.name}|${f.password.reveal()}" } else { "refused" }
 }
 
 test "imported lines have two or three fields" {
@@ -42,13 +42,13 @@ fn drawn_password(mut t: std.Tape, most: u64) -> str {
 @tag("generated")
 test "an imported password is whole, or its line is refused" (seed: u64, mut t: std.Tape) {
     let password = drawn_password(mut t, 7)
-    if parse_account_line("user--$password") is .Some(l) { assert "${l.account_id}|${l.name}|${l.password}" == "user||$password" }
+    if parse_account_line("user--$password") is .Some(l) { assert "${l.account_id}|${l.name}|${l.password.reveal()}" == "user||$password" }
 }
 
 @tag("generated")
 test "an imported password after a Riot ID is whole, or its line is refused" (seed: u64, mut t: std.Tape) {
     let password = drawn_password(mut t, 12)
-    if parse_account_line("user--Name#TAG--$password") is .Some(l) { assert "${l.account_id}|${l.name}|${l.password}" == "user|Name#TAG|$password" }
+    if parse_account_line("user--Name#TAG--$password") is .Some(l) { assert "${l.account_id}|${l.name}|${l.password.reveal()}" == "user|Name#TAG|$password" }
 }
 
 test "ranks sort by tier, division, then LP" {

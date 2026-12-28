@@ -103,7 +103,7 @@ pub struct Core {
     pub player: str = ""
     pub asking_player: bool = false
     /// The password last copied, until it is wiped.
-    pub copied: Option<(str, u64)> = .None
+    pub copied: Option<(Password, u64)> = .None
 }
 
 /// Passes jobs and news between the window and the work.

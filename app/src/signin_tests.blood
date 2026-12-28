@@ -12,7 +12,7 @@ test "a login that waits for its turn can be cancelled, and holds off another" {
     provide { std.sys.MemFs, Log.Null, Hub.Test, Vault.Memory, Assets.None, std.sys.Clock.Test, Renewals.Live, std.tasks.PoolTasks, Computer(world) } {
         let core = button_core()
         defer { let _ = Mutex.into_inner(move core) }
-        let player = Account { account_id: "Player", name: "Player#EUW", server: "euw", region_display: "EUW", password: "dummy-password" }
+        let player = Account { account_id: "Player", name: "Player#EUW", server: "euw", region_display: "EUW", password: Password.of("dummy-password") }
         core.with { mut c => c.accounts.list = [player.clone()] }
         let wanted = LoginRequest { key: player.key(), tft: false, close_league: false, launch_banned: false }
         ask_login(wanted)

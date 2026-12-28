@@ -29,7 +29,7 @@ pub fn region_display(server: str) -> str {
 pub struct ImportLine {
     pub account_id: str
     pub name: str
-    pub password: str
+    pub password: Password
 }
 
 /// `Name#TAG`, whose tag has the 3 to 5 letters or digits that Riot allows, in any alphabet.
@@ -66,7 +66,7 @@ pub fn parse_account_line(line: str) -> Option<ImportLine> {
         _ => return .None
     }
     if id.is_empty() || password.is_empty() { return .None }
-    .Some(ImportLine { account_id: id, name, password })
+    .Some(ImportLine { account_id: id, name, password: Password.of(password) })
 }
 
 /// Orders accounts: highest tier first, then division I to IV, then most LP.
