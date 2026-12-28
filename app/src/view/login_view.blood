@@ -1,4 +1,4 @@
-/// The sign-in screen.
+/// The sign-in screen, and the card it becomes beside the page.
 namespace la.view
 
 fn step_name(step: Step) -> str {
@@ -25,99 +25,244 @@ fn remaining(ms: u64) -> str {
 }
 
 fn login_screen(mut v: ui.View<Msg>, s: State, l: Login, size: ui.Size) {
-    cover(mut v, "login", TITLE_BAR, ui.Color.clear(), fade(mut v, s, "login-fade", 350, true), .Nothing, |mut v| login_body(mut v, s, l, size))
+    cover(mut v, "login", ui.Color.clear(), fade(mut v, s, "login-fade", 350, true), .Nothing, |mut v| {
+        title_keys(mut v)
+        login_body(mut v, s, l, size)
+    })
 }
 
 fn login_body(mut v: ui.View<Msg>, s: State, l: Login, size: ui.Size) {
     let low = size.h <= 730.0
     let account = s.account(l.key)
-    let title_color = match l.ending { .Some(.Success) => 0xBDE6D6, .Some(.Error) => 0xFF8A8A, _ => CREAM }
+    let wide = std.num.min(TRACK_WIDTH, size.w - 60.0)
     v.col("stage-place", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, pad: ui.Insets.all(30.0) }, |mut v| {
-        v.col("stage", ui.Box { w: .Fixed { pt: std.num.min(820.0, size.w - 60.0) }, h: .Hug, align: .Center, gap: if low { 22.0 } else { 34.0 }, style: v.style(ui.Style { opacity: interactive(enter(mut v, "content", 200)) }) }, |mut v| {
-            v.col("who", ui.Box { w: .Fill, h: .Hug, align: .Center }, |mut v| {
-                v.col("orbit", ui.Box { w: .Fixed { pt: 340.0 }, h: .Fixed { pt: if low { 160.0 } else { 230.0 } }, align: .Center, justify: .Center }, |mut v| {
-                    if l.ending.is_none() {
-                        let part: f32 = if low { 0.733 } else { 1.0 }
-                        loader(mut v, "loader", 260.0 * part, 132.0 * part, s.still)
-                    } else if account is .Some(a) {
-                        let part: f32 = if low { 0.724 } else { 1.0 }
-                        let tier = std.num.min(a.rank(s.mode).index(), la.UNRANKED)
-                        let settled = v.tween(v.scope_id().child("settle"), 0.0, 1.0, 500, .Glide)
-                        let box = ui.Size { w: LOGIN_CREST.0.to_f32() * part, h: LOGIN_CREST.1.to_f32() * part }
-                        v.image_styled("crest", box, s.art.find(crest_name(tier, LOGIN_CREST)), v.style(ui.Style { opacity: 0.5 + settled * 0.5, offset_y: 5.0 * (1.0 - settled) }))
-                    }
-                })
-                gap_h(mut v, "orbit-gap", 10.0)
-                line(mut v, "title", s.caps(l.title), 30.0, TITLE, rgb(title_color))
-                gap_h(mut v, "title-gap", 6.0)
-                line(mut v, "account", if account is .Some(a) { label(a) } else { l.key.account_id.clone() }, 16.0, BODY, rgb(0xBFAC83))
+        v.col("stage", ui.Box { w: .Fixed { pt: std.num.min(820.0, size.w - 60.0) }, h: .Hug, align: .Center, style: v.style(ui.Style { opacity: interactive(enter(mut v, "content", 200)) }) }, |mut v| {
+            v.col("orbit", ui.Box { w: .Fixed { pt: 340.0 }, h: .Fixed { pt: if low { 160.0 } else { 230.0 } }, align: .Center, justify: .Center }, |mut v| {
+                if l.ending.is_none() {
+                    let part: f32 = if low { 0.733 } else { 1.0 }
+                    loader(mut v, "loader", 260.0 * part, 132.0 * part, s.still)
+                } else if account is .Some(a) {
+                    let part: f32 = if low { 0.724 } else { 1.0 }
+                    let tier = std.num.min(a.rank(s.mode).index(), la.UNRANKED)
+                    let settled = v.tween(v.scope_id().child("settle"), 0.0, 1.0, 500, .Glide)
+                    let box = ui.Size { w: LOGIN_CREST.0.to_f32() * part, h: LOGIN_CREST.1.to_f32() * part }
+                    v.image_styled("crest", box, s.art.find(crest_name(tier, LOGIN_CREST)), v.style(ui.Style { opacity: 0.5 + settled * 0.5, offset_y: 5.0 * (1.0 - settled) }))
+                }
             })
-            v.col("details", ui.Box { w: .Fill, h: .Hug, align: .Center }, |mut v| {
-                steps(mut v, s, l, std.num.min(820.0, size.w - 60.0))
+            gap_h(mut v, "orbit-gap", 8.0)
+            let (name, tag) = split_riot_id(if account is .Some(a) { label(a) } else { l.key.account_id.clone() })
+            v.row("who", ui.Box { w: .Hug, h: .Hug }, |mut v| {
+                line(mut v, "name", name, 32.0, TITLE, rgb(CREAM))
+                if !tag.is_empty() { line(mut v, "tag", "#$tag", 32.0, TITLE, rgb(0x7A6C4C)) }
+            })
+            gap_h(mut v, "who-gap", if low { 18.0 } else { 26.0 })
+            if !l.steps.is_empty() { track(mut v, s, l, wide, 24.0); gap_h(mut v, "track-gap", 10.0) }
+            let (what, text, ink) = s.login_now(l)
+            v.stack("status", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 } }, |mut v| {
+                now_saying(mut v, s, what, |mut v| line(mut v, "text", text, if l.ending.is_some() { 21.0 } else { 16.0 }, if l.ending.is_some() { TITLE } else { BODY }, ink))
+            })
+            // As tall when it is empty, so that nothing moves when it fills.
+            v.col("detail", ui.Box { w: .Fill, h: .Hug, min_h: 42.0, align: .Center, pad: ui.Insets { left: 0.0, top: 4.0, right: 0.0, bottom: 0.0 } }, |mut v| {
                 if l.percent is .Some(percent) {
-                    gap_h(mut v, "percent-gap", 18.0)
-                    line(mut v, "percent", s.words.say_with("login.update.percent", [la.slot("percent", "$percent")]), 14.0, BODY, rgb(GOLD))
-                    if l.remaining_ms > 0 { gap_h(mut v, "left-gap", 2.0); line(mut v, "left", s.words.say_with("login.update.remaining", [la.slot("time", remaining(l.remaining_ms))]), 13.0, BODY, rgb(0xA1AFB4)) }
+                    v.row("update", ui.Box { w: .Hug, h: .Hug, gap: 14.0 }, |mut v| {
+                        line(mut v, "percent", s.words.say_with("login.update.percent", [la.slot("percent", "$percent")]), 13.0, BODY, rgb(GOLD))
+                        if l.remaining_ms > 0 { line(mut v, "left", s.words.say_with("login.update.remaining", [la.slot("time", remaining(l.remaining_ms))]), 13.0, BODY, rgb(0xA1AFB4)) }
+                    })
+                } else if !l.message.is_empty() {
+                    let style = v.style(ui.Style { font: ui.Font.aligned(13.0, PROSE, .Center), color: .Some(rgb(if l.ending.is_none() { TAN } else { 0xA1AFB4 })), opacity: enter(mut v, "message-${l.message}", 200) })
+                    v.text_box("message", l.message, .Fixed { pt: std.num.min(520.0, size.w - 60.0) }, .Hug, style)
                 }
-                if !l.message.is_empty() {
-                    gap_h(mut v, "message-gap", 16.0)
-                    let style = v.style(ui.Style { font: ui.Font.aligned(13.0, PROSE, .Center), color: .Some(rgb(0xA1AFB4)) })
-                    v.text_box("message", l.message, .Fixed { pt: 520.0 }, .Hug, style)
+            })
+            gap_h(mut v, "actions-gap", 20.0)
+            v.row("actions", ui.Box { w: .Hug, h: .Hug, gap: 10.0 }, |mut v| {
+                if l.ending.is_none() {
+                    button(mut v, s, "leave", s.say("window.minimize"), ButtonSpec { h: 38.0, pad: 17.0 }, .LeaveLogin)
+                    button(mut v, s, "cancel", s.say("common.cancel"), ButtonSpec { h: 38.0, pad: 17.0, enabled: !l.cancelling }, .CancelLogin)
+                } else {
+                    if l.retry { button(mut v, s, "retry", s.say("load.retry"), ButtonSpec { look: .Primary, h: 38.0, pad: 18.0 }, .RetryLogin) }
+                    button(mut v, s, "close", s.say("common.close"), ButtonSpec { look: .Primary, h: 38.0, pad: 18.0 }, .CloseLogin)
                 }
-                gap_h(mut v, "actions-gap", 26.0)
-                v.row("actions", ui.Box { w: .Hug, h: .Hug, gap: 10.0 }, |mut v| {
-                    if l.ending.is_none() {
-                        button(mut v, s, "cancel", s.say("common.cancel"), ButtonSpec { h: 38.0, pad: 17.0, enabled: !l.cancelling }, .CancelLogin)
-                    } else {
-                        if l.retry { button(mut v, s, "retry", s.say("load.retry"), ButtonSpec { look: .Primary, h: 38.0, pad: 18.0 }, .RetryLogin) }
-                        button(mut v, s, "close", s.say("common.close"), ButtonSpec { look: .Primary, h: 38.0, pad: 18.0 }, .CloseLogin)
-                    }
-                })
             })
         })
     })
 }
 
-/// The steps as a track of nodes, lit as far as the sign-in got.
-fn steps(mut v: ui.View<Msg>, s: State, l: Login, width: f32) {
-    let count = l.steps.len()
-    if count == 0 { return }
-    let w = width / count.to_f32()
-    v.stack("steps", ui.Box { w: .Fixed { pt: width }, h: .Hug }, |mut v| {
-        v.row("track", ui.Box { w: .Fill, h: .Fixed { pt: 24.0 }, align: .Center, pad: ui.Insets.xy(w / 2.0 + 20.0, 0.0), gap: 40.0 }, |mut v| {
-            for i in 1..count {
-                let state = l.steps[i].1
-                let lit = highlight(mut v, "lit-$i", state != .Waiting, 300)
-                let failed = highlight(mut v, "failed-$i", state == .Failed, 300)
-                let dim = rgba(GOLD, 0.15)
-                let style = ui.Style { gradient: .Some(ui.Gradient { from: dim.mix_srgb(rgb(BRONZE), lit), to: dim.mix_srgb(rgb(GOLD).mix_srgb(rgb(0xA83A3C), failed), lit) }) }
-                v.rect("part-$i", ui.Box { w: .Fixed { pt: w - 40.0 }, h: .Fixed { pt: 2.0 }, style: v.style(style) })
-            }
+/// What the sign-in is doing, or how it ended: a name for it, the text and its colour.
+fn State.login_now(s: State, l: Login) -> (str, str, ui.Color) {
+    if l.ending is .Some(how) { return ("ending", l.title.clone(), rgb(match how { .Success => 0xBDE6D6, .Error => 0xFF8A8A, .Info => CREAM })) }
+    for (step, state) in l.steps {
+        if state != .Active { continue }
+        let name = step_name(if step == .LaunchGame && l.updating { .Updating } else { step })
+        return (name.clone(), s.say(name), rgb(CREAM))
+    }
+    ("title", l.title.clone(), rgb(CREAM))
+}
+
+/// Text that rises into the place of the one before it, once that has faded away.
+fn now_saying(mut v: ui.View<Msg>, s: State, what: str, body: |mut ui.View<Msg>| -> ()) {
+    let part = v.tween(v.scope_id().child("say-$what"), 0.0, 1.0, 360, .Linear, 110)
+    let risen = ui.motion.ease(std.num.clamp((part - 0.3) / 0.7, 0.0, 1.0))
+    let motion = ui.Style { offset_y: 7.0 * (1.0 - risen), opacity: interactive(risen), fade_exit: !s.still, exit_ms: 110 }
+    let place = v.open_col(what, ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: v.style(motion) })
+    body(mut v)
+    v.end(move place)
+}
+
+/// The sign-in that goes on beside the page, among the notices. `covered` by a dialog, it can only
+/// be looked at.
+fn login_card(mut v: ui.View<Msg>, s: State, l: Login, most: f32, covered: bool) {
+    let w = std.num.min(CARD_WIDTH, most)
+    let risen = v.tween(v.scope_id().child("login-rise"), 0.0, 1.0, 420, .Glide)
+    let motion = ui.Style { offset_y: 18.0 * (1.0 - risen), ..fade(mut v, s, "login-fade", 260, true) }
+    framed(mut v, s, "login-card", w, motion, |mut v| {
+        let running = l.ending.is_none()
+        v.col("inside", ui.Box { w: .Fill, h: .Hug, gap: 8.0, pad: ui.Insets { left: 16.0, top: 13.0, right: if running { 14.0 } else { 40.0 }, bottom: if running { 8.0 } else { 14.0 } } }, |mut v| {
+            v.row("line", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 12.0 }, |mut v| {
+                login_summary(mut v, s, l, covered)
+                if running { button(mut v, s, "cancel", s.say("common.cancel"), ButtonSpec { h: 30.0, pad: 13.0, enabled: !l.cancelling && !covered }, .CancelLogin) }
+            })
+            if running { track(mut v, s, l, w - 34.0, 12.0) }
+            if l.retry { button(mut v, s, "retry", s.say("load.retry"), ButtonSpec { look: .Primary, h: 32.0, pad: 16.0, enabled: !covered }, .RetryLogin) }
         })
-        v.row("nodes", ui.Box { w: .Fill, h: .Hug }, |mut v| {
-            for i in 0..count {
-                let (step, state) = l.steps[i]
-                let name = if step == .LaunchGame && l.updating { "login.step.updating" } else { step_name(step) }
-                v.col("step-$i", ui.Box { w: .Fixed { pt: w }, h: .Hug, align: .Center, gap: 12.0, pad: ui.Insets.xy(8.0, 0.0) }, |mut v| {
-                    let active = highlight(mut v, "active", state == .Active, 300)
-                    let done = highlight(mut v, "done", state == .Done, 300)
-                    let failed = highlight(mut v, "failed", state == .Failed, 300)
-                    let ink = rgb(0x7C8D98).mix_srgb(rgb(CREAM), active).mix_srgb(rgb(MUTED), done).mix_srgb(rgb(0xF48B8B), failed)
-                    let ring = rgb(0x493A1F).mix_srgb(rgb(GOLD), done).mix_srgb(rgb(0xE05252), failed).with_alpha(1.0 - active)
-                    let fill = rgb(VOID).mix_srgb(rgb(0x1B0A0E), failed).with_alpha(1.0 - active)
-                    let node = v.style(ui.Style { radius: 12.0, border_w: 1.0, border: .Some(ring), bg: .Some(fill) })
-                    v.col("node", ui.Box { w: .Fixed { pt: 24.0 }, h: .Fixed { pt: 24.0 }, align: .Center, justify: .Center, style: node }, |mut v| {
-                        let (key, art, size): (str, str, f32) = match state {
-                            .Active => ("ring", RING, 24.0)
-                            .Done => ("check", icon_name("check", 13, .Gold), 13.0)
-                            .Failed => ("cross", icon_name("control-close", 13, .Danger), 13.0)
-                            .Waiting => return
-                        }
-                        v.image_styled(key, ui.Size { w: size, h: size }, s.art.find(art), v.style(ui.Style { opacity: enter(mut v, key, 200) }))
-                    })
-                    v.text_box("name", s.say(name), .Fill, .Hug, v.style(ui.Style { font: ui.Font.aligned(13.0, PROSE, .Center), color: .Some(ink) }))
+        if !running && !covered { close_cross(mut v, s, .CloseLogin) }
+    })
+}
+
+/// Who signs in and how far it got. A click opens the whole screen again.
+fn login_summary(mut v: ui.View<Msg>, s: State, l: Login, covered: bool) {
+    let opens = l.ending.is_none() && !covered
+    let hovered = opens && v.hover_within(v.scope_id().child("open"))
+    let (_, now, _) = s.login_now(l)
+    let text = if l.percent is .Some(percent) { s.words.say_with("login.update.percent", [la.slot("percent", "$percent")]) }
+        else if l.message.is_empty() { now.clone() } else { l.message.clone() }
+    let name = if s.account(l.key) is .Some(a) { label(a) } else { l.key.account_id.clone() }
+    v.row("open", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 12.0 }, |mut v| {
+        if l.ending.is_none() { spinner(mut v, s, "ring", 24.0) }
+        else { icon(mut v, s, "sign", if l.ending == .Some(.Error) { "warning" } else { "info-icon" }, 17, if l.ending == .Some(.Error) { .Danger } else { .Gold }) }
+        v.col("text", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }, |mut v| {
+            let lit = highlight(mut v, "hover", hovered, 160)
+            v.text_box("title", if l.ending.is_some() { "${l.title} ($name)" } else { name }, .Fill, .Hug, v.style(type_style(14.0, TITLE, blend(CREAM, 0xFFFFFF, lit))))
+            prose(mut v, "body", text, 12.0, blend(MUTED, CREAM, lit))
+        })
+    })
+    if opens { v.on_click(.OpenLogin); pressed_by_enter(mut v, .OpenLogin) }
+}
+
+const TRACK_WIDTH: f32 = 460.0
+const CARD_WIDTH: f32 = 380.0
+/// Between two steps, and the thickness of the line.
+const TRACK_GAP: f32 = 5.0
+const TRACK_LINE: f32 = 3.0
+/// The client's light blue, for what is happening now.
+const HEXTECH: u32 = 0x0AC8B9
+const LIGHT_NS: u64 = 1_700_000_000
+
+/// How many steps are behind, with the part of a game update that is done. A step that failed is
+/// drawn whole.
+fn Login.travelled(l: Login) -> f32 {
+    let steps: f32 = 0.0
+    for (step, state) in l.steps {
+        match state {
+            .Done | .Failed => { steps += 1.0 }
+            .Active => if step == .LaunchGame && l.percent is .Some(percent) { steps += std.num.min(percent, 100).to_f32() / 100.0 }
+            .Waiting => {}
+        }
+    }
+    steps
+}
+
+/// The steps as one thin line with a part for each. Gold runs along it as they are done, and a light
+/// runs along the part that is under way.
+fn track(mut v: ui.View<Msg>, s: State, l: Login, w: f32, h: f32) {
+    let line = TrackLine {
+        count: l.steps.len()
+        gone: v.tween(v.scope_id().child("gone"), l.travelled(), l.travelled(), 700, .Ease)
+        failed: highlight(mut v, "failed", l.ending == .Some(.Error), 300)
+        shine: if l.ending == .Some(.Success) { v.tween(v.scope_id().child("shine"), 0.0, 1.0, 900) } else { 1.0 }
+        active: .None, broken: .None, moves: l.ending.is_none() && !s.still
+    }
+    for i in 0..l.steps.len() {
+        if l.steps[i].1 == .Active { line.active = .Some(i) }
+        if l.steps[i].1 == .Failed { line.broken = .Some(i) }
+    }
+    let part = line.part(w)
+    let whole = std.num.max(line.gone / line.count.to_f32() * w, 1.0)
+    v.stack("track", ui.Box.fixed(w, h), |mut v| {
+        v.row("line", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: TRACK_GAP }, |mut v| {
+            for i in 0..line.count {
+                let done = part * std.num.clamp(line.gone - i.to_f32(), 0.0, 1.0)
+                let from = i.to_f32() * (part + TRACK_GAP)
+                let red = if line.broken == .Some(i) { line.failed } else { 0.0 }
+                let gold = ui.Gradient { from: golden(from, whole).mix_srgb(rgb(0xA83A3C), red), to: golden(from + done, whole).mix_srgb(rgb(0xE05252), red) }
+                let now = highlight(mut v, "now-$i", line.active == .Some(i), 300)
+                let ground = rgba(GOLD, 0.2).mix_srgb(rgba(HEXTECH, 0.38), now)
+                v.row("part-$i", ui.Box { w: .Fixed { pt: part }, h: .Fixed { pt: TRACK_LINE } }, |mut v| {
+                    if done > 0.0 { v.rect("gold", ui.Box { w: .Fixed { pt: done }, h: .Fill, style: v.style(ui.Style { gradient: .Some(gold) }) }) }
+                    if done < part { v.rect("ground", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ground) }) }) }
                 })
             }
         })
+        if line.moves || line.shine < 1.0 { v.canvas("lights", ui.Size { w, h }, |mut c, _t| paint_lights(mut c, line, w, h)) }
     })
+}
+
+@derive(Copy)
+struct TrackLine { count: u64, gone: f32, failed: f32, shine: f32, active: Option<u64>, broken: Option<u64>, moves: bool }
+
+/// How long each step is in a line `w` long.
+fn TrackLine.part(t: TrackLine, w: f32) -> f32 { (w - TRACK_GAP * (t.count - 1).to_f32()) / t.count.to_f32() }
+
+/// A piece of the line, from one colour to another.
+fn piece(mut c: ui.canvas.Ctx, from: f32, to: f32, middle: f32, inks: (ui.Color, ui.Color)) {
+    if to - from < 0.01 { return }
+    let (top, bottom) = (middle - TRACK_LINE / 2.0, middle + TRACK_LINE / 2.0)
+    let (a, b, d, e) = (ui.canvas.Pt { x: from, y: top }, ui.canvas.Pt { x: to, y: top }, ui.canvas.Pt { x: from, y: bottom }, ui.canvas.Pt { x: to, y: bottom })
+    c.tri(a, b, d, inks.0, inks.1, inks.0, 0)
+    c.tri(b, e, d, inks.1, inks.1, inks.0, 0)
+}
+
+fn lit(x: f32, at: f32, reach: f32, color: u32, alpha: f32) -> ui.Color { rgba(color, alpha * std.num.max(0.0, 1.0 - (x - at).abs() / reach)) }
+
+/// Darker at the start of the line, brightest where it has got to.
+fn golden(x: f32, whole: f32) -> ui.Color { rgb(BRONZE).mix_srgb(rgb(0xE3C88A), std.num.clamp(x / whole, 0.0, 1.0)) }
+
+/// A light at `at` that fades within `reach` along the line, cut to a part of it.
+fn light(mut c: ui.canvas.Ctx, at: f32, reach: f32, ends: (f32, f32), middle: f32, color: u32, alpha: f32) {
+    let turn = std.num.clamp(at, ends.0, ends.1)
+    let (from, to) = (std.num.max(at - reach, ends.0), std.num.min(at + reach, ends.1))
+    piece(mut c, from, turn, middle, (lit(from, at, reach, color, alpha), lit(turn, at, reach, color, alpha)))
+    piece(mut c, turn, to, middle, (lit(turn, at, reach, color, alpha), lit(to, at, reach, color, alpha)))
+}
+
+/// The glow around the light: a flat diamond, brightest in the middle.
+fn glow(mut c: ui.canvas.Ctx, at: f32, middle: f32, reach: f32, tall: f32, color: u32, alpha: f32) {
+    let (heart, none) = (rgba(color, alpha), rgba(color, 0.0))
+    let (center, left, right) = (ui.canvas.Pt { x: at, y: middle }, ui.canvas.Pt { x: at - reach, y: middle }, ui.canvas.Pt { x: at + reach, y: middle })
+    for tip in [ui.canvas.Pt { x: at, y: middle - tall }, ui.canvas.Pt { x: at, y: middle + tall }] {
+        c.tri(center, left, tip, heart, none, none, 0)
+        c.tri(center, tip, right, heart, none, none, 0)
+    }
+}
+
+fn paint_lights(mut c: ui.canvas.Ctx, t: TrackLine, w: f32, h: f32) {
+    let middle = h / 2.0
+    if t.moves && t.active is .Some(i) {
+        // From where the gold ends to the end of the step, then again.
+        let part = t.part(w)
+        let from = i.to_f32() * (part + TRACK_GAP)
+        let (head, end) = (from + part * std.num.clamp(t.gone - i.to_f32(), 0.0, 1.0), from + part)
+        let along = ui.motion.curve((c.t_ns % LIGHT_NS).to_f64() / LIGHT_NS.to_f64(), 0.45, 0.05, 0.55, 0.95).to_f32()
+        let reach = part * 0.42
+        let at = head + (end - head) * along
+        // Out at both ends, so that it never jumps, and until the gold arrives.
+        let alpha = std.num.clamp(std.num.min(along, 1.0 - along) * 5.0, 0.0, 1.0) * std.num.clamp(1.0 - (i.to_f32() - t.gone) * 5.0, 0.0, 1.0)
+        light(mut c, at, reach, (head, end), middle, 0xCDFAFA, alpha)
+        glow(mut c, at, middle, reach * 0.8, h * 0.42, HEXTECH, 0.45 * alpha)
+    }
+    if t.shine < 1.0 {
+        let at = w * ui.motion.ease(t.shine)
+        let alpha = std.num.clamp(std.num.min(t.shine, 1.0 - t.shine) * 5.0, 0.0, 1.0)
+        light(mut c, at, w * 0.16, (0.0, w), middle, 0xFFF6E0, alpha)
+        glow(mut c, at, middle, w * 0.09, h * 0.45, 0xF0E6D2, 0.6 * alpha)
+    }
 }

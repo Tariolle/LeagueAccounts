@@ -162,7 +162,7 @@ fn advance_login(mut m: DemoModel) -> bool {
         } else {
             l.reach(.Done, m.state.words)
             l.end(.Success, m.state.say("toast.loggedIn"), "", false)
-            m.state.login = .Some(l)
+            m.state.show_ending(l)
             m.login_active = false
         }
         return true
@@ -202,7 +202,7 @@ fn advance_login(mut m: DemoModel) -> bool {
     } else {
         l.reach(.Done, m.state.words)
         l.end(.Success, m.state.say("login.success"), "", false)
-        m.state.login = .Some(l)
+        m.state.show_ending(l)
         m.login_active = false
     }
     true
@@ -561,12 +561,12 @@ pub fn masked_field_id(handle: u64) -> u64 {
     if !s.dialogs.is_empty() {
         let top = s.dialogs.len() - 1
         if s.dialogs[top] is .Edit { .. } {
-            let id = path_id(["dialog-$top", "middle", "box", "frame-place", "frame", "inside", "body", "content", "password", "edge", "box", "text-box", "text"])
+            let id = path_id(["over", "dialog-$top", "middle", "box", "frame-place", "frame", "inside", "body", "content", "password", "edge", "box", "text-box", "text"])
             if field_exists(h.surface, id) { return id.bits }
         }
     }
     if s.adding == .Some(false) {
-        let id = path_id(["drawer", "side", "panel", "body", "fields", "password", "edge", "box", "text-box", "text"])
+        let id = path_id(["over", "drawer", "side", "panel", "body", "fields", "password", "edge", "box", "text-box", "text"])
         if field_exists(h.surface, id) { return id.bits }
     }
     0u64
@@ -578,7 +578,7 @@ pub fn many_control_id(handle: u64) -> u64 {
     let .Some(h) = std.hot.try_box_take<Handle>(handle) else { return 0u64 }
     defer { std.hot.box_put<Handle>(handle, move h) }
     if h.model.state.adding != .Some(true) { return 0u64 }
-    path_id(["drawer", "side", "panel", "body", "fields", "many", "lines", "hit"]).bits
+    path_id(["over", "drawer", "side", "panel", "body", "fields", "many", "lines", "hit"]).bits
 }
 
 @export("set_many_text")

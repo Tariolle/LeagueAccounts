@@ -118,7 +118,7 @@ pub enum Progress { Waiting, Active, Done, Failed }
 @derive(Copy, Eq)
 pub enum Ending { Success, Info, Error }
 
-/// The sign-in screen.
+/// A sign-in: a screen of its own, or a card in the corner while the user does something else.
 pub struct Login {
     pub key: la.AccountKey
     pub via_riot: bool
@@ -132,6 +132,8 @@ pub struct Login {
     pub cancelling: bool = false
     pub percent: Option<u64> = .None
     pub remaining_ms: u64 = 0
+    /// Shown as the card.
+    pub aside: bool = false
 }
 
 @derive(Copy, Eq)
@@ -243,6 +245,8 @@ pub enum Msg {
     CancelLogin
     CloseLogin
     RetryLogin
+    LeaveLogin
+    OpenLogin
     KeepLocale
 }
 
@@ -423,7 +427,30 @@ pub fn State.toast_error(mut s: State, title_key: str, code: str) {
     s.toast(.Error, s.say(title_key), reason)
 }
 
-pub fn State.busy_over(s: State) -> bool { !s.dialogs.is_empty() || s.adding.is_some() || s.login.is_some() }
+pub fn State.busy_over(s: State) -> bool { !s.dialogs.is_empty() || s.adding.is_some() || s.login_open() }
+
+/// The sign-in has the window for itself.
+pub fn State.login_open(s: State) -> bool { if s.login is .Some(l) { !l.aside } else { false } }
+
+pub fn State.login_runs(s: State) -> bool { if s.login is .Some(l) { l.ending.is_none() } else { false } }
+
+/// Back to the accounts. A sign-in that runs goes on in the corner.
+fn State.leave_login(mut s: State) {
+    if !s.login_open() { return }
+    if s.login is .Some(l) { s.login = if l.ending.is_some() { .None } else { .Some(Login { aside: true, ..l.clone() }) } }
+}
+
+fn State.open_login(mut s: State) {
+    if s.login is .Some(l) { s.popup = .None; s.login = .Some(Login { aside: false, ..l.clone() }) }
+}
+
+/// Shows how a sign-in ended. In the corner, a success is one more notice that goes away by itself.
+pub fn State.show_ending(mut s: State, l: Login) {
+    if l.aside && l.ending == .Some(.Success) {
+        s.login = .None
+        s.toast(.Success, l.title, if s.account(l.key) is .Some(a) { label(a) } else { l.key.account_id.clone() })
+    } else { s.login = .Some(l.clone()) }
+}
 
 /// The options of an open list, and which one is chosen.
 pub fn State.options(s: State, what: Pop) -> (Vec<str>, Option<u64>) {
@@ -578,7 +605,12 @@ fn State.flip(mut s: State, flag: Flag) {
 /// Starts signing in, after the questions it takes. `close_league` skips the one about an open
 /// client: the account was picked in the client itself.
 pub fn State.start(mut s: State, key: la.AccountKey, close_league: bool) {
-    if s.login.is_some() { return }
+    if s.login is .Some(l) && l.ending.is_none() {
+        // One at a time. Asking for the same one again shows it.
+        if l.key == key { s.open_login() } else { s.toast(.Info, s.words.error("login_busy"), "") }
+        return
+    }
+    s.login = .None
     let .Some(a) = s.account(key) else { return }
     s.selected = .Some(key.clone())
     let via_riot = s.settings.login_method == .Riot
@@ -687,7 +719,8 @@ fn State.submit(mut s: State) {
         .Delete { key } => { s.close_dialog(); s.work.push(.Delete { key }) }
         .Banned { key } => { s.close_dialog(); s.start_checked(key, false, true) }
         .CloseLeague { key, launch_banned, .. } => { s.close_dialog(); s.show_login(key, true, launch_banned) }
-        .Settings => if !s.draft.busy {
+        // The add panel under it may still be at work.
+        .Settings => if !busy(s) {
             s.draft.busy = true
             s.draft.error = ""
             let minutes = (try std.num.parse_u64(s.draft.minutes)).ok() ?? 30
@@ -707,10 +740,7 @@ fn State.close_dialog(mut s: State) { if !s.dialogs.is_empty() { let _ = try s.d
 /// Escape, the cross, or a click beside the dialog.
 fn State.cancel(mut s: State) {
     if s.popup.is_some() { s.popup = .None; return }
-    if s.login is .Some(l) {
-        if l.ending.is_some() { s.login = .None } else { s.cancel_login() }
-        return
-    }
+    if s.login_open() { s.leave_login(); return }
     if s.dialogs.is_empty() {
         if s.adding.is_some() { if !s.form.busy { s.adding = .None; s.form = Form {} } } else { s.selected = .None }
         return
@@ -790,7 +820,10 @@ pub fn State.update(mut s: State, move msg: Msg) {
             s.clicked_at = 0
             s.update(move action)
         }
-        .SetMode { mode } => if s.mode != mode { s.mode = mode; s.tier = .None; s.popup = .None; s.work.push(.SavePrefs) }
+        .SetMode { mode } => {
+            s.leave_login()
+            if s.mode != mode { s.mode = mode; s.tier = .None; s.popup = .None; s.work.push(.SavePrefs) }
+        }
         .SetList { list } => { s.list = list; s.work.push(.SavePrefs) }
         .Type { field, text } => s.write(field, text)
         .Typing { field } => { s.typing = field }
@@ -824,7 +857,7 @@ pub fn State.update(mut s: State, move msg: Msg) {
             s.work.push(.Refresh { force })
         }
         .Retry => s.work.push(.RetryLoad)
-        .OpenSettings => s.work.push(.LoadSettings)
+        .OpenSettings => if s.dialogs.is_empty() { s.leave_login(); s.popup = .None; s.work.push(.LoadSettings) }
         .OpenAdd => if !s.load_failed && s.adding.is_none() {
             s.form = Form { server: s.last_server.clone(), locale: s.last_locale.clone() }
             s.adding = .Some(false)
@@ -860,6 +893,8 @@ pub fn State.update(mut s: State, move msg: Msg) {
         .Panel { act } => s.panel_act(act)
         .CancelLogin => s.cancel_login()
         .CloseLogin => { s.login = .None }
+        .LeaveLogin => s.leave_login()
+        .OpenLogin => s.open_login()
         .KeepLocale => s.close_dialog()
         .RetryLogin => if s.login is .Some(l) {
             let key = l.key.clone()
@@ -877,7 +912,7 @@ pub fn State.answer(mut s: State, move msg: Msg, mut c: ui.Cmds<Msg>) {
     // What the user does hides the tooltip.
     if !(msg is .Nothing | .Tick | .Resized | .Typing { .. } | .TipOn { .. } | .HoldToast { .. }) { s.tip = .None }
     s.update(move msg)
-    if s.popup.is_none() && from != ui.NO_KEY && s.login.is_none() { c.focus(from) }
+    if s.popup.is_none() && from != ui.NO_KEY && !s.login_open() { c.focus(from) }
 }
 
 /// Which banner an update shows, so that closing one doesn't close the next.

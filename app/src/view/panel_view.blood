@@ -84,7 +84,7 @@ pub fn State.panel_height(s: State) -> f32 {
 
 /// Whether the panel is to be seen. A login from the main window has its own screen.
 pub fn State.panel_shown(s: State) -> bool {
-    let elsewhere = if s.login is .Some(l) { l.ending.is_none() } else { false }
+    let elsewhere = s.login_runs()
     s.panel.ready && s.panel.dialog.is_some() && (s.panel.pinned || !elsewhere && !s.accounts.is_empty())
 }
 

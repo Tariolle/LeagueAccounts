@@ -79,7 +79,7 @@ test "enter accepts an ordinary dialog and cancels a dangerous one" {
 test "enter presses the button that has the keyboard" {
     let s = screen(two_accounts())
     s.with(.Delete { key: s.state.accounts[0].key() })
-    let docked = id_of(["dialog-0", "middle", "box", "foot", "docked"])
+    let docked = id_of(["over", "dialog-0", "middle", "box", "foot", "docked"])
     assert s.tab_to(docked.child("yes").child("hit"))
     s.press(.Enter)
     assert s.state.work.contains(.Delete { key: s.state.accounts[0].key() })
@@ -305,18 +305,18 @@ test "drawer slides in and leaves without keeping input or moving the page" {
     let s = screen(two_accounts())
     s.frame(1000)
     s.ctrl('n')
-    let panel = ["drawer", "side", "panel"]
+    let panel = ["over", "drawer", "side", "panel"]
     assert s.pose(panel).0 >= 1440.0
     s.frame(1125)
     assert s.pose(panel).0 > 1002.0 && s.pose(panel).0 < 1220.0
-    assert (s.pose(["drawer", "shade"]).1 - 0.8024).abs() < 0.01
+    assert (s.pose(["over", "drawer", "shade"]).1 - 0.8024).abs() < 0.01
     s.frame(1375)
     assert s.pose(panel).0 == 1002.0
     s.press(.Escape)
     assert s.scene.rect_of(id_of(panel)).is_none()
     s.frame(1500)
     assert s.pose(panel).0 > 1300.0 && s.pose(panel).0 < 1440.0
-    assert (s.pose(["drawer", "shade"]).1 - 0.1976).abs() < 0.01
+    assert (s.pose(["over", "drawer", "shade"]).1 - 0.1976).abs() < 0.01
     s.frame(1625)
     assert s.pose(panel).1 < 0.0
 }
@@ -326,7 +326,7 @@ test "a region list opened during the slide follows its field" {
     s.frame(1000)
     s.ctrl('n')
     s.frame(1125)
-    let hit = id_of(["drawer", "side", "panel", "body", "fields", "server", "list", "hit"])
+    let hit = id_of(["over", "drawer", "side", "panel", "body", "fields", "server", "list", "hit"])
     let .Some(box) = s.scene.rect_of(hit) else { assert false; return }
     let (x, y) = (box.x + 10.0, box.y + 10.0)
     s.does(.Move { x, y })
@@ -356,8 +356,8 @@ test "reopening the drawer reverses the slide and shade without a jump" {
     s.frame(1500)
     s.press(.Escape)
     s.frame(1550)
-    let panel = ["drawer", "side", "panel"]
-    let shade = ["drawer", "shade"]
+    let panel = ["over", "drawer", "side", "panel"]
+    let shade = ["over", "drawer", "shade"]
     let x = s.pose(panel).0
     let alpha = s.pose(shade).1
     s.ctrl('n')
@@ -374,13 +374,13 @@ test "a new dialog retires the previous dialog's remaining children" {
     s.frame(1000)
     s.with(.Delete { key: s.state.accounts[0].key() })
     s.frame(1400)
-    let name = id_of(["dialog-0", "middle", "box", "frame-place", "frame", "panel", "edge", "fill", "inside", "body", "content", "who", "text", "name"])
+    let name = id_of(["over", "dialog-0", "middle", "box", "frame-place", "frame", "panel", "edge", "fill", "inside", "body", "content", "who", "text", "name"])
     s.press(.Escape)
     s.frame(1450)
     assert s.pose_id(name).1 > 0.0
     s.with(.Settings)
     assert s.pose_id(name).1 < 0.0
-    assert (s.pose(["dialog-0", "middle", "box"]).1 - 0.75).abs() < 0.001
+    assert (s.pose(["over", "dialog-0", "middle", "box"]).1 - 0.75).abs() < 0.001
 }
 
 test "changing motion preferences keeps mounted controls settled and cancels exits" {
@@ -389,7 +389,7 @@ test "changing motion preferences keeps mounted controls settled and cancels exi
     let s = screen(move state)
     s.frame(1000)
     s.ctrl('n')
-    let panel = ["drawer", "side", "panel"]
+    let panel = ["over", "drawer", "side", "panel"]
     let one = id_of(["page", "body", "inner", "accounts"]).index(0).child("euw:one")
     s.state.still = false
     s.scene.invalidate()
@@ -401,7 +401,7 @@ test "changing motion preferences keeps mounted controls settled and cancels exi
     s.state.still = true
     s.scene.invalidate()
     s.settle()
-    assert s.pose(panel).1 < 0.0 && s.pose(["drawer", "shade"]).1 < 0.0
+    assert s.pose(panel).1 < 0.0 && s.pose(["over", "drawer", "shade"]).1 < 0.0
 }
 
 test "a closing notice keeps its space until its fade ends" {
@@ -410,8 +410,8 @@ test "a closing notice keeps its space until its fade ends" {
     state.toast(.Info, "Other", "")
     let s = screen(move state)
     s.frame(1000)
-    let first = id_of(["notices", "toast-1"])
-    let second = id_of(["notices", "toast-2"])
+    let first = id_of(["over", "notices", "toast-1"])
+    let second = id_of(["over", "notices", "toast-2"])
     let .Some(upper) = s.scene.rect_of(first) else { assert false; return }
     let .Some(lower) = s.scene.rect_of(second) else { assert false; return }
     s.state.update(.CloseToast { id: 2 })
@@ -447,15 +447,15 @@ test "a closing update banner holds the notice above it in place" {
     state.update.phase = .Available
     let s = screen(move state)
     s.frame(1000)
-    let toast = id_of(["notices", "toast-1"])
+    let toast = id_of(["over", "notices", "toast-1"])
     let before = s.scene.rect_of(toast)
     s.state.update(.CloseUpdate)
     s.scene.invalidate()
     s.settle()
     s.frame(1100)
-    assert s.pose(["notices", "update"]).1 == 0.5 && s.scene.rect_of(toast) == before
+    assert s.pose(["over", "notices", "update"]).1 == 0.5 && s.scene.rect_of(toast) == before
     s.frame(1200)
-    assert s.pose(["notices", "update"]).1 < 0.0 && s.scene.rect_of(toast) != before
+    assert s.pose(["over", "notices", "update"]).1 < 0.0 && s.scene.rect_of(toast) != before
 }
 
 test "dialogs and notices fade linearly and reduced motion skips both directions" {
@@ -465,7 +465,7 @@ test "dialogs and notices fade linearly and reduced motion skips both directions
         let s = screen(move state)
         s.frame(1000)
         s.with(.Settings)
-        let box = ["dialog-0", "middle", "box"]
+        let box = ["over", "dialog-0", "middle", "box"]
         s.frame(1100)
         assert (s.pose(box).1 - if still { 1.0 } else { 0.5 }).abs() < 0.001
         s.frame(1250)
@@ -474,12 +474,12 @@ test "dialogs and notices fade linearly and reduced motion skips both directions
         s.scene.invalidate()
         s.settle()
         s.frame(1350)
-        let toast = ["notices", "toast-1"]
+        let toast = ["over", "notices", "toast-1"]
         assert (s.pose(toast).1 - if still { 1.0 } else { 0.5 }).abs() < 0.001
         assert (s.pose(box).1 - if still { -1.0 } else { 0.5 }).abs() < 0.001
         s.frame(1450)
         assert s.pose(box).1 < 0.0
-        assert (s.pose(["dialog-0", "shade"]).1 > 0.0) == !still
+        assert (s.pose(["over", "dialog-0", "shade"]).1 > 0.0) == !still
         s.state.update(.CloseToast { id: 1 })
         s.scene.invalidate()
         s.settle()
@@ -549,7 +549,7 @@ test "clicking an empty form shrinks the button and shakes the fields" {
     let s = screen(two_accounts())
     s.ctrl('n')
     s.frame(1000)
-    let fields = id_of(["drawer", "side", "panel", "body", "fields"])
+    let fields = id_of(["over", "drawer", "side", "panel", "body", "fields"])
     let add = fields.child("add")
     let .Some(box) = s.scene.rect_of(add) else { assert false; return }
     let (x, y) = (box.x + box.w / 2.0, box.y + box.h / 2.0)
@@ -579,8 +579,8 @@ test "the sign-in result settles and the screen fades away" {
     s.scene.invalidate()
     s.settle()
     s.frame(1100)
-    let stage = id_of(["login", "stage-place", "stage"])
-    assert (s.pose_id(stage).1 / s.pose(["login"]).1 - 0.5).abs() < 0.001
+    let stage = id_of(["over", "login", "stage-place", "stage"])
+    assert (s.pose_id(stage).1 / s.pose(["over", "login"]).1 - 0.5).abs() < 0.001
     s.frame(1350)
     assert s.pose(["backdrop", "art"]).1 == 1.0
     assert s.pose(["page", "body"]).1 <= 0.0
@@ -588,12 +588,13 @@ test "the sign-in result settles and the screen fades away" {
     s.state.login = .Some(move login)
     s.scene.invalidate()
     s.settle()
-    let crest = stage.child("who").child("orbit").child("crest")
-    let check = stage.child("details").child("steps").child("nodes").child("step-0").child("node").child("check")
+    let crest = stage.child("orbit").child("crest")
+    let ending = stage.child("status").child("ending")
     let .Some(start) = s.scene.rect_of(crest) else { assert false; return }
     assert s.pose_id(crest).1 == 0.5
-    s.frame(1450)
-    assert (s.pose_id(check).1 - 0.5).abs() < 0.001
+    assert s.pose_id(ending).1 < 0.001
+    s.frame(1720)
+    assert s.pose_id(ending).1 == 1.0
     s.frame(1850)
     let .Some(end) = s.scene.rect_of(crest) else { assert false; return }
     assert start.y == end.y + 5.0 && s.pose_id(crest).1 == 1.0
@@ -601,8 +602,150 @@ test "the sign-in result settles and the screen fades away" {
     s.scene.invalidate()
     s.settle()
     s.frame(2025)
-    assert (s.pose(["login"]).1 - 0.1976).abs() < 0.01
+    assert (s.pose(["over", "login"]).1 - 0.1976).abs() < 0.01
     s.frame(2200)
-    assert s.pose(["login"]).1 < 0.0
+    assert s.pose(["over", "login"]).1 < 0.0
     assert s.pose(["page", "body"]).1 == 1.0
+}
+
+/// A sign-in of the first account, at the step that signs in to Riot.
+fn signing_in() -> Screen {
+    let s = screen(two_accounts())
+    s.state.start(s.state.accounts[0].key(), true)
+    s.state.work.clear()
+    if s.state.login is .Some(l) { let l = l.clone(); l.reach(.SignIn, s.state.words); s.state.login = .Some(l) }
+    s.scene.invalidate()
+    s.settle()
+    s
+}
+
+const LOGIN_CARD: [str; 7] = ["over", "notices", "login-card", "panel", "edge", "fill", "inside"]
+
+test "leaving the sign-in keeps it going in a card, and the rest of the app works" {
+    let s = signing_in()
+    assert s.state.login_open() && s.scene.rect_of(id_of(LOGIN_CARD)).is_none()
+    s.ctrl('n')
+    assert s.state.adding.is_none()
+    s.press(.Escape)
+    // It isn't cancelled.
+    assert !s.state.login_open() && s.state.login_runs() && s.state.work.is_empty()
+    let .Some(card) = s.scene.rect_of(id_of(LOGIN_CARD)) else { assert false; return }
+    assert card.x > 720.0 && card.y + card.h > 740.0 && card.y + card.h <= 810.0
+    s.ctrl('n')
+    assert s.state.adding == .Some(false)
+    s.press(.Escape)
+    s.ctrl(',')
+    assert s.state.work.contains(.LoadSettings)
+    s.with(.Settings)
+    // In sight under a dialog, whose Escape leaves it alone.
+    assert s.scene.rect_of(id_of(LOGIN_CARD)).is_some()
+    s.press(.Escape)
+    assert s.state.dialogs.is_empty() && s.state.login_runs()
+    s.state.work.clear()
+    let line = id_of(LOGIN_CARD).child("line")
+    assert s.tab_to(line.child("cancel").child("hit"))
+    s.press(.Enter)
+    assert s.state.work.contains(.CancelLogin)
+}
+
+/// Clicks the middle of what `path` leads to.
+fn Screen.click(mut s: Screen, path: [str]) {
+    let .Some(r) = s.scene.rect_of(id_of(path)) else { assert false; return }
+    let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0)
+    s.does(.Down { x, y })
+    s.does(.Up { x, y })
+}
+
+test "the title bar works over a sign-in" {
+    let s = signing_in()
+    // The other game's tab, then the one already shown.
+    for _tab in 0..2 {
+        s.click(["page", "title-bar", "modes", "tft"])
+        assert !s.state.login_open() && s.state.login_runs() && s.state.mode == .Tft
+        s.state.update(.OpenLogin)
+        s.scene.invalidate()
+        s.settle()
+        assert s.state.login_open()
+    }
+    s.state.work.clear()
+    s.click(["page", "title-bar", "sides", "controls", "minimize"])
+    assert s.state.login_open() && s.state.work.contains(.Window { act: .Minimize })
+    s.click(["page", "title-bar", "sides", "controls", "maximize"])
+    assert s.state.login_open() && s.state.work.contains(.Window { act: .Maximize })
+    s.click(["page", "title-bar", "sides", "controls", "close"])
+    assert s.state.login_open() && s.state.work.contains(.Window { act: .Close })
+    // What is hidden under the screen doesn't.
+    s.click(["page", "body", "inner", "toolbar", "filters", "add"])
+    assert s.state.login_open() && s.state.adding.is_none()
+    s.click(["page", "title-bar", "sides", "controls", "settings"])
+    assert !s.state.login_open() && s.state.login_runs() && s.state.work.contains(.LoadSettings)
+    let keys = signing_in()
+    keys.ctrl('2')
+    assert !keys.state.login_open() && keys.state.login_runs() && keys.state.mode == .Tft
+}
+
+test "the title bar works over a dialog and the add panel" {
+    let s = screen(two_accounts())
+    s.state.update(.OpenAdd)
+    s.state.form.error = "Wrong"
+    s.scene.invalidate()
+    s.settle()
+    s.click(["page", "title-bar", "modes", "tft"])
+    assert s.state.mode == .Tft && s.state.adding == .Some(false)
+    s.click(["page", "title-bar", "sides", "controls", "settings"])
+    assert s.state.adding == .Some(false) && s.state.work.contains(.LoadSettings)
+    s.with(.Settings)
+    // The error of the panel under it stays there.
+    let content = id_of(["over", "dialog-0", "middle", "box", "frame-place", "frame", "panel", "edge", "fill", "inside", "body", "content"])
+    assert s.scene.rect_of(content).is_some() && s.scene.rect_of(content.child("form-error")).is_none()
+    s.state.work.clear()
+    s.click(["page", "title-bar", "sides", "controls", "settings"])
+    assert s.state.dialogs.len() == 1 && s.state.work.is_empty()
+    s.click(["page", "title-bar", "modes", "lol"])
+    assert s.state.mode == .Lol && s.state.dialogs.len() == 1
+    for (key, act) in [("minimize", la.view.WindowAct.Minimize), ("maximize", .Maximize), ("close", .Close)] {
+        s.click(["page", "title-bar", "sides", "controls", key.clone()])
+        assert s.state.work.contains(.Window { act }) && s.state.dialogs.len() == 1
+    }
+}
+
+test "the card of a sign-in opens its screen again" {
+    let s = signing_in()
+    s.state.update(.SetMode { mode: .Tft })
+    assert !s.state.login_open() && s.state.login_runs() && s.state.mode == .Tft
+    s.scene.invalidate()
+    s.settle()
+    let .Some(r) = s.scene.rect_of(id_of(LOGIN_CARD).child("line").child("open")) else { assert false; return }
+    s.does(.Down { x: r.x + 60.0, y: r.y + 8.0 })
+    s.does(.Up { x: r.x + 60.0, y: r.y + 8.0 })
+    assert s.state.login_open() && s.state.login_runs()
+}
+
+test "one sign-in at a time: another account waits, the same one is shown" {
+    let s = signing_in()
+    s.state.update(.LeaveLogin)
+    let (first, second) = (s.state.accounts[0].key(), s.state.accounts[1].key())
+    s.state.start(second, true)
+    assert !s.state.login_open() && s.state.work.is_empty() && s.state.toasts.len() == 1
+    let still_first = if s.state.login is .Some(l) { l.key == first } else { false }
+    assert still_first
+    s.state.start(first, true)
+    assert s.state.login_open() && s.state.work.is_empty()
+}
+
+test "a sign-in in the corner says how it ended there" {
+    let s = signing_in()
+    s.state.update(.LeaveLogin)
+    let .Some(running) = s.state.login.clone() else { assert false; return }
+    let failed = running.clone()
+    failed.end(.Error, "Login failed", "", true)
+    s.state.show_ending(failed)
+    assert s.state.login.is_some() && !s.state.login_open() && !s.state.login_runs()
+    // A failure makes place for the next one.
+    s.state.start(s.state.accounts[1].key(), true)
+    assert s.state.login_open() && s.state.login_runs()
+    let done = running
+    done.end(.Success, "Done", "", false)
+    s.state.show_ending(done)
+    assert s.state.login.is_none() && s.state.toasts.len() == 1 && s.state.toasts[0].title == "Done"
 }
