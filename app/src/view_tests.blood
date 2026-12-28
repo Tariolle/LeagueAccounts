@@ -579,8 +579,8 @@ test "the sign-in result settles and the screen fades away" {
     s.scene.invalidate()
     s.settle()
     s.frame(1100)
-    let stage = id_of(["login", "stage-place", "stage"])
-    assert (s.pose_id(stage).1 / s.pose(["login"]).1 - 0.5).abs() < 0.001
+    let stage = id_of(["login-place", "login", "stage-place", "stage"])
+    assert (s.pose_id(stage).1 / s.pose(["login-place", "login"]).1 - 0.5).abs() < 0.001
     s.frame(1350)
     assert s.pose(["backdrop", "art"]).1 == 1.0
     assert s.pose(["page", "body"]).1 <= 0.0
@@ -602,9 +602,9 @@ test "the sign-in result settles and the screen fades away" {
     s.scene.invalidate()
     s.settle()
     s.frame(2025)
-    assert (s.pose(["login"]).1 - 0.1976).abs() < 0.01
+    assert (s.pose(["login-place", "login"]).1 - 0.1976).abs() < 0.01
     s.frame(2200)
-    assert s.pose(["login"]).1 < 0.0
+    assert s.pose(["login-place", "login"]).1 < 0.0
     assert s.pose(["page", "body"]).1 == 1.0
 }
 
@@ -646,6 +646,42 @@ test "leaving the sign-in keeps it going in a card, and the rest of the app work
     assert s.tab_to(line.child("cancel").child("hit"))
     s.press(.Enter)
     assert s.state.work.contains(.CancelLogin)
+}
+
+/// Clicks the middle of what `path` leads to.
+fn Screen.click(mut s: Screen, path: [str]) {
+    let .Some(r) = s.scene.rect_of(id_of(path)) else { assert false; return }
+    let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0)
+    s.does(.Down { x, y })
+    s.does(.Up { x, y })
+}
+
+test "the title bar works over a sign-in" {
+    let s = signing_in()
+    // The other game's tab, then the one already shown.
+    for _tab in 0..2 {
+        s.click(["page", "title-bar", "modes", "tft"])
+        assert !s.state.login_open() && s.state.login_runs() && s.state.mode == .Tft
+        s.state.update(.OpenLogin)
+        s.scene.invalidate()
+        s.settle()
+        assert s.state.login_open()
+    }
+    s.state.work.clear()
+    s.click(["page", "title-bar", "sides", "controls", "minimize"])
+    assert s.state.login_open() && s.state.work.contains(.Window { act: .Minimize })
+    s.click(["page", "title-bar", "sides", "controls", "maximize"])
+    assert s.state.login_open() && s.state.work.contains(.Window { act: .Maximize })
+    s.click(["page", "title-bar", "sides", "controls", "close"])
+    assert s.state.login_open() && s.state.work.contains(.Window { act: .Close })
+    // What is hidden under the screen doesn't.
+    s.click(["page", "body", "inner", "toolbar", "filters", "add"])
+    assert s.state.login_open() && s.state.adding.is_none()
+    s.click(["page", "title-bar", "sides", "controls", "settings"])
+    assert !s.state.login_open() && s.state.login_runs() && s.state.work.contains(.LoadSettings)
+    let keys = signing_in()
+    keys.ctrl('2')
+    assert !keys.state.login_open() && keys.state.login_runs() && keys.state.mode == .Tft
 }
 
 test "the card of a sign-in opens its screen again" {

@@ -556,15 +556,13 @@ fn shortcuts(mut v: ui.View<Msg>, s: State) {
     v.key(.Escape, none, .Cancel)
     // Whatever covers the page has keys of its own.
     if s.busy_over() { return }
+    title_keys(mut v)
     v.key(letter('f'), ctrl, .FocusSearch)
     v.key(letter('r'), ctrl, .Refresh { force: false })
     v.key(letter('r'), both, .Refresh { force: true })
     v.key(.F { n: 5 }, none, .Refresh { force: false })
     v.key(.F { n: 5 }, ui.Mods { shift: true }, .Refresh { force: true })
-    v.key(letter(','), ctrl, .OpenSettings)
     v.key(letter('n'), ctrl, .OpenAdd)
-    v.key(letter('1'), ctrl, .SetMode { mode: .Lol })
-    v.key(letter('2'), ctrl, .SetMode { mode: .Tft })
     v.key(letter('v'), both, .StartSelected)
     // The keys of text editing keep their meaning in the search box.
     if s.typing.is_some() { return }
@@ -575,4 +573,12 @@ fn shortcuts(mut v: ui.View<Msg>, s: State) {
     v.key(.Up, none, .Move { by: -1, rows: true })
     v.key(.Right, none, .Move { by: 1, rows: false })
     v.key(.Left, none, .Move { by: -1, rows: false })
+}
+
+/// The keys of the title bar's buttons.
+fn title_keys(mut v: ui.View<Msg>) {
+    let ctrl = ui.Mods { cmd: true }
+    v.key(letter(','), ctrl, .OpenSettings)
+    v.key(letter('1'), ctrl, .SetMode { mode: .Lol })
+    v.key(letter('2'), ctrl, .SetMode { mode: .Tft })
 }

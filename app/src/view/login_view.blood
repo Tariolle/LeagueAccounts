@@ -25,7 +25,13 @@ fn remaining(ms: u64) -> str {
 }
 
 fn login_screen(mut v: ui.View<Msg>, s: State, l: Login, size: ui.Size) {
-    cover(mut v, "login", TITLE_BAR, ui.Color.clear(), fade(mut v, s, "login-fade", 350, true), .Nothing, |mut v| login_body(mut v, s, l, size))
+    // Below the title bar, whose buttons go on working.
+    v.col("login-place", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 0.0, top: TITLE_BAR, right: 0.0, bottom: 0.0 } }, |mut v| {
+        cover(mut v, "login", ui.Color.clear(), fade(mut v, s, "login-fade", 350, true), .Nothing, |mut v| {
+            title_keys(mut v)
+            login_body(mut v, s, l, size)
+        })
+    })
 }
 
 fn login_body(mut v: ui.View<Msg>, s: State, l: Login, size: ui.Size) {

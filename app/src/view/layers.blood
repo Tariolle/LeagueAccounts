@@ -16,10 +16,9 @@ pub fn layers(mut v: ui.View<Msg>, s: State, size: ui.Size) {
 // These helpers open their boxes by hand: a closure that reaches its caller's variables from inside
 // another one can't be handed on by a function that takes closures itself.
 
-/// A click-proof layer across the window, `top` points below its top. Escape does what a click
-/// beside its contents does. Keys bound under it do nothing, so each layer binds its own.
-pub fn cover(mut v: ui.View<Msg>, key: str, top: f32, shade: ui.Color, motion: ui.Style, move away: Msg, body: |mut ui.View<Msg>| -> ()) {
-    let over = v.style(ui.Style { overlay: true, blocks_input: true, pad: ui.Insets { left: 0.0, top, right: 0.0, bottom: 0.0 }, ..motion })
+/// A click-proof layer over the box it is drawn in. Escape does what a click beside its contents does. Keys bound under it do nothing, so each layer binds its own.
+pub fn cover(mut v: ui.View<Msg>, key: str, shade: ui.Color, motion: ui.Style, move away: Msg, body: |mut ui.View<Msg>| -> ()) {
+    let over = v.style(ui.Style { overlay: true, blocks_input: true, ..motion })
     let layer = v.open_stack(key, ui.Box { w: .Fill, h: .Fill, style: over })
     screen_shade(mut v, shade, ui.Style {}, move away)
     v.key(.Escape, ui.Mods {}, .Cancel)
@@ -47,7 +46,7 @@ fn at(mut v: ui.View<Msg>, key: str, x: f32, y: f32, body: |mut ui.View<Msg>| ->
 fn popup(mut v: ui.View<Msg>, s: State, p: Popup, size: ui.Size) {
     let menu: Option<la.Account> = if p.what is .Menu { key } { s.account(key) } else { .None }
     let (names, chosen) = s.options(p.what)
-    cover(mut v, "popup", 0.0, ui.Color.clear(), ui.Style {}, .ClosePopup, |mut v| {
+    cover(mut v, "popup", ui.Color.clear(), ui.Style {}, .ClosePopup, |mut v| {
         if menu is .Some(a) { account_menu(mut v, s, a, p, size) } else { options(mut v, s, names, chosen, p, size) }
     })
 }
