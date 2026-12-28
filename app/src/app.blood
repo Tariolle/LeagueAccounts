@@ -209,7 +209,7 @@ pub fn Desk.hear(mut d: Desk, mut s: la.view.State, news: la.News) needs { la.As
             s.settings = settings.clone()
             s.startup = startup
             s.riot_found = riot_found
-            if open && s.dialogs.is_empty() && !s.login_open() {
+            if open && s.dialogs.is_empty() {
                 s.draft = la.view.Draft { settings: settings.clone(), startup, language: s.words.lang, minutes: "${settings.interval_minutes}" }
                 s.dialogs.push(.Settings)
             }
@@ -272,7 +272,7 @@ pub fn Desk.hear(mut d: Desk, mut s: la.view.State, news: la.News) needs { la.As
             let busy = for_panel(s) || s.login_runs()
             if !busy && s.account(key).is_some() {
                 d.hide_at = 0
-                s.login = .Some(la.view.Login { key: key.clone(), via_riot: true, steps: [], title: "" })
+                s.login = .Some(la.view.Login { key: key.clone(), via_riot: true, steps: [], title: "", aside: !s.dialogs.is_empty() })
                 d.end_login(mut s, .None, code, ban)
                 // Also when it only asks something.
                 if !d.shown { d.shown = true; d.raise = true }

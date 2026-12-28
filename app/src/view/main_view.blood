@@ -111,14 +111,15 @@ fn body(mut v: ui.View<Msg>, s: State, size: ui.Size) {
 fn toolbar(mut v: ui.View<Msg>, s: State) {
     v.col("toolbar", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: 0.0, top: 14.0, right: 0.0, bottom: 0.0 } }, |mut v| {
         v.row("filters", ui.Box { w: .Fill, h: .Fixed { pt: 34.0 }, gap: 8.0, align: .Center }, |mut v| {
-            search_box(mut v, s)
-            select(mut v, s, "servers", SelectSpec { what: .Servers, name: s.say("add.region") })
-            if s.mode == .Lol {
-                select(mut v, s, "friend", SelectSpec { what: .Friend, label: s.say("toolbar.friend") })
-                if s.friend is .Some(tier) && tier > 2 { select(mut v, s, "division", SelectSpec { what: .Division }) }
-            }
-            select(mut v, s, "sort", SelectSpec { what: .SortBy, name: s.say("toolbar.sort") })
-            v.space()
+            v.row("which", ui.Box { w: .Fill, h: .Fill, gap: 8.0, align: .Center }, |mut v| {
+                search_box(mut v, s)
+                select(mut v, s, "servers", SelectSpec { what: .Servers, name: s.say("add.region") })
+                if s.mode == .Lol {
+                    select(mut v, s, "friend", SelectSpec { what: .Friend, label: s.say("toolbar.friend") })
+                    if s.friend is .Some(tier) && tier > 2 { select(mut v, s, "division", SelectSpec { what: .Division }) }
+                }
+                select(mut v, s, "sort", SelectSpec { what: .SortBy, name: s.say("toolbar.sort") })
+            })
             v.row("layouts", ui.Box { w: .Hug, h: .Hug, gap: 2.0 }, |mut v| {
                 layout_button(mut v, s, "grid", "layout-grid", !s.list, false)
                 layout_button(mut v, s, "list", "list", s.list, true)
@@ -138,7 +139,8 @@ fn toolbar(mut v: ui.View<Msg>, s: State) {
 fn search_box(mut v: ui.View<Msg>, s: State) {
     let focused = s.typing == .Some(.Search)
     let frame = v.style(ui.Style { bg: .Some(veil(VOID, 0.72)), border_w: 1.0, border: .Some(rgb(if focused { GOLD } else { 0x594722 })) })
-    v.row("search", ui.Box { w: .Fixed { pt: 340.0 }, h: .Fill, align: .Center, gap: 12.0, style: frame, pad: ui.Insets.xy(12.0, 0.0) }, |mut v| {
+    // In a narrow window it gives way, so that the lists stay whole.
+    v.row("search", ui.Box { w: .Fill, max_w: 340.0, h: .Fill, align: .Center, gap: 12.0, style: frame, pad: ui.Insets.xy(12.0, 0.0) }, |mut v| {
         icon(mut v, s, "glass", "search", 16, .Gold)
         input(mut v, "text", s.search, s.say("toolbar.search"), 13.0, .Search, false)
     })
@@ -147,7 +149,7 @@ fn search_box(mut v: ui.View<Msg>, s: State) {
 /// The search box, by its place among what `draw` lays out.
 pub fn search_id() -> ui.Id {
     let id = ui.key("root")
-    for part in ["page", "body", "inner", "toolbar", "filters", "search", "text-box", "text"] { id = id.child(part) }
+    for part in ["page", "body", "inner", "toolbar", "filters", "which", "search", "text-box", "text"] { id = id.child(part) }
     id
 }
 
@@ -169,7 +171,7 @@ pub fn input(mut v: ui.View<Msg>, key: str, value: str, hint: str, size: f32, fi
             v.col("dots", ui.Box { w: .Fill, h: .Fill, justify: .Center }, |mut v| line(mut v, "text", dots, size, MASK, rgb(CREAM)))
         }
         // The box shows its label while it is empty, in its own colour.
-        let style = v.style(ui.Style { font: ui.Font.sized(size, if masked { MASK } else { BODY }), color: .Some(if !covered { ui.Color.clear() } else { rgb(if value.is_empty() { 0x7C8D98 } else { CREAM }) }), caret_ink: .Some(rgb(CREAM)), bg: .Some(ui.Color.clear()), pad: ui.Insets.xy(0.0, 6.0) })
+        let style = v.style(ui.Style { font: sized(size, if masked { MASK } else { BODY }), color: .Some(if !covered { ui.Color.clear() } else { rgb(if value.is_empty() { 0x7C8D98 } else { CREAM }) }), caret_ink: .Some(rgb(CREAM)), bg: .Some(ui.Color.clear()), pad: ui.Insets.xy(0.0, 6.0) })
         v.field(key, hint, value, ui.FieldSpec { w: .Fill, h: .Fill, style }, { move text => Msg.Type { field, text } })
         v.on_input({ move e => match e.kind {
             .Focus => .Send(Msg.Typing { field: .Some(field) })
@@ -330,7 +332,7 @@ fn card_face(mut v: ui.View<Msg>, s: State, a: la.Account, lit: bool, fill: ui.S
 const PLAY_SIZE: f32 = 11.6
 
 fn row_face(mut v: ui.View<Msg>, s: State, a: la.Account, lit: bool, fill: ui.StyleId, width: f32, rank_alpha: f32) {
-    let play = v.measure_text(s.caps(s.say("card.login")), ui.Font.sized(PLAY_SIZE, CAPS)) + 53.0
+    let play = v.measure_text(s.caps(s.say("card.login")), sized(PLAY_SIZE, CAPS)) + 53.0
     // Last season needs a wide row.
     let past = width >= 700.0
     let room = width - 24.0 - play - 26.0 - if past { 48.0 } else { 36.0 }
@@ -366,7 +368,7 @@ fn more_button(mut v: ui.View<Msg>, s: State, a: la.Account) {
 fn name_line(mut v: ui.View<Msg>, s: State, a: la.Account, lit: bool, size: f32, room: f32) {
     let (name, tag) = split_riot_id(label(a))
     let hash = if tag.is_empty() { "" } else { "#$tag" }
-    let tag_w = if hash.is_empty() { 0.0 } else { v.measure_text(hash, ui.Font.sized(12.0, STRONG)) + 5.0 }
+    let tag_w = if hash.is_empty() { 0.0 } else { v.measure_text(hash, sized(12.0, STRONG)) + 5.0 }
     let shown = fitted(mut v, name, size, TITLE, room - tag_w - 22.0)
     v.row("name", ui.Box { w: .Fill, h: .Fixed { pt: size * 1.25 }, align: .Baseline, gap: 5.0 }, |mut v| {
         line(mut v, "game-name", shown, size, TITLE, rgb(CREAM))
@@ -396,22 +398,24 @@ fn chip(mut v: ui.View<Msg>, s: State, a: la.Account, key: str, art: Option<(str
 
 /// Region, level, suspension, decay, phone and note, then the account ID.
 fn chips(mut v: ui.View<Msg>, s: State, a: la.Account, room: f32, row: bool) {
-    let small = ui.Font.sized(11.0, BODY)
+    let small = sized(11.0, BODY)
     let ban: Option<la.Ban> = if a.ban is .Some(b) && b.active(s.now) { .Some(b) } else { .None }
     let left: Option<la.DecayLeft> = if s.mode == .Lol { a.decay_left(s.now) } else { .None }
     let warned = ban.is_some() || left.is_some()
-    let level_text = if a.level.is_empty() || row && warned && room < 200.0 { "" } else { s.say("card.level") }
+    let level_text = if a.level.is_empty() { "" } else { s.say("card.level") }
     let ban_text = if ban is .Some(b) {
         if b.until is .Some(until) { s.words.say_with("ban.chip", [la.slot("time", s.words.ban_left(until, s.now))]) } else { s.say("ban.permanent") }
     } else { "" }
     let decay_text = if left is .Some(d) { if d.soonest == 0 { s.say("decay.now") } else { s.words.say_with("decay.chip", [la.slot("d", "${d.soonest}")]) } } else { "" }
     // The account ID takes a second line rather than being squeezed out.
     let used = v.measure_text(a.region_display, small) + 12.0
-    if !level_text.is_empty() { used += v.measure_text(level_text, small) + v.measure_text(a.level, ui.Font.sized(11.0, STRONG)) + 12.0 }
     if !ban_text.is_empty() { used += v.measure_text(ban_text, small) + 32.0 }
     if !decay_text.is_empty() { used += v.measure_text(decay_text, small) + 32.0 }
     if a.phone_verified == .Some(true) { used += 16.0 }
-    if !a.description.is_empty() { used += 18.0 }
+    if !a.description.is_empty() { used += if row { 19.0 } else { 18.0 } }
+    let level_w = if level_text.is_empty() { 0.0 } else { v.measure_text(level_text, small) + v.measure_text(a.level, sized(11.0, STRONG)) + if row { 11.0 } else { 12.0 } }
+    // A warning matters more than the level.
+    if row && warned && used + level_w > room { level_text = "" } else { used += level_w }
     let id_w = v.measure_text(a.account_id, small) + 4.0
     let below = used + id_w > room - (if row { 0.0 } else { 16.0 })
     v.stack("meta", ui.Box { w: .Fill, h: .Fixed { pt: if row && below { 29.0 } else { 15.0 } } }, |mut v| {
@@ -483,8 +487,7 @@ fn rank_block(mut v: ui.View<Msg>, s: State, a: la.Account, size: f32, room: f32
             } else {
                 // A long tier name shrinks to its column.
                 let name = s.caps(rank.label(s.words))
-                let wide = v.measure_text(name, ui.Font.sized(size, CAPS))
-                let fit = if wide > room { std.num.max(size * room / wide - 0.2, 9.0) } else { size }
+                let fit = shrunk(mut v, name, size, CAPS, room, 9.0)
                 v.row("tier", ui.Box { w: .Fill, h: .Fixed { pt: size * 1.15 }, align: .Center }, |mut v| line(mut v, "name", name, fit, CAPS, rgb(CREAM)))
                 if rank.ranked() && !rank.lp.is_empty() {
                     gap_h(mut v, "lp-gap", if size > 18.0 { 4.0 } else { 1.0 })

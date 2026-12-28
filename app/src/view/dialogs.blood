@@ -141,10 +141,10 @@ fn window(mut v: ui.View<Msg>, s: State, index: u64, size: ui.Size, title: str, 
 
 fn dialog_head(mut v: ui.View<Msg>, s: State, title: str, w: f32) {
     let text = s.caps(title)
-    let wide = v.measure_text(text, ui.Font.sized(23.0, HEADING))
+    let size = shrunk(mut v, text, 23.0, HEADING, w - 74.0, 9.0)
     v.col("head", ui.Box { w: .Fill, h: .Fixed { pt: 78.0 }, align: .Center }, |mut v| {
         v.col("title-place", ui.Box { w: .Fill, h: .Fixed { pt: 74.0 }, align: .Center, justify: .Center, pad: ui.Insets { left: 35.0, top: 9.0, right: 35.0, bottom: 0.0 } }, |mut v| {
-            line(mut v, "title", text, if wide > w - 74.0 { 23.0 * (w - 74.0) / wide } else { 23.0 }, HEADING, rgb(0xECDFC2))
+            line(mut v, "title", text, size, HEADING, rgb(0xECDFC2))
         })
         picture(mut v, s, "divider", picture_name("frame/title_divider.png", 332), std.num.min(332.0, w * 0.75), 4.0)
     })
@@ -220,7 +220,7 @@ fn shortcut_rows(mut v: ui.View<Msg>, s: State) {
         ("Ctrl + ,", s.say("sc.settings")), (s.say("sc.dblclick"), s.say("sc.dblclickText")), (s.say("sc.rightclick"), s.say("card.more"))
     ]
     let widest: f32 = 0.0
-    for (keys, _) in rows { widest = std.num.max(widest, v.measure_text(keys, ui.Font.sized(11.5, BODY)) + 18.0) }
+    for (keys, _) in rows { widest = std.num.max(widest, v.measure_text(keys, sized(11.5, BODY)) + 18.0) }
     v.col("rows", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }, |mut v| {
         for i in 0..rows.len() {
             v.row_ix(i, ui.Box { w: .Fill, h: .Hug, gap: 16.0, align: .Center }, |mut v| {
@@ -282,7 +282,7 @@ fn settings_ranks(mut v: ui.View<Msg>, s: State) {
         v.row("choices", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, align: .Center }, |mut v| {
             for value in [5u64, 15, 30, 60, 120] {
                 let on = s.draft.minutes == "$value"
-                let style = v.style(ui.Style { font: ui.Font.sized(12.0, STRONG), text_align: .Some(.Center), color: .Some(rgb(if on { CREAM } else { MUTED })), hover_color: .Some(rgb(CREAM)), bg: .Some(if on { rgb(0x1E2126) } else { rgb(0x07121C) }), hover_bg: .Some(rgb(if on { 0x1E2126 } else { 0x13222E })), border_w: 1.0, border: .Some(rgb(if on { GOLD } else { UMBER })) })
+                let style = v.style(ui.Style { font: sized(12.0, STRONG), text_align: .Some(.Center), color: .Some(rgb(if on { CREAM } else { MUTED })), hover_color: .Some(rgb(CREAM)), bg: .Some(if on { rgb(0x1E2126) } else { rgb(0x07121C) }), hover_bg: .Some(rgb(if on { 0x1E2126 } else { 0x13222E })), border_w: 1.0, border: .Some(rgb(if on { GOLD } else { UMBER })) })
                 v.button_box("every-$value", "$value", .Fixed { pt: if value == 120 { 39.0 } else { 36.0 } }, .Fill, style, .Minutes { minutes: value })
                 pressed_by_enter(mut v, .Minutes { minutes: value })
             }

@@ -2,7 +2,9 @@
 
 `./scripts/build.ps1 -Test` runs the app's tests, which are next to its code in `app/src`. They
 use simulated files, passwords, web answers, processes and Riot clients: nothing is read from or
-sent to a real account. `fixtures/` holds pages and scripts captured from OP.GG.
+sent to a real account. `fixtures/` holds pages and scripts captured from OP.GG. One test clicks
+and types at random, and `app/src/tools/cuts.blood` then lays out every screen in every language
+with the real fonts, to find texts that lose their end.
 
 `npm ci; npm test` runs the scripts that work inside Riot's own clients: the one that fills
 the Riot Client's sign-in form, against an imitation of that form, and the League client's

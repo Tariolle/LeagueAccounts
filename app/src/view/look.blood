@@ -42,7 +42,20 @@ pub fn rgba(value: u32, alpha: f32) -> ui.Color { ui.Color.from_rgb(value, alpha
 pub fn veil(value: u32, alpha: f32) -> ui.Color { ui.Color.from_rgb(value, 1.0 - (1.0 - alpha) * (1.0 - alpha)) }
 
 pub fn type_style(size: f32, face: u8, color: ui.Color) -> ui.Style {
-    ui.Style { font: ui.Font.sized(size, face), color: .Some(color) }
+    ui.Style { font: sized(size, face), color: .Some(color) }
+}
+
+/// A font at the sixteenth of a point that is drawn. Text measured at another size can be narrower
+/// than it is drawn, and then loses its end.
+pub fn sized(size: f32, face: u8) -> ui.Font { ui.Font.sized(std.f32.floor(size * 16.0 + 0.5) / 16.0, face) }
+
+/// The size, `least` or more, at which one line of `text` fits in `room`.
+pub fn shrunk(mut v: ui.View<Msg>, text: str, size: f32, face: u8, room: f32, least: f32) -> f32 {
+    let wide = v.measure_text(text, sized(size, face))
+    if wide <= room { return size }
+    let fit = std.f32.floor(size * room / wide * 16.0) / 16.0
+    while fit > least && v.measure_text(text, sized(fit, face)) > room { fit -= 0.0625 }
+    std.num.max(fit, least)
 }
 
 /// One line of text at its own width.
@@ -57,7 +70,7 @@ pub fn prose(mut v: ui.View<Msg>, key: str, text: str, size: f32, color: ui.Colo
 
 /// `text` as far as it fits in `room`, ending with an ellipsis when it doesn't.
 pub fn fitted(mut v: ui.View<Msg>, text: str, size: f32, face: u8, room: f32) -> str {
-    let font = ui.Font.sized(size, face)
+    let font = sized(size, face)
     if v.measure_text(text, font) <= room { return text.clone() }
     let low: u64 = 0
     let high = text.len()
@@ -192,7 +205,7 @@ pub fn button(mut v: ui.View<Msg>, s: State, key: str, label: str, spec: ButtonS
         if click < 1.0 { button_flash(mut v, s, click, spec.h) }
         if spec.enabled {
             let press = Msg.Clicked { id, action: msg.clone() }
-            v.button_box("hit", label, .Fill, .Fill, v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(ui.Color.clear()), font: ui.Font.sized(1.0, BODY), focus_for: id }), press.clone())
+            v.button_box("hit", label, .Fill, .Fill, v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(ui.Color.clear()), font: sized(1.0, BODY), focus_for: id }), press.clone())
             pressed_by_enter(mut v, move press)
         }
     })

@@ -46,7 +46,7 @@ fn Screen.tab_to(mut s: Screen, id: ui.Id) -> bool {
 
 fn id_of(path: [str]) -> ui.Id { let id = ui.key("root"); for part in path { id = id.child(part) }; id }
 
-const FILTERS: [str; 5] = ["page", "body", "inner", "toolbar", "filters"]
+const FILTERS: [str; 6] = ["page", "body", "inner", "toolbar", "filters", "which"]
 
 fn filter(name: str) -> ui.Id { id_of(FILTERS).child(name).child("hit") }
 
@@ -678,10 +678,40 @@ test "the title bar works over a sign-in" {
     s.click(["page", "body", "inner", "toolbar", "filters", "add"])
     assert s.state.login_open() && s.state.adding.is_none()
     s.click(["page", "title-bar", "sides", "controls", "settings"])
-    assert !s.state.login_open() && s.state.login_runs() && s.state.work.contains(.LoadSettings)
+    assert s.state.login_open() && s.state.work.contains(.LoadSettings)
     let keys = signing_in()
     keys.ctrl('2')
     assert !keys.state.login_open() && keys.state.login_runs() && keys.state.mode == .Tft
+}
+
+test "the settings open over a sign-in, and close back to it" {
+    let s = signing_in()
+    let stage = id_of(["over", "login", "stage-place", "stage"])
+    let box = id_of(["over", "dialog-0", "middle", "box"])
+    for way in 0..2 {
+        if way == 0 { s.click(["page", "title-bar", "sides", "controls", "settings"]) } else { s.ctrl(',') }
+        s.answered()
+        s.scene.invalidate()
+        s.settle()
+        assert s.state.dialogs.len() == 1 && s.state.login_open()
+        assert s.scene.rect_of(box).is_some() && s.scene.rect_of(stage).is_some() && s.scene.rect_of(id_of(LOGIN_CARD)).is_none()
+        s.press(.Escape)
+        assert s.state.dialogs.is_empty() && s.state.login_open() && s.state.login_runs()
+    }
+    // A game's tab puts the sign-in in the corner, and leaves the settings open.
+    s.with(.Settings)
+    s.click(["page", "title-bar", "modes", "tft"])
+    assert s.state.dialogs.len() == 1 && !s.state.login_open() && s.scene.rect_of(id_of(LOGIN_CARD)).is_some()
+}
+
+test "a sign-in asked for elsewhere under open settings is seen in the corner" {
+    let s = screen(two_accounts())
+    s.with(.Settings)
+    s.state.start(s.state.accounts[0].key(), true)
+    s.scene.invalidate()
+    s.settle()
+    assert s.state.login_runs() && !s.state.login_open() && s.state.dialogs.len() == 1
+    assert s.scene.rect_of(id_of(LOGIN_CARD)).is_some()
 }
 
 test "the title bar works over a dialog and the add panel" {
@@ -748,4 +778,57 @@ test "a sign-in in the corner says how it ended there" {
     done.end(.Success, "Done", "", false)
     s.state.show_ending(done)
     assert s.state.login.is_none() && s.state.toasts.len() == 1 && s.state.toasts[0].title == "Done"
+}
+
+/// Answers what the window asked of the program: settings open, and what is saved is refused.
+fn Screen.answered(mut s: Screen) {
+    let asked = std.mem.take(mut s.state.work)
+    for work in asked {
+        match work {
+            .LoadSettings => if s.state.dialogs.is_empty() { s.state.dialogs.push(.Settings) }
+            .SaveSettings => { s.state.draft.busy = false; s.state.draft.error = "No" }
+            .Add | .AddMany | .SaveEdit { .. } => { s.state.form.busy = false; s.state.form.error = "No" }
+            .CheckLeague { key, launch_banned } => s.state.show_login(key, false, launch_banned)
+            .CancelLogin => { s.state.login = .None }
+            .Refresh { .. } => { s.state.refreshing = false }
+            _ => {}
+        }
+    }
+}
+
+/// Whether the mouse reaches the control `id`.
+fn Screen.reaches(s: Screen, id: ui.Id) -> bool {
+    for h in s.scene.slab.out.hits { if h.id == id || h.id == id.child("hit") { return true } }
+    false
+}
+
+// More seeds: `blood test la --tag clicks --seeds 100`.
+@tag("clicks")
+test "no clicks and keys lock the window or lose a sign-in" (seed: u64) {
+    let s = screen(two_accounts())
+    let dice = seed * 7919 + 17
+    for _step in 0..60 {
+        dice = (dice * 1_103_515_245 + 12_345) % 2_147_483_648
+        let roll = dice / 65_536
+        let count = s.scene.slab.out.hits.len()
+        match roll % 8 {
+            0 => s.press(.Escape)
+            1 => { s.press(.Tab); s.press(.Enter) }
+            _ => if count > 0 {
+                let r = s.scene.slab.out.hits[roll / 8 % count].at
+                let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0)
+                s.does(.Down { x, y })
+                s.does(.Up { x, y })
+            }
+        }
+        s.answered()
+        s.later(200)
+        // An open list is closed first by a click anywhere.
+        if s.state.popup.is_none() {
+            for button in ["minimize", "maximize", "close"] { assert s.reaches(id_of(["page", "title-bar", "sides", "controls"]).child(button)) }
+        }
+        if s.state.login_runs() { assert s.state.login_open() || s.scene.rect_of(id_of(LOGIN_CARD)).is_some() }
+    }
+    for _key in 0..8 { s.press(.Escape) }
+    assert s.state.dialogs.is_empty() && s.state.popup.is_none() && s.state.adding.is_none() && !s.state.login_open()
 }
