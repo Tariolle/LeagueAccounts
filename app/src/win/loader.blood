@@ -122,12 +122,11 @@ pub fn run_elevated(window: u64, program: str, argument: str) -> bool needs { Lo
         if code == REFUSED { return false }
         fail WinError { code }
     }
-    let process = read_u64(info + 104)
-    if process == 0 { fail WinError { code: 6 } }
-    let _ = Kernel.wait(process, 0xFFFF_FFFF)
+    let .Some(process) = Handle.of(read_u64(info + 104)) else { fail WinError { code: 6 } }
+    let _ = Kernel.wait(process.raw, 0xFFFF_FFFF)
     let code: u32 = 1
-    let _ = LoaderApi.exit_code(process, mut code)
-    let _ = Kernel.close(process)
+    let _ = LoaderApi.exit_code(process.raw, mut code)
+    Handle.close(move process)
     if code != 0 { fail WinError { code } }
     true
 }

@@ -147,6 +147,18 @@ test "a batch skips duplicates and refused passwords, by position" {
     }
 }
 
+test "a password whose storing is reported as failed is put back" {
+    provide { std.sys.MemFs, Vault.Memory, Log.Null } {
+        let a = Accounts.at(FILE)
+        Vault.write("euw:old@LeagueAccounts", "euw:old", Password.of("original"))?
+        VaultControl.break_write("euw:old")
+        assert a.add([sample("old")])?.skipped == [0]
+        VaultControl.break_write("euw:new")
+        assert a.add([sample("new")])?.skipped == [0]
+        assert a.list.is_empty() && stored("euw:old")? == "original" && stored("euw:new")? == ""
+    }
+}
+
 test "a batch that can't be saved restores earlier passwords" {
     provide { std.sys.MemFs, Vault.Memory, Log.Null } {
         std.sys.Fs.make_dir_all("/blocked/inside")?

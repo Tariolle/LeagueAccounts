@@ -133,6 +133,7 @@ fn offer_accounts(core: Mutex<Core>, system: Lang, service: str) -> bool needs {
     let token = new_token() ?? ""
     if token.is_empty() { return false }
     let w = RiotWindow { service: service.clone() }
+    defer RiotWindow.done(move w)
     provide { Attempt.Between(core) } {
         let game: Option<Game> = .None
         let failed: Option<LoginError> = try {
@@ -263,7 +264,9 @@ fn sign_in_picked(core: Mutex<Core>, system: Lang, mut w: RiotWindow, token: str
     let words = chosen_words(core, system)
     let .Some(a) = account else {
         // Deleted a moment ago.
-        return provide { Attempt.Between(core) } { say_in_page(mut w, words.error("not_found")) }
+        return provide { Attempt.Between(core) } {
+            if say_in_page(mut w, words.error("not_found")) { true } else { bring_back(mut w); false }
+        }
     }
     if !Hub.begin_login() { return true }
     Log.record(.LoginStarted, .RiotClient)

@@ -102,6 +102,9 @@ struct World {
     /// Which rows of the list on the sign-in screen are clicked, one after the other.
     picks: Vec<u64> = []
     listed: Vec<str> = []
+    /// The page answers with an account that is gone, and then nothing any more.
+    lost_pick: bool = false
+    page_lost: bool = false
     /// The person signs in by hand, or closes the window, instead of picking.
     by_hand: bool = false
     closes_window: bool = false
@@ -274,6 +277,7 @@ fn World.answer(mut w: World, method: str, url: str, body: str) -> (u64, str) {
 fn World.page(mut w: World, text: str) {
     let ask = json_read(text)
     let id = json_number(ask, ["id"]) ?? 0
+    if w.page_lost && json_text(ask, ["method"]) != "Browser.close" { return }
     if json_text(ask, ["method"]) == "Browser.close" { w.own = false; return }
     let script = json_text(ask, ["params", "expression"])
     let value = "null"
@@ -289,8 +293,9 @@ fn World.page(mut w: World, text: str) {
         if !w.context_later.is_empty() { w.context = w.context_later.clone() }
         if w.service_dies { w.service_dies = false; w.service = false }
         if w.by_hand { w.user = "Someone" } else if w.closes_window { w.own = false }
+        if w.lost_pick { w.page_lost = true; value = "\"gone\"" }
         let row: Option<u64> = try w.picks.remove(0)
-        value = if row is .Some(i) { quoted_json(w.listed[i]) } else { "\"\"" }
+        if !w.lost_pick { value = if row is .Some(i) { quoted_json(w.listed[i]) } else { "\"\"" } }
     }
     if script.contains("Quick.fail(") { w.asked.push(script.clone()) }
     if script.contains(".fill(") {
@@ -351,20 +356,20 @@ layer Computer(move start: World): Pc, Http, Attempt, Lab {
     fn start(program: str, args: Vec<str>) fails { la.win.WinError } { Shared.with_mutex(state) { mut w => w.open(program, args) } }
     fn start_owned(program: str, args: Vec<str>) -> la.win.Started fails { la.win.WinError } {
         Shared.with_mutex(state) { mut w => w.started.push("own $program ${joined(args, " ")}"); w.own = true; w.own_at = w.now + w.own_takes }
-        la.win.Started { handle: 1, job: 1 }
+        la.win.stand_in_program()
     }
     fn ended(_program: la.win.Started) -> bool { Shared.with_mutex(state) { mut w => !w.own } }
-    fn end(_program: la.win.Started) -> bool { Shared.with_mutex(state) { mut w => w.own = false }; true }
+    fn end(move program: la.win.Started) -> bool { la.win.forget_program(move program); Shared.with_mutex(state) { mut w => w.own = false }; true }
     fn free_port() -> Option<u64> { .Some(5003) }
     fn hide(_programs: Vec<u32>) { Shared.with_mutex(state) { mut w => w.asked.push("hide") } }
     fn shown(programs: Vec<u32>) -> la.win.Shown { Shared.with_mutex(state) { mut w => w.shown(programs) } }
     fn type_login(_service: str, name: str, password: Password) -> bool { Shared.with_mutex(state) { mut w => w.asked.push("type $name"); password.reveal() == w.good_password } }
     fn unlock(_path: str) -> bool { false }
     fn lock(_path: str) { () }
-    fn page_open(_port: u64, _path: str) -> la.win.PageLine fails { la.win.HttpFault } { la.win.PageLine { session: 0, connection: 0, request: 0, socket: 1 } }
+    fn page_open(_port: u64, _path: str) -> la.win.PageLine fails { la.win.HttpFault } { la.win.stand_in_line() }
     fn page_say(_line: la.win.PageLine, text: str) -> bool { Shared.with_mutex(state) { mut w => w.page(text) }; true }
     fn page_hear(_line: la.win.PageLine) -> Option<str> { Shared.with_mutex(state) { mut w => let next: Option<str> = try w.replies.remove(0); next } }
-    fn page_close(_line: la.win.PageLine) { () }
+    fn page_close(move line: la.win.PageLine) { la.win.forget_line(move line) }
 
     fn send(request: Request) -> Response fails { Fault } {
         let (status, body) = Shared.with_mutex(state) { mut w => w.answer(request.method.name(), request.url, std.text.from_utf8_lossy(request.body)) }

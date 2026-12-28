@@ -1,0 +1,15 @@
+/// Stand-ins for what Windows opens, for the simulated computer in login_tests.blood. Only this
+/// namespace can make or take apart these types.
+namespace la.win
+
+pub fn stand_in_program() -> Started { Started { handle: Handle { raw: 1 }, job: Handle { raw: 1 } } }
+
+pub fn forget_program(move program: Started) {
+    let Started { handle, job } = program
+    let Handle { raw: _ } = handle
+    let Handle { raw: _ } = job
+}
+
+pub fn stand_in_line() -> PageLine { PageLine { session: 0, connection: 0, request: 0, socket: 1 } }
+
+pub fn forget_line(move line: PageLine) { let PageLine { session: _, connection: _, request: _, socket: _ } = line }

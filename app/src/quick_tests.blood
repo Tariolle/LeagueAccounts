@@ -116,6 +116,14 @@ test "closing the window closes the Riot Client, and it isn't opened again" {
     } } } }
 }
 
+test "a deleted account picked on a page that stops answering gives Riot's own window back" {
+    let world = World { lost_pick: true, ..open_riot() }
+    provide { std.sys.SystemFs } { provide { Assets.Folder("la/assets") } { provide { std.sys.MemFs, Log.Null, Vault.Memory, std.sys.Random.Live, std.sys.Clock.Test, Renewals.Live, std.tasks.PoolTasks, Computer(world) } { provide { Hub.Quick(6_000) } {
+        let (w, _) = quick_run(quick_on())
+        assert w.page_lost && w.window && !w.own
+    } } } }
+}
+
 test "when the app closes, Riot's own window comes back" {
     let world = open_riot()
     provide { std.sys.SystemFs } { provide { Assets.Folder("la/assets") } { provide { std.sys.MemFs, Log.Null, Vault.Memory, std.sys.Random.Live, std.sys.Clock.Test, Renewals.Live, std.tasks.PoolTasks, Computer(world) } { provide { Hub.Quick(20_000) } {

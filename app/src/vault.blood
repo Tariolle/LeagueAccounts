@@ -91,8 +91,9 @@ priv fn delete_both(username: str) needs { Vault } fails { Fault } {
     }
 }
 
-/// Everything stored for an account before a change, to undo it.
-pub struct PasswordSnapshot { primary: Option<Password>, legacy: Option<Password> }
+/// Everything stored for an account before a change. The change ends with one of two: `restore`
+/// undoes it, `drop` keeps it.
+pub linear struct PasswordSnapshot { primary: Option<Password>, legacy: Option<Password> }
 
 pub fn PasswordSnapshot.take(username: str) -> PasswordSnapshot needs { Vault, Log } fails { Fault } {
     let primary = get_password(username)?
@@ -100,17 +101,20 @@ pub fn PasswordSnapshot.take(username: str) -> PasswordSnapshot needs { Vault, L
     PasswordSnapshot { primary, legacy }
 }
 
-pub fn PasswordSnapshot.restore(s: PasswordSnapshot, username: str) needs { Vault, Log } fails { Fault } {
-    s.restore_entries(username) catch { e => { Log.record(.CredentialWriteFailed, .CredentialStore); fail e } }
+pub fn PasswordSnapshot.drop(move s: PasswordSnapshot) { let PasswordSnapshot { primary: _, legacy: _ } = s }
+
+pub fn PasswordSnapshot.restore(move s: PasswordSnapshot, username: str) needs { Vault, Log } fails { Fault } {
+    let PasswordSnapshot { primary, legacy } = s
+    restore_entries(primary, legacy, username) catch { e => { Log.record(.CredentialWriteFailed, .CredentialStore); fail e } }
 }
 
-priv fn PasswordSnapshot.restore_entries(s: PasswordSnapshot, username: str) needs { Vault } fails { Fault } {
-    if s.primary is .Some(password) {
+priv fn restore_entries(primary: Option<Password>, legacy: Option<Password>, username: str) needs { Vault } fails { Fault } {
+    if primary is .Some(password) {
         Vault.write(target_of(username), username, password)?
     } else {
         Vault.delete(target_of(username))?
     }
-    if s.legacy is .Some(password) {
+    if legacy is .Some(password) {
         // The shared entry may have changed owner meanwhile: never replace another account's.
         if Vault.read(SERVICE)? is .Some(now) && now.username != username { fail Fault.of(.CredentialStore) }
         Vault.write(SERVICE, username, password)?

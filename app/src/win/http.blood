@@ -35,6 +35,7 @@ const READ_SIZE: u64 = 65_536
 pub enum HttpFault { Timeout, Connection, Request, Body }
 
 /// An open WinHTTP session. `local` ones skip the proxy and only talk to this computer.
+/// Copied, as the workers share it: the layer that opens one closes it.
 @derive(Copy)
 pub struct HttpSession { priv handle: u64, priv local: bool }
 
@@ -48,7 +49,7 @@ pub fn HttpSession.open(agent: str, local: bool) -> HttpSession needs { Mem, Htt
     HttpSession { handle, local }
 }
 
-pub fn HttpSession.close(s: HttpSession) needs { HttpApi } { if s.handle != 0 { let _ = HttpApi.close(s.handle) } }
+pub fn HttpSession.close(s: HttpSession) needs { HttpApi } { close_handle(s.handle) }
 
 /// Closes a handle that may be null.
 priv fn close_handle(handle: u64) needs { HttpApi } { if handle != 0 { let _ = HttpApi.close(handle) } }
@@ -148,8 +149,7 @@ const PAGE_MESSAGE: u32 = 2
 const PAGE_PART: u32 = 3
 
 /// An open line to a page's debugger on this computer.
-@derive(Copy)
-pub struct PageLine { pub session: u64, pub connection: u64, pub request: u64, pub socket: u64 }
+pub linear struct PageLine { priv session: u64, priv connection: u64, priv request: u64, priv socket: u64 }
 
 /// Opens a line to `ws://127.0.0.1:<port><path>`. An answer may take up to `wait_ms`.
 pub fn PageLine.open(port: u64, path: str, wait_ms: u64) -> PageLine needs { Mem, HttpApi, PageApi } fails { HttpFault } {
@@ -166,15 +166,16 @@ pub fn PageLine.open(port: u64, path: str, wait_ms: u64) -> PageLine needs { Mem
             line.socket = PageApi.upgrade(line.request, 0)
         }
     }
-    if line.socket == 0 { line.close(); fail .Connection }
+    if line.socket == 0 { PageLine.close(move line); fail .Connection }
     line
 }
 
-pub fn PageLine.close(l: PageLine) needs { HttpApi } {
-    close_handle(l.socket)
-    close_handle(l.request)
-    close_handle(l.connection)
-    close_handle(l.session)
+pub fn PageLine.close(move l: PageLine) needs { HttpApi } {
+    let PageLine { session, connection, request, socket } = l
+    close_handle(socket)
+    close_handle(request)
+    close_handle(connection)
+    close_handle(session)
 }
 
 pub fn PageLine.say(l: PageLine, text: str) -> bool needs { Mem, PageApi } {

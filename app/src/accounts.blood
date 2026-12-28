@@ -165,7 +165,7 @@ pub fn Accounts.add(mut a: Accounts, accounts: [Account]) -> Added needs { std.s
     for account in a.list { known.insert(identity(account)) }
     let added: Vec<Account> = []
     let skipped: Vec<u64> = []
-    let changed: Vec<(str, PasswordSnapshot)> = []
+    let changed: Vec<(str, PasswordSnapshot)> = Vec.new_linear<(str, PasswordSnapshot)>()
     for i in 0..accounts.len() {
         let account = accounts[i].clone()
         let id = identity(account)
@@ -173,9 +173,8 @@ pub fn Accounts.add(mut a: Accounts, accounts: [Account]) -> Added needs { std.s
         if !account.password.is_empty() {
             let name = account.key().credential()
             let stored = try {
-                let before = PasswordSnapshot.take(name)?
-                set_password(name, account.password)?
-                changed.push((name.clone(), move before))
+                let before = replace_password(name, account.password)?
+                changed.push_linear((name.clone(), move before))
                 true
             } catch { Fault { .. } => false }
             if !stored { skipped.push(i); continue }
@@ -194,15 +193,19 @@ pub fn Accounts.add(mut a: Accounts, accounts: [Account]) -> Added needs { std.s
             e => {
                 // Undo every password, even if one of them fails.
                 let undo: Option<Fault> = .None
-                for i in 0..changed.len() {
-                    let (name, before) = changed[changed.len() - 1 - i]
-                    before.restore(name) catch { worse => { if undo.is_none() { undo = .Some(worse) } } }
+                while true {
+                    let last: Option<(str, PasswordSnapshot)> = try Vec.pop_linear(mut changed)
+                    let .Some(one) = last else { break }
+                    let (name, before) = one
+                    PasswordSnapshot.restore(move before, name) catch { worse => { if undo.is_none() { undo = .Some(worse) } } }
                 }
+                Vec.drain_with(move changed) { move one => let (_, before) = one; PasswordSnapshot.drop(move before) }
                 fail undo ?? e
             }
         }
         a.list = move next
     }
+    Vec.drain_with(move changed) { move one => let (_, before) = one; PasswordSnapshot.drop(move before) }
     Added { added, skipped }
 }
 
@@ -226,7 +229,8 @@ pub fn Accounts.update(mut a: Accounts, key: AccountKey, changes: AccountChanges
     let name = key.credential()
     if new_password {
         let before = replace_password(name, changes.password) catch { e => { std.sys.AtomicFile.abort(move file); fail e } }
-        commit(move file) catch { e => { before.restore(name)?; fail e } }
+        commit(move file) catch { e => { PasswordSnapshot.restore(move before, name)?; fail e } }
+        PasswordSnapshot.drop(move before)
     } else {
         commit(move file)?
     }
@@ -238,13 +242,13 @@ pub fn Accounts.update(mut a: Accounts, key: AccountKey, changes: AccountChanges
 /// Stores a password, and answers what was there before. A failed write is undone.
 priv fn replace_password(name: str, password: Password) -> PasswordSnapshot needs { Vault, Log } fails { Fault } {
     let before = PasswordSnapshot.take(name)?
-    set_password(name, password) catch { e => { before.restore(name)?; fail e } }
+    set_password(name, password) catch { e => { PasswordSnapshot.restore(move before, name)?; fail e } }
     before
 }
 
 priv fn remove_password(name: str) -> PasswordSnapshot needs { Vault, Log } fails { Fault } {
     let before = PasswordSnapshot.take(name)?
-    delete_password(name)?
+    delete_password(name) catch { e => { PasswordSnapshot.drop(move before); fail e } }
     before
 }
 
@@ -261,7 +265,8 @@ pub fn Accounts.delete(mut a: Accounts, key: AccountKey) needs { std.sys.Fs, Vau
     let file = a.prepare(next)?
     let name = key.credential()
     let before = remove_password(name) catch { e => { std.sys.AtomicFile.abort(move file); fail e } }
-    commit(move file) catch { e => { before.restore(name)?; fail e } }
+    commit(move file) catch { e => { PasswordSnapshot.restore(move before, name)?; fail e } }
+    PasswordSnapshot.drop(move before)
     let _ = a.tickets.remove(key)
     a.list = move next
 }
