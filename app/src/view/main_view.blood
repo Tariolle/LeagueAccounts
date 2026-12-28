@@ -92,9 +92,11 @@ fn mode_tab(mut v: ui.View<Msg>, s: State, key: str, file: str, label: str, mode
 }
 
 fn body(mut v: ui.View<Msg>, s: State, size: ui.Size) {
-    let opacity = change(mut v, "accounts-fade", if s.login.is_some() { 0.0 } else { 1.0 }, 350)
+    let opacity = change(mut v, "accounts-fade", if s.login_open() { 0.0 } else { 1.0 }, 350)
+    // Room to scroll the last accounts out from under the card.
+    let under: f32 = if s.login.is_some() && !s.login_open() { 130.0 } else { 32.0 }
     v.scroll("body", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { opacity }) }, |mut v| {
-        v.col("inner", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: 28.0, top: 0.0, right: 39.0, bottom: 32.0 } }, |mut v| {
+        v.col("inner", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: 28.0, top: 0.0, right: 39.0, bottom: under } }, |mut v| {
             toolbar(mut v, s)
             gap_h(mut v, "toolbar-gap", 14.0)
             if s.save_failed { save_error(mut v, s) }

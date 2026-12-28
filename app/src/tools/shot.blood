@@ -52,13 +52,19 @@ fn scene(name: str, mut s: la.view.State) {
         if name == "panel-done" { s.panel_end("", .None, false) }
         if name == "panel-failed" { s.panel_end("riot_client_failed", .None, false) }
     }
-    if name == "login" || name == "done" || name == "failed" {
+    if name.starts_with("login") || name == "done" || name == "failed" {
         s.show_login(s.accounts[0].key(), false, false)
         if s.login is .Some(l) {
             let l = l.clone()
             l.reach(.SignIn, s.words)
             if name == "done" { l.end(.Success, s.say("login.success"), "", false) }
             if name == "failed" { l.end(.Error, s.say("login.failed"), "The Riot Client did not answer.", true) }
+            if name.contains("update") { l.reach(.Updating, s.words); l.percent = .Some(42); l.remaining_ms = 70_000 }
+            if name.contains("check") { l.reach(.Verification, s.words) }
+            if name.contains("card") { l.aside = true }
+            if name.contains("error") { l.end(.Error, s.say("login.failed"), "The Riot Client did not answer.", true) }
+            if name.contains("settings") { s.dialogs.push(.Settings) }
+            if name.contains("add") { s.update(.OpenAdd) }
             s.login = .Some(l)
         }
     }

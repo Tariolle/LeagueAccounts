@@ -162,7 +162,7 @@ fn advance_login(mut m: DemoModel) -> bool {
         } else {
             l.reach(.Done, m.state.words)
             l.end(.Success, m.state.say("toast.loggedIn"), "", false)
-            m.state.login = .Some(l)
+            m.state.show_ending(l)
             m.login_active = false
         }
         return true
@@ -202,7 +202,7 @@ fn advance_login(mut m: DemoModel) -> bool {
     } else {
         l.reach(.Done, m.state.words)
         l.end(.Success, m.state.say("login.success"), "", false)
-        m.state.login = .Some(l)
+        m.state.show_ending(l)
         m.login_active = false
     }
     true

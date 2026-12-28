@@ -64,6 +64,9 @@ flows to verify that the lifecycle/endpoint/identity safeguards are retained.
    normal Riot window is restored; when the game launches, Riot's window must
    stay closed. In every case the temporary debugger must be gone. Verify the
    selected identity before launching the game. Logs must contain fixed categories only.
+6. During a login, press Minimize, Escape or a game's tab. The login must go on in a card in
+   the corner while accounts, settings and the add panel keep working. Cancel it from the
+   card, and let another one finish there.
 
 ## Riot's sign-in form
 

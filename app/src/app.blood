@@ -127,7 +127,7 @@ pub fn Desk.do_work(mut d: Desk, mut s: la.view.State, move work: la.view.Work) 
         .CheckUpdate => { s.update_shown = true; la.Hub.ask(.CheckUpdate { asked: true }) }
         .InstallUpdate => la.Hub.ask(.InstallUpdate)
         // The new window never comes in front of another program, a game in particular.
-        .RestartUpdate => if s.login.is_some() { s.toast_error("toast.updateInstallFailed", "login_busy") } else { la.Hub.ask(.RestartUpdate { minimized: la.win.User.foreground() != d.window }) }
+        .RestartUpdate => if s.login_runs() { s.toast_error("toast.updateInstallFailed", "login_busy") } else { la.Hub.ask(.RestartUpdate { minimized: la.win.User.foreground() != d.window }) }
         .CheckLeague { key, launch_banned } => la.Hub.ask(.CheckLeague { key, launch_banned })
         .Login { key, close_league, launch_banned } => {
             d.hide_at = 0
@@ -209,7 +209,7 @@ pub fn Desk.hear(mut d: Desk, mut s: la.view.State, news: la.News) needs { la.As
             s.settings = settings.clone()
             s.startup = startup
             s.riot_found = riot_found
-            if open && s.dialogs.is_empty() && s.login.is_none() {
+            if open && s.dialogs.is_empty() && !s.login_open() {
                 s.draft = la.view.Draft { settings: settings.clone(), startup, language: s.words.lang, minutes: "${settings.interval_minutes}" }
                 s.dialogs.push(.Settings)
             }
@@ -269,7 +269,7 @@ pub fn Desk.hear(mut d: Desk, mut s: la.view.State, news: la.News) needs { la.As
         .LoginEnded { outcome, code, ban } => d.end_login(mut s, outcome, code, ban)
         .QuickLoginFailed { key, code, ban } => {
             // One that ended may still be on screen, of another account.
-            let busy = for_panel(s) || (if s.login is .Some(l) { l.ending.is_none() } else { false })
+            let busy = for_panel(s) || s.login_runs()
             if !busy && s.account(key).is_some() {
                 d.hide_at = 0
                 s.login = .Some(la.view.Login { key: key.clone(), via_riot: true, steps: [], title: "" })
@@ -326,7 +326,7 @@ fn Desk.end_login(mut d: Desk, mut s: la.view.State, outcome: Option<la.LoginOut
         let to_finish = done == .Typed && l.via_riot
         if to_finish { l.end(.Info, s.say("login.finishTitle"), s.say("toast.finishSignIn"), false) }
         else { l.end(.Success, s.say(match done { .SignedIn => "login.success", .Typed => "toast.loggedIn", .AlreadySignedIn => "toast.alreadySignedIn" }), "", false) }
-        s.login = .Some(l)
+        s.show_ending(l)
         if s.settings.hide_after_login && !to_finish { d.hide_at = s.now + HIDE_AFTER_MS }
         return
     }
@@ -352,7 +352,8 @@ fn Desk.end_login(mut d: Desk, mut s: la.view.State, outcome: Option<la.LoginOut
 pub fn Desk.leave(mut d: Desk, mut s: la.view.State) {
     if d.hide_at == 0 || s.now < d.hide_at { return }
     d.hide_at = 0
-    if s.login is .Some(l) && l.ending.is_none() { return }
+    // The user went on with something else meanwhile.
+    if s.login_runs() || !s.dialogs.is_empty() || s.adding.is_some() { return }
     s.login = .None
     d.hide()
 }
