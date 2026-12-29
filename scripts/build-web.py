@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parent.parent
 APP = ROOT / "app"
 WEB = ROOT / "web"
 OUT = ROOT / "target" / "web-demo"
-UI_WEB_COMMIT = "41b020de0f8213cccfbd1d538d937ca0eb4b9c1a"  # Blood v0.0.24, matching app/package.lock
+UI_WEB_COMMIT = "427981f4d5a53da52eaa1f70b75170bd23c2de46"  # Blood v0.0.25, matching app/package.lock
 UI_WEB_CACHE = Path(tempfile.gettempdir()) / f"blood-ui-web-{UI_WEB_COMMIT}"
 
 UI_WEB_FILES = [

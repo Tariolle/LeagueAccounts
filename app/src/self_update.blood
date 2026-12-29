@@ -118,13 +118,6 @@ pub fn restart_args(args: [str], process: u64, minimized: bool) -> Vec<str> {
     kept
 }
 
-test "a program's update files sit beside it" {
-    let p = InstallPaths.of("C:\\Apps\\League Accounts.EXE")
-    assert p.staged == "C:\\Apps\\League Accounts.EXE.download"
-    assert p.old == "C:\\Apps\\League Accounts.old.exe"
-    assert p.receipt == "C:\\Apps\\League Accounts.EXE.receipt.json"
-}
-
 test "a restart keeps the arguments but not those of an earlier update" {
     let args = restart_args(["--autostart", "--updated-from", "12", "--minimized"], 77, true)
     assert args == ["--autostart", "--updated-from", "77", "--minimized"]

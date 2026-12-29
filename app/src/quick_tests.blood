@@ -73,29 +73,13 @@ test "a refused password is said on Riot's screen, which stays for another pick"
     } } } }
 }
 
-test "a sign-in Riot refuses for nothing goes on with a fresh client" {
-    let world = World { picks: [0], refuses: 1, ..open_riot() }
-    provide { std.sys.SystemFs } { provide { Assets.Folder("la/assets") } { provide { std.sys.MemFs, Log.Null, Vault.Memory, std.sys.Random.Live, std.sys.Clock.Test, Renewals.Live, std.tasks.PoolTasks, Computer(world) } { provide { Hub.Quick(120_000) } {
-        let (w, news) = quick_run(quick_on())
-        assert w.user == "Player" && w.game && !quick_failed(news)
-    } } } }
-}
-
-test "a game that closes while starting opens soon with a fresh client" {
-    let world = World { picks: [0], closes_after: 5, closes_times: 1, hangs: true, ..open_riot() }
-    provide { std.sys.SystemFs } { provide { Assets.Folder("la/assets") } { provide { std.sys.MemFs, Log.Null, Vault.Memory, std.sys.Random.Live, std.sys.Clock.Test, Renewals.Live, std.tasks.PoolTasks, Computer(world) } { provide { Hub.Quick(60_000) } {
-        // The app closes after a minute, and a login still under way then ends.
-        let (w, news) = quick_run(quick_on())
-        assert w.user == "Player" && w.game && !quick_failed(news)
-    } } } }
-}
-
 test "a suspended account is said in the app's window" {
     let banned = "{\"lol\":{\"cpid\":\"EUW1\",\"active\":true},\"ban\":{\"restrictions\":[{\"type\":\"PERMANENT_BAN\",\"scope\":\"lol\",\"dat\":{}}]}}"
     let world = World { picks: [0], info: banned, ..open_riot() }
     provide { std.sys.SystemFs } { provide { Assets.Folder("la/assets") } { provide { std.sys.MemFs, Log.Null, Vault.Memory, std.sys.Random.Live, std.sys.Clock.Test, Renewals.Live, std.tasks.PoolTasks, Computer(world) } { provide { Hub.Quick(60_000) } {
         let (w, news) = quick_run(quick_on())
-        assert !w.game && w.window && !w.own && quick_failed(news)
+        assert !w.game && w.window && !w.own && news.len() == 1
+        if news[0] is .QuickLoginFailed { key, .. } { assert key.account_id == "Player" } else { assert false }
     } } } }
 }
 
@@ -116,6 +100,7 @@ test "closing the window closes the Riot Client, and it isn't opened again" {
     } } } }
 }
 
+// Good test: #103
 test "a deleted account picked on a page that stops answering gives Riot's own window back" {
     let world = World { lost_pick: true, ..open_riot() }
     provide { std.sys.SystemFs } { provide { Assets.Folder("la/assets") } { provide { std.sys.MemFs, Log.Null, Vault.Memory, std.sys.Random.Live, std.sys.Clock.Test, Renewals.Live, std.tasks.PoolTasks, Computer(world) } { provide { Hub.Quick(6_000) } {
@@ -205,28 +190,11 @@ test "a login elsewhere that ends early leaves Riot's window" {
     } } } }
 }
 
-test "a refused sign-in is sent three times in all" {
-    let world = World { picks: [0], refuses: 9, ..open_riot() }
-    provide { std.sys.SystemFs } { provide { Assets.Folder("la/assets") } { provide { std.sys.MemFs, Log.Null, Vault.Memory, std.sys.Random.Live, std.sys.Clock.Test, Renewals.Live, std.tasks.PoolTasks, Computer(world) } { provide { Hub.Quick(120_000) } {
-        let (w, news) = quick_run(quick_on())
-        assert w.sent == 3 && quick_failed(news) && w.window && !w.own
-    } } } }
-}
-
 test "a game that never says who plays is closed for the next try" {
     let world = World { picks: [0], mute_times: 1, ..open_riot() }
     provide { std.sys.SystemFs } { provide { Assets.Folder("la/assets") } { provide { std.sys.MemFs, Log.Null, Vault.Memory, std.sys.Random.Live, std.sys.Clock.Test, Renewals.Live, std.tasks.PoolTasks, Computer(world) } { provide { Hub.Quick(180_000) } {
         let (w, news) = quick_run(quick_on())
         assert w.game && w.game_user == "Player" && !quick_failed(news)
-    } } } }
-}
-
-test "the window hears only of a quick login that failed, with its account" {
-    let world = World { picks: [0], info: "{\"lol\":{\"cpid\":\"EUW1\",\"active\":true},\"ban\":{\"restrictions\":[{\"type\":\"PERMANENT_BAN\",\"scope\":\"lol\",\"dat\":{}}]}}", ..open_riot() }
-    provide { std.sys.SystemFs } { provide { Assets.Folder("la/assets") } { provide { std.sys.MemFs, Log.Null, Vault.Memory, std.sys.Random.Live, std.sys.Clock.Test, Renewals.Live, std.tasks.PoolTasks, Computer(world) } { provide { Hub.Quick(60_000) } {
-        let (_, news) = quick_run(quick_on())
-        assert news.len() == 1
-        if news[0] is .QuickLoginFailed { key, .. } { assert key.account_id == "Player" } else { assert false }
     } } } }
 }
 

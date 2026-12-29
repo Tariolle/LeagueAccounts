@@ -1,5 +1,6 @@
 /// Draws every screen in every language with the real fonts, and says which texts are cut:
 /// `blood run la.tools.cuts.main -- app/assets`. Fails when one is.
+// Good test: #106. The old German and French edit placeholders overflow at both sizes.
 namespace la.tools.cuts
 
 const SCREENS: [str; 28] = [
@@ -32,36 +33,53 @@ fn cut_texts(scene: ui.Scene<la.view.Msg>, w: ui.Window) -> Vec<str> needs { ui.
     found
 }
 
-/// Lays out `names` at each of `sizes`, and returns how many texts are cut. Nothing is painted.
-fn look(assets: str, names: [str], lang: la.Lang, sizes: [(f32, f32)], scale: ui.BackingScale) -> u64 needs { ui.WindowHost, la.Assets, std.sys.Stdio } fails { la.Missing } {
+fn check_group(
+    assets: str,
+    langs: [(la.Lang, la.Words)],
+    chinese: bool,
+    scale: ui.BackingScale,
+) -> u64 needs { ui.WindowHost, std.sys.Stdio } {
+    if langs.is_empty() { return 0 }
     let r = ui.app.Runner.open_headless<u64, la.view.Msg>(scale)
     defer r.close()
     let fonts = ui.app.FontSet.new()
-    for (face, file) in la.view.font_files(lang.chinese()) { fonts.add(face, "$assets/fonts/$file") }
+    for (face, file) in la.view.font_files(chinese) { fonts.add(face, "$assets/fonts/$file") }
     r.set_fonts(move fonts)
-    let english = std.text.from_utf8_lossy(la.Assets.read("lang/en.json")?)
-    let words = la.Words.read(lang, english, std.text.from_utf8_lossy(la.Assets.read("lang/${lang.code()}.json")?))
-    // The window measures the text.
     let none: u64 = 0
     let _ = r.next(mut none,
         { _s, sh => sh.window_with(1, "League Accounts", ui.app.WindowSpec { kind: .Standard { initial_size: ui.app.Size { w: 400.0, h: 300.0 } }, capacity: 64 }) },
         { _id, _s, _v => {} }, { _s, move _m, _c => {} })
     let count: u64 = 0
-    for name in names {
-        for (w, h) in sizes {
-            let state = la.tools.demo.state(la.tools.shot.NOW)
-            state.words = words.clone()
-            state.still = true
-            la.tools.shot.scene(name, mut state)
-            let _ = r.with_window(1) { window =>
-                let scene = ui.Scene.open<la.view.Msg>(4096, w, h)
-                for _pass in 0..3 {
-                    scene.invalidate()
-                    let _ = scene.step_host_with(state, mut window) { s, v => if s.panel.near { la.view.draw_panel(s, mut v) } else { la.view.draw(s, mut v) } }
+    let _ = r.with_window(1) { window =>
+        let base = la.tools.demo.state(la.tools.shot.NOW)
+        base.still = true
+        for (lang, words) in langs {
+            for panel in [false, true] {
+                let names: Vec<str> = []
+                let sizes: Vec<(f32, f32)> = []
+                if panel {
+                    for name in PANELS { names.push(name.clone()) }
+                    sizes.push((la.view.PANEL_WIDTH, 600.0))
+                } else {
+                    for name in SCREENS { names.push(name.clone()) }
+                    sizes.push((1440.0, 810.0))
+                    sizes.push((980.0, 640.0))
                 }
-                for text in cut_texts(scene, window) {
-                    std.sys.Stdio.eprintln("$name in ${lang.code()}, ${w.to_i64()} x ${h.to_i64()}: $text")
-                    count += 1
+                for name in names {
+                    for (w, h) in sizes {
+                        let state = base.clone()
+                        state.words = words.clone()
+                        la.tools.shot.scene(name, mut state)
+                        let scene = ui.Scene.open<la.view.Msg>(4096, w, h)
+                        for _pass in 0..3 {
+                            scene.invalidate()
+                            let _ = scene.step_host_with(state, mut window) { s, v => if s.panel.near { la.view.draw_panel(s, mut v) } else { la.view.draw(s, mut v) } }
+                        }
+                        for text in cut_texts(scene, window) {
+                            std.sys.Stdio.eprintln("$name in ${lang.code()}, ${w.to_i64()} x ${h.to_i64()}: $text")
+                            count += 1
+                        }
+                    }
                 }
             }
         }
@@ -75,14 +93,19 @@ pub fn main() -> u8 {
         let args = std.os.args()
         if args.is_empty() { return 2 }
         provide { la.Assets.Folder(args[0].clone()) } {
-            for (lang, _, _) in la.LANGUAGES {
-                if args.len() > 1 && !args.contains(lang.code()) { continue }
-                for scale in [ui.BackingScale.Scale1x, .Retina2x] {
-                    try {
-                        count += look(args[0], SCREENS, lang, [(1440.0, 810.0), (980.0, 640.0)], scale)?
-                        count += look(args[0], PANELS, lang, [(la.view.PANEL_WIDTH, 600.0)], scale)?
-                    } catch { la.Missing { name } => { std.sys.Stdio.eprintln("missing $name"); return 1 } }
+            let latin: Vec<(la.Lang, la.Words)> = []
+            let cjk: Vec<(la.Lang, la.Words)> = []
+            try {
+                let english = std.text.from_utf8_lossy(la.Assets.read("lang/en.json")?)
+                for (lang, _, _) in la.LANGUAGES {
+                    if args.len() > 1 && !args.contains(lang.code()) { continue }
+                    let words = la.Words.read(lang, english, std.text.from_utf8_lossy(la.Assets.read("lang/${lang.code()}.json")?))
+                    if lang.chinese() { cjk.push((lang, words)) } else { latin.push((lang, words)) }
                 }
+            } catch { la.Missing { name } => { std.sys.Stdio.eprintln("missing $name"); return 1 } }
+            for scale in [ui.BackingScale.Scale1x, .Retina2x] {
+                count += check_group(args[0], latin, false, scale)
+                count += check_group(args[0], cjk, true, scale)
             }
         }
         std.sys.Stdio.eprintln("$count texts are cut")

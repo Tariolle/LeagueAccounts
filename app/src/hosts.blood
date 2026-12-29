@@ -73,21 +73,15 @@ pub fn restore_hosts() needs { Pc, Log, std.sys.Fs } {
     } catch { _ => () }
 }
 
-test "blocking and unblocking hosts leaves the file as it was" {
+test "blocking and unblocking hosts preserves user lines and line endings" {
     for text in ["# comment\r\n127.0.0.1 localhost\r\n", "# comment\n127.0.0.1 localhost\n", ""] {
         let blocked = block_hosts(text)
-        assert hosts_blocked(blocked)
-        assert !hosts_blocked(text)
-        assert block_hosts(blocked) == blocked
-        assert unblock_hosts(blocked) == text
+        assert hosts_blocked(blocked) && !hosts_blocked(text)
+        assert block_hosts(blocked) == blocked && unblock_hosts(blocked) == text
     }
     let open_end = "# comment\r\n127.0.0.1 localhost"
     assert unblock_hosts(block_hosts(open_end)) == "$open_end\r\n"
-}
-
-test "lines of the user's own are kept" {
     let own = "127.0.0.1 login.pp.m.zing.vn\n"
-    assert unblock_hosts(own) == own
-    assert !hosts_blocked(own)
+    assert unblock_hosts(own) == own && !hosts_blocked(own)
     assert !hosts_blocked("# 127.0.0.1 login.pp.m.zing.vn vn-api.vnggames.app\n")
 }

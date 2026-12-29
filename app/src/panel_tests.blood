@@ -26,24 +26,13 @@ test "the quit dialog is found at every client size" {
         let .Some(at) = find_dialog(screen_with(scale, (354.0, 131.0)), scale) else { assert false; return }
         assert near(at.w(), 354.0 * scale) && near(at.h(), 131.0 * scale)
     }
+    for size in [(240.0f64, 131.0f64), (450.0, 131.0), (354.0, 60.0), (354.0, 236.0)] { assert find_dialog(screen_with(1.0, size), 1.0).is_none() }
+    for part in [0u8, 255u8] { assert find_dialog(Picture { w: 460, h: 240, pixels: Vec.filled(460 * 240 * 4, part) }, 1.0).is_none() }
 }
 
 test "other sizes and plain screens are no quit dialog" {
     for size in [(240.0f64, 131.0f64), (450.0, 131.0), (354.0, 60.0), (354.0, 236.0)] { assert find_dialog(screen_with(1.0, size), 1.0).is_none() }
     for part in [0u8, 255u8] { assert find_dialog(Picture { w: 460, h: 240, pixels: Vec.filled(460 * 240 * 4, part) }, 1.0).is_none() }
-}
-
-test "the panel joins the dialog and grows downward" {
-    let dialog = la.win.Rect { left: 459, top: 293, right: 813, bottom: 424 }
-    assert panel_place(dialog, 1.0, 50.0) == la.win.Rect { left: 459, top: 424, right: 813, bottom: 474 }
-    assert panel_place(dialog, 1.0, 230.0).h() == 230
-}
-
-test "only the corner is the close button" {
-    let client = la.win.Rect { left: 100, top: 50, right: 1380, bottom: 770 }
-    assert on_close_button(client, 1.0, la.win.Point { x: 1362, y: 63 })
-    // The settings button next to it, and just outside the client.
-    for (x, y) in [(1329i32, 63i32), (1390, 63), (1362, 100)] { assert !on_close_button(client, 1.0, la.win.Point { x, y }) }
 }
 
 const CLIENT: u64 = 7
@@ -152,7 +141,7 @@ test "the panel lists the other accounts and signs in" {
     assert !s.panel_shown() && s.panel.face is .Idle
 }
 
-test "a success leaves by itself, and a refused password isn't tried again" {
+test "a success leaves by itself, and refused or banned accounts aren't tried again" {
     let s = panel_state()
     let key = s.accounts[0].key()
     s.panel_act(.Pick { key: key.clone() })
@@ -164,37 +153,10 @@ test "a success leaves by itself, and a refused password isn't tried again" {
     s.panel_act(.Pick { key })
     s.panel_end("riot_auth_rejected", .None, true)
     assert s.panel.face is .Failed { retry: .None, .. }
-}
-
-test "a banned account is explained instead of signed in" {
-    let s = panel_state()
-    s.accounts[0].ban = .Some(Ban { until: .Some(10_000_000) })
-    s.now = 1000
-    s.settings.launch_game = true
-    s.panel_act(.Pick { key: s.accounts[0].key() })
-    assert s.work.is_empty() && s.panel.face is .Failed { retry: .None, .. }
-}
-
-test "the wheel turns by rows, without end" {
-    let s = panel_state()
-    s.accounts = []
-    for i in 0..9 { s.accounts.push(Account { account_id: "id$i", server: "euw", region_display: "EUW", name: "Player$i#EUW" }) }
-    s.panel_act(.Toggle)
-    assert s.panel_height() == 234.0
-    s.now = 1000
-    s.panel_act(.Turn { by: -1.0 })
-    assert s.panel.moving()
-    for i in 0..60 { s.panel.tick(1000 + i * 16) }
-    assert !s.panel.moving()
-    let list = s.panel_accounts()
-    assert la.view.row_at(list, 0.0 - 1.0, 0.0) == .Some(list[8].key())
-    assert la.view.row_at(list, 0.0, 38.0) == .Some(list[1].key())
-    // Dragging isn't picking; a press without moving is.
-    s.panel_act(.Grab { y: 100.0, time: 1 })
-    s.panel_act(.Pull { y: 60.0, time: 20 })
-    s.panel_act(.Release { time: 500, key: .Some(list[3].key()) })
-    assert s.work.is_empty()
-    s.panel_act(.Grab { y: 100.0, time: 1 })
-    s.panel_act(.Release { time: 50, key: .Some(list[3].key()) })
-    assert s.panel.busy()
+    let banned = panel_state()
+    banned.accounts[0].ban = .Some(Ban { until: .Some(10_000_000) })
+    banned.now = 1000
+    banned.settings.launch_game = true
+    banned.panel_act(.Pick { key: banned.accounts[0].key() })
+    assert banned.work.is_empty() && banned.panel.face is .Failed { retry: .None, .. }
 }

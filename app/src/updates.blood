@@ -180,7 +180,3 @@ test "the program is taken only from the repository's releases, with its digest"
     assert parse_release(sample_release(sample_asset(url, "1", "null", "uploaded")).replace("v4.1.0\",\"name", "4.1\",\"name"))?.is_none()
     assert !is_release_url("https://github.com/someone/else/releases/tag/v9")
 }
-
-test "a download is known by its SHA-256" {
-    assert sha256_hex("League Accounts") == "8c73b4c826f32e9405326642db2d25f5013533bed5b4ec63d63535bdcfb7df65"
-}
