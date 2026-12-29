@@ -125,11 +125,6 @@ pub fn read_registry(root: u64, path: str, name: str) -> Option<Vec<u8>> needs {
     .Some(read_bytes(data, size.to_u64()))
 }
 
-/// A registry value that holds text.
-pub fn registry_text(root: u64, path: str, name: str) -> Option<str> needs { User, Mem } {
-    .Some(text_of(registry_value(root, path, name)?))
-}
-
 /// The text that a registry value holds, up to its first zero.
 fn text_of(bytes: [u8]) -> str {
     let units: Vec<u16> = []

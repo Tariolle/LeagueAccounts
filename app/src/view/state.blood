@@ -175,7 +175,6 @@ pub enum Work {
     CheckLeague { key: la.AccountKey, launch_banned: bool }
     Login { key: la.AccountKey, close_league: bool, launch_banned: bool }
     CancelLogin
-    HideWindow
     LoadSettings
     SaveSettings
     SaveLanguage { lang: la.Lang }
@@ -212,7 +211,6 @@ pub enum Msg {
     /// Puts the keyboard in the search box. The program does it: only it can move the focus.
     FocusSearch
     Select { key: la.AccountKey }
-    Unselect
     Move { by: i64, rows: bool }
     TipOn { id: ui.Id, text: str, at: ui.Rect }
     TipOff
@@ -840,7 +838,6 @@ pub fn State.update(mut s: State, move msg: Msg) {
         .Light { index, first } => if s.popup is .Some(p) { s.popup = .Some(Popup { lit: .Some(index), first, ..p.clone() }) }
         .Slide { first } => if s.popup is .Some(p) { s.popup = .Some(Popup { lit: .None, first, ..p.clone() }) }
         .Select { key } => { s.selected = .Some(key) }
-        .Unselect => { s.selected = .None }
         .Move { by, rows } => s.move_selection(by, rows)
         .TipOn { id, text, at } => { s.tip = .Some(Tip { id, text, at, since: s.now }) }
         .TipOff => { s.tip = .None }

@@ -20,7 +20,6 @@ fn finished_at(ms: u64) -> str { "0:{\"a\":1}\n1:{\"status\":\"RENEWAL_FINISH\",
 fn tft_ok() -> Canned { Canned { request: "op.gg/tft/", body: "profile_icons/profileIcon1.jpg {\"entry\":{}}" } }
 fn player() -> Account { Account { account_id: "id", name: "P#T", server: "kr", region_display: "KR" } }
 
-/// Fetches with these answers, one hour after OP.GG last updated the profile.
 fn fetch_with(move answers: Vec<Canned>) -> (RankInfo, Vec<str>) needs { std.sys.Clock, std.sys.Clock.TestControl, Renewals } {
     provide { Http.Script(move answers), Log.Null } {
         let info = fetch_ranks(player(), .Manual)

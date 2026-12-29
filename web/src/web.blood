@@ -266,7 +266,7 @@ fn run_work(mut m: DemoModel, move work: la.view.Work) {
             .Minimize | .Close => m.state.toast(.Info, "Browser demo", "Window controls are simulated here.")
         }
         // The demo has no League client, so the panel that joins its quit window never shows.
-        .HideWindow | .SavePrefs | .RetryLoad | .ShowApp | .PanelLogin { .. } => {}
+        .SavePrefs | .RetryLoad | .ShowApp | .PanelLogin { .. } => {}
         .Refresh { .. } => {
             let keys: Vec<la.AccountKey> = []
             for a in m.state.accounts { keys.push(a.key()) }
@@ -409,9 +409,6 @@ fn run_work(mut m: DemoModel, move work: la.view.Work) {
         .SaveLanguage { lang } => {
             m.state.settings.ui_language = lang.code()
             m.state.words = load_words(lang)
-            if !m.state.dialogs.is_empty() && m.state.dialogs[m.state.dialogs.len() - 1] is .Welcome {
-                let _ = try m.state.dialogs.remove(m.state.dialogs.len() - 1)
-            }
         }
         .Import | .Export => {
             m.state.toast(.Info, "Browser demo", "File import/export is available in the Windows app.")

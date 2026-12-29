@@ -4,7 +4,6 @@ namespace la.win
 
 pub shareable extern service Kernel {
     fn open_process(access: u32, inherit: i32, process: u32) -> u64 = "OpenProcess";
-    fn process_of(handle: u64) -> u32 = "GetProcessId";
     fn wait(handle: u64, ms: u32) -> u32 = "WaitForSingleObject";
     fn exit_code(handle: u64, mut code: u32) -> i32 = "GetExitCodeProcess";
     fn close(handle: u64) -> i32 = "CloseHandle";

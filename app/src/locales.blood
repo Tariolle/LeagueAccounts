@@ -38,11 +38,6 @@ pub const GAME_LOCALES: [(str, str); 27] = [
     ("zh_TW", "繁體中文（中國台灣）"),
 ]
 
-pub fn locale_name(locale: str) -> str {
-    for (code, name) in GAME_LOCALES { if code == locale { return name.clone() } }
-    "English (United States)"
-}
-
 pub fn is_known_locale(locale: str) -> bool {
     for (code, _) in GAME_LOCALES { if code == locale { return true } }
     false

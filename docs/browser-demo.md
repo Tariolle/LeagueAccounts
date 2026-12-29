@@ -12,7 +12,6 @@ The repository owner must activate Pages once:
 2. Select **GitHub Actions** as the source. Keep the `github-pages` environment restricted to the default branch.
 3. After the workflow is on `main`, open **Actions → Browser demo → Run workflow**, select `main`, and run it (or let the next push to `main` run it).
 4. Confirm the deployment and its live URL in the workflow's `github-pages` environment, or under **Settings → Pages**. The expected project-site URL is `https://tariolle.github.io/LeagueAccounts/`; use the actual deployment URL if it differs.
-5. Once the live site is verified, link it from the download badge area in the [README](../README.md) with a label such as **Try the browser demo**.
 
 This workflow does not modify repository settings, native releases or version tags.
 

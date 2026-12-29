@@ -23,8 +23,6 @@ pub fn font_files(chinese: bool) -> [(u8, str); 7] {
 }
 
 pub const VOID: u32 = 0x010A13
-/// The window's own ground.
-pub const NIGHT: u32 = 0x060E17
 pub const CREAM: u32 = 0xF0E6D2
 pub const GOLD: u32 = 0xC8AA6E
 pub const TAN: u32 = 0xCDBE91

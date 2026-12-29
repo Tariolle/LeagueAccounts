@@ -34,7 +34,6 @@ struct World {
     closes_after: u64 = 0
     closes_times: u64 = 0
     game_until: Option<u64> = .None
-    ends_session: bool = false
     /// The game closes before it says who plays, and Riot's service starts nothing any more until
     /// it is a new one.
     hangs: bool = false
@@ -133,7 +132,6 @@ struct World {
 const NO_ANSWER: u64 = 1
 
 shareable service Lab {
-    fn change(how: fn(mut World));
     fn look() -> World;
     fn pass(ms: u64);
 }
@@ -154,7 +152,6 @@ fn World.settle(mut w: World) {
         w.game_until = .None
         w.game = false
         w.game_user = ""
-        if w.ends_session { w.user = "" }
         if w.hangs { w.hung = true }
     }
 }
@@ -336,7 +333,6 @@ fn World.reach(mut w: World, step: la.view.Step) {
 
 layer Computer(move start: World): Pc, Http, Attempt, Lab {
     let state: Shared<Mutex<World>> = new_world(start)
-    fn change(how: fn(mut World)) { Shared.with_mutex(state) { mut w => how(mut w) } }
     fn look() -> World { Shared.with_mutex(state) { mut w => w.clone() } }
     fn pass(ms: u64) { Shared.with_mutex(state) { mut w => w.now += ms; w.settle() } }
 

@@ -79,7 +79,6 @@ pub fn Desk.do_work(mut d: Desk, mut s: la.view.State, move work: la.view.Work) 
             // The button in the League client and the list in the Riot Client need the app open.
             .Close => if s.settings.switch_on_quit || s.settings.quick_login && s.settings.login_method == .Riot { d.hide() } else { d.quit = true }
         }
-        .HideWindow => d.hide()
         .SavePrefs => save_prefs(s, d.prefs)
         .Refresh { force } => la.Hub.ask(.Refresh { mode: if force { .Force } else { .Manual } })
         .RetryLoad => la.Hub.ask(.Load)

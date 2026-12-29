@@ -6,7 +6,6 @@ test "adding an account doesn't end the refresh of all of them" {
         let core = button_core()
         defer { let _ = Mutex.into_inner(move core) }
         core.with { mut c => c.refreshing = true }
-        // Nothing to read for it: it has no Riot ID.
         refresh(core, .Some([euw("nameless")]), .Manual)
         assert core.with { mut c => c.refreshing }
         core.with { mut c => c.refreshing = false }

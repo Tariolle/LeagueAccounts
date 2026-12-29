@@ -123,23 +123,10 @@
       font: 400 12.5px/1.42 'LA-Prose', system-ui, sans-serif;
       box-sizing: border-box;
     }
-    #access button, #access-overlay button {
-      position: absolute;
-      margin: 0;
-      padding: 0;
-      background: none;
-      border: 0;
-      color: transparent;
-      pointer-events: none;
-    }
     #status { font-size: 12px; color: #8c8778; }
     .touch-hint { display: none; width: 100%; font-size: 12px; color: #cdbe91; }
     @media (pointer: coarse) {
       .touch-hint { display: block; }
-      /* Preserve native desktop layout instead of shrinking text and hit
-         targets. The stage pans horizontally while a vertical swipe inside
-         the canvas scrolls the actual application. */
-      .stage { justify-content: safe center; }
     }
   </style>
 </head>

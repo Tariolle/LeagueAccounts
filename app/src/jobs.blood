@@ -26,7 +26,6 @@ fn carry_out(core: Mutex<Core>, move job: Job) needs { Hub, Loader, Pc, Assets, 
             confirm_update(core)
         }
         .Refresh { mode } => refresh(core, .None, mode)
-        .RefreshSome { keys } => refresh(core, .Some(keys), .Manual)
         .Add { account } => add(core, account)
         .AddMany { text, server, locale } => add_many(core, text, server, locale)
         .Edit { key, changes } => edit(core, key, changes)

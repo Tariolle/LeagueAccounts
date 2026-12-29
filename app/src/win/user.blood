@@ -37,7 +37,6 @@ pub shareable extern service User {
     fn is_zoomed(window: u64) -> i32 = "IsZoomed";
     fn is_iconic(window: u64) -> i32 = "IsIconic";
     fn is_visible(window: u64) -> i32 = "IsWindowVisible";
-    fn is_window(window: u64) -> i32 = "IsWindow";
     fn dpi(window: u64) -> u32 = "GetDpiForWindow";
     fn metric(index: i32, dpi: u32) -> i32 = "GetSystemMetricsForDpi";
     fn monitor(window: u64, flags: u32) -> u64 = "MonitorFromWindow";

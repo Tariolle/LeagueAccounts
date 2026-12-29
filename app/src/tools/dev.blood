@@ -71,7 +71,6 @@ fn answer(demo: Mutex<Demo>, move job: la.Job) needs { la.Hub, std.sys.Clock } {
             la.Hub.tell(.RefreshStarted { total: keys.len() })
             read_ranks(demo, keys, true)
         }
-        .RefreshSome { keys } => read_ranks(demo, keys, false)
         .Add { account } => {
             if !put_new(demo, account) { la.Hub.tell(.FormFailed { title: "toast.addFailed", code: "duplicate" }); return }
             la.Hub.tell(.Added { account: account.clone() })
