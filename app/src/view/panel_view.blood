@@ -60,6 +60,7 @@ pub enum PanelAct {
     Grab { y: f64, time: u64 }
     Pull { y: f64, time: u64 }
     Release { time: u64, key: Option<la.AccountKey> }
+    Drop
 }
 
 /// Every other login, best rank first.
@@ -134,6 +135,10 @@ pub fn State.panel_act(mut s: State, act: PanelAct) {
             // A flick keeps turning, unless the pointer had stopped before it was lifted.
             let speed: f64 = if time - d.time < 60 { d.speed } else { 0.0 }
             s.panel.turn_to(std.f64.round(s.panel.target + speed * 180.0 / WHEEL_ROW), s.now, 0)
+        }
+        .Drop => if s.panel.drag is .Some(d) {
+            s.panel.drag = .None
+            if d.moved { s.panel.turn_to(std.f64.round(s.panel.target), s.now, 0) }
         }
     }
 }
@@ -392,7 +397,8 @@ fn panel_wheel(mut v: ui.View<Msg>, s: State, accounts: [la.Account]) {
             .Wheel { dy, precise, .. } => .Send(act(.Turn { by: if precise { std.num.clamp(dy.to_f64() / 100.0, -1.0, 1.0) } else if dy > 0.0 { 1.0 } else { -1.0 } }))
             .Down { button: .Left, .. } => .Send(act(.Grab { y: e.y.to_f64(), time: e.time_ns / 1_000_000 }))
             .Move => if s.panel.drag.is_some() { .Send(act(.Pull { y: e.y.to_f64(), time: e.time_ns / 1_000_000 })) } else { .Pass }
-            .Up { .. } | .Cancel => .Send(act(.Release { time: e.time_ns / 1_000_000, key: row_at(accounts, turn, e.y.to_f64() - middle.to_f64()) }))
+            .Up { .. } => .Send(act(.Release { time: e.time_ns / 1_000_000, key: row_at(accounts, turn, e.y.to_f64() - middle.to_f64()) }))
+            .Cancel => if s.panel.drag.is_some() { .Send(act(.Drop)) } else { .Pass }
             _ => .Pass
         } })
     })

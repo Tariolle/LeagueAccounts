@@ -251,9 +251,11 @@ pub fn only_copy(quietly: bool) -> bool needs { User, Mem } {
     let waited: u32 = 0
     loop {
         let handle = User.mutex(0, 1, name)
-        if Mem.last_error() != 183 { return true }
+        let err = Mem.last_error()
+        if handle != 0 && err != 183 { return true }
         // Kept open, it would hold the name after the other copy is gone.
-        let _ = User.close(handle)
+        if handle != 0 { let _ = User.close(handle) }
+        else if err != 5 { return false }
         let window = User.find(own_class, own_title)
         if window != 0 && User.prop(window, CLOSING) == 0 {
             if quietly { return false }

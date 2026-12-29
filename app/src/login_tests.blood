@@ -665,9 +665,9 @@ test "an update without news has an end" {
 }
 
 test "a game that closes while starting is asked for again" {
-    let (result, w) = attempt(World { closes_after: 0, closes_times: 1, ..signed_in([]) }, as_player())
+    let (result, w) = attempt(World { closes_after: 2, closes_times: 1, mute_times: 1, ..signed_in([]) }, as_player())
     assert result == .Ok(.AlreadySignedIn)
-    assert w.launches.len() <= 2
+    assert w.launches.len() >= 2 && w.launches[1] >= 5 && !w.steps.contains(.Retrying)
     // The game that opens is another account's: never taken for this one's.
     let (wrong, _) = attempt(World { game_answers_as: "someone", ..signed_in([]) }, as_player())
     assert wrong == .Err(.AccountMismatch)

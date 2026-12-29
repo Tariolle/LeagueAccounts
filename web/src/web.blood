@@ -561,7 +561,7 @@ pub fn masked_field_id(handle: u64) -> u64 {
     if !s.dialogs.is_empty() {
         let top = s.dialogs.len() - 1
         if s.dialogs[top] is .Edit { .. } {
-            let id = path_id(["over", "dialog-$top", "middle", "box", "frame-place", "frame", "inside", "body", "content", "password", "edge", "box", "text-box", "text"])
+            let id = path_id(["over", "dialog-$top", "middle", "box", "frame-place", "frame", "panel", "edge", "fill", "inside", "body", "content", "password", "edge", "box", "text-box", "text"])
             if field_exists(h.surface, id) { return id.bits }
         }
     }

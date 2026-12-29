@@ -50,11 +50,11 @@ fn unescape_html(text: str) -> str {
     let from: u64 = 0
     while (try text.find_from("&", from)).ok() is .Some(at) {
         out.push(text[from..at])
-        let end = (try text.find_from(";", at)).ok() ?? text.len()
-        let c: Option<u32> = if end - at > 1 && end - at <= 10 { entity(text[at + 1..end]) } else { .None }
-        if c is .Some(c) {
+        let end = (try text.find_from(";", at)).ok()
+        let c: Option<u32> = if end is .Some(e) && e - at > 1 && e - at <= 10 { entity(text[at + 1..e]) } else { .None }
+        if end is .Some(e) && c is .Some(c) {
             out.push_scalar(c)
-            from = end + 1
+            from = e + 1
         } else {
             out.push("&")
             from = at + 1

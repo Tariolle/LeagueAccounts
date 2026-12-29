@@ -166,7 +166,11 @@ fn PanelWindow.follow(mut p: PanelWindow, mut r: ui.app.Runner<u64, la.view.Msg>
     if r.window(PANEL) is .None { p = PanelWindow {}; s.panel.ready = false; s.panel.art = la.view.Art.new(); return }
     if p.window == 0 { p.window = own_window(la.win.PANEL_TITLE); if p.window == 0 { return } }
     let resets = lost_pictures(r.window_handle(PANEL))
-    if resets != p.resets { p.resets = resets; s.panel.ready = false; s.panel.art = la.view.Art.new() }
+    if resets != p.resets {
+        p.resets = resets
+        s.panel.ready = false
+        let _ = r.with_window(PANEL) { w => s.panel.art.release(mut w) }
+    }
     let .Some(dialog) = s.panel.dialog else { p.hide(); return }
     if p.scale != dialog.scale || p.mode != s.mode || !s.panel.ready {
         p.scale = dialog.scale
@@ -212,7 +216,7 @@ fn window(mut state: la.view.State, prefs: str, opening: Opening) -> (u8, Option
     r.wake_now()
     while !desk.quit {
         let shown = desk.shown
-        let moving = shown && !state.still && (state.refreshing || !state.pending.is_empty() || state.login.is_some())
+        let moving = shown && !state.still && (state.refreshing || !state.pending.is_empty() || state.login_runs())
         let transitioning = shown && (state.opening() || !state.departing.is_empty())
         let counting = shown && !state.refreshing && state.settings.next_refresh_at().is_some() && la.win.User.is_iconic(desk.window) == 0
         let waiting = shown && (desk.hide_at > 0 || !state.toasts.is_empty() || state.tip.is_some())
@@ -294,7 +298,7 @@ fn window(mut state: la.view.State, prefs: str, opening: Opening) -> (u8, Option
             let scale = (la.win.pixels(desk.window)).to_f32()
             // Windows restarted the graphics card's driver: every picture on it is gone.
             let now_resets = lost_pictures(r.window_handle(WINDOW))
-            if now_resets != resets { resets = now_resets; drawn_at = 0.0; state.art = la.view.Art.new() }
+            if now_resets != resets { resets = now_resets; drawn_at = 0.0 }
             if scale != drawn_at {
                 drawn_at = scale
                 // Windows counts whole pixels per inch, and the window is drawn with those.

@@ -173,6 +173,25 @@ fn offered(plugin: la.view.PluginStatus, declined: bool) -> la.view.State {
     s
 }
 
+test "without animations the wheel turns at once" {
+    let still = la.view.State { still: true, now: 5 }
+    still.panel_act(.Toggle)
+    still.panel_act(.Turn { by: 2.0 })
+    assert !still.panel.moving()
+    let animated = la.view.State { still: false, now: 5 }
+    animated.panel_act(.Toggle)
+    animated.panel_act(.Turn { by: 2.0 })
+    assert animated.panel.moving()
+}
+
+test "the edit dialog password field matches the web demo mask path" {
+    let s = screen(two_accounts())
+    s.state.update(.Edit { key: euw("one") })
+    s.scene.invalidate()
+    s.settle()
+    let id = id_of(["over", "dialog-0", "middle", "box", "frame-place", "frame", "panel", "edge", "fill", "inside", "body", "content", "password", "edge", "box", "text-box", "text"])
+    assert s.scene.rect_of(id).is_some()
+}
 test "the button in the client is proposed at the start until it is on or refused" {
     let s = offered(.Off, false)
     assert s.dialogs.len() == 1 && s.dialogs[0] is .PluginOffer { offer: true }

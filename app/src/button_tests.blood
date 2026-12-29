@@ -552,3 +552,16 @@ test "the button lists the other accounts, best first" {
         assert !json_text(answer, ["labels", "switch"]).is_empty()
     } }
 }
+
+test "switching to a banned account from the client button tells the plugin it needs confirmation" {
+    let world = World {}
+    provide { std.sys.SystemFs } { provide { Assets.Folder("la/assets") } { provide { std.sys.MemFs, Log.Null, Hub.Test, std.sys.Clock.Test, la.win.User, la.win.Mem } { provide { Computer(world) } {
+        let core = button_core()
+        defer { let _ = Mutex.into_inner(move core) }
+        let normal = Account { account_id: "clean", server: "euw", region_display: "EUW", name: "Clean#EUW" }
+        let banned = Account { account_id: "banned", server: "euw", region_display: "EUW", name: "Banned#EUW", ban: .Some(Ban { until: .Some(now_ms() + 60_000) }) }
+        core.with { mut c => c.accounts.list = [normal.clone(), banned.clone()] }
+        assert button_reply(core, "secret", .Switch { account: account_ref("secret", normal.key()) }) == (200, "{}")
+        assert button_reply(core, "secret", .Switch { account: account_ref("secret", banned.key()) }) == (200, "{\"confirm\":true}")
+    } } } }
+}

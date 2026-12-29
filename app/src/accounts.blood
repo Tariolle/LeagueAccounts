@@ -301,7 +301,9 @@ pub fn Accounts.to_backup(mut a: Accounts) -> str needs { Vault, Log } fails { F
     let backup: Vec<BackupAccount> = []
     for account in mut a.list {
         if account.password.is_empty() {
-            account.password = try { get_password(account.key().credential())? ?? Password {} } catch { Fault { .. } => Password {} }
+            account.password = (get_password(account.key().credential()) catch {
+                e => { Log.record(.ExportFailed, e.reason); fail e }
+            }) ?? Password {}
         }
         backup.push(BackupAccount.of(account))
     }

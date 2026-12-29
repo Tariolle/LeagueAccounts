@@ -16,7 +16,7 @@ test "adding an account doesn't end the refresh of all of them" {
 }
 
 test "a check that fails leaves the update on offer" {
-    provide { std.sys.Clock.Test, Log.Null, Hub.Test, Http.Script([Canned { request: "GET ", fault: .Some(.Connection) }]) } {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Log.Null, Hub.Test, Http.Script([Canned { request: "GET ", fault: .Some(.Connection) }]) } {
         let core = button_core()
         defer { let _ = Mutex.into_inner(move core) }
         core.with { mut c => c.update = la.view.UpdateView { phase: .Available, version: "9.9.9", installable: true } }
@@ -24,6 +24,55 @@ test "a check that fails leaves the update on offer" {
         let left = core.with { mut c => c.update.clone() }
         assert left.phase == .Available && left.version == "9.9.9" && left.installable
         assert !core.with { mut c => c.updating }
+    }
+}
+
+test "a duplicate full refresh leaves the running refresh alone" {
+    provide { std.sys.MemFs, Log.Null, Hub.Test, std.sys.Clock.Test, Http.Script([]), Renewals.Live, std.tasks.PoolTasks } {
+        let core = button_core()
+        defer { let _ = Mutex.into_inner(move core) }
+        core.with { mut c => c.refreshing = true }
+        refresh(core, .None, .Auto)
+        assert core.with { mut c => c.refreshing }
+        assert Hub.hear().is_none()
+    }
+}
+
+test "deleting an account clears its pending refresh and ignores late pending news" {
+    provide { std.sys.SystemFs } { provide { Assets.Folder("la/assets") } {
+        let desk = la.app.Desk { window: 0, prefs: "" }
+        let state = la.view.State { accounts: [sample("one")], still: true }
+        let key = euw("one")
+        desk.hear(mut state, .Pending { keys: [key.clone()] })
+        assert state.pending.contains(key)
+        desk.hear(mut state, .Deleted { key: key.clone() })
+        assert !state.pending.contains(key) && state.accounts.is_empty()
+        desk.hear(mut state, .Pending { keys: [key.clone()] })
+        assert !state.pending.contains(key)
+    } }
+}
+
+test "an update is offered as a link while a rollback copy is still protected" {
+    let digest = "8c73b4c826f32e9405326642db2d25f5013533bed5b4ec63d63535bdcfb7df65"
+    let url = "https://github.com/$REPOSITORY/releases/download/v9.9.9/LeagueAccounts.exe"
+    let body = "{\"tag_name\":\"v9.9.9\",\"name\":null,\"html_url\":\"https://github.com/$REPOSITORY/releases/tag/v9.9.9\",\"assets\":[{\"name\":\"LeagueAccounts.exe\",\"state\":\"uploaded\",\"size\":12,\"browser_download_url\":\"$url\",\"digest\":\"sha256:$digest\"}]}"
+    provide { std.sys.MemFs, std.sys.Clock.Test, Log.Null, Hub.Test, Http.Script([
+        Canned { request: "GET ", body: body.clone() }
+        Canned { request: "GET ", body }
+    ]) } {
+        std.sys.Clock.sleep(std.time.millis((ROLLBACK_MS * 3).to_i64()))
+        let paths = update_folder("rollback", "", .Some(Receipt { target_version: VERSION.clone(), installed_at_ms: now_ms(), healthy: true }))?
+        let core = button_core()
+        defer { let _ = Mutex.into_inner(move core) }
+        core.with { mut c => c.program = paths.exe.clone() }
+        check_update(core, true)
+        let locked = core.with { mut c => c.update.clone() }
+        assert locked.phase == .Available && locked.version == "9.9.9" && !locked.installable
+        // Once the rollback copy has aged for a day, installation is offered again.
+        std.sys.Clock.sleep(std.time.millis(ROLLBACK_MS.to_i64()))
+        check_update(core, true)
+        let ready = core.with { mut c => c.update.clone() }
+        assert ready.phase == .Available && ready.version == "9.9.9" && ready.installable
     }
 }
 

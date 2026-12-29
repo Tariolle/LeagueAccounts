@@ -138,8 +138,12 @@ function extend(content) {
     lock(true);
     message.hidden = true;
     const result = await ask("/switch", id);
-    // The app now closes this client. Anything else is explained here.
-    if (result?.status === 200) return;
+    // The app now closes this client, unless it asks the user to confirm first.
+    if (result?.status === 200) {
+      if (result.data?.confirm) lock(false);
+      else setTimeout(() => lock(false), 5000);
+      return;
+    }
     message.textContent = labels[result?.data?.error] ?? labels.failed;
     message.hidden = false;
     lock(false);

@@ -156,7 +156,7 @@ pub fn Desk.hear(mut d: Desk, mut s: la.view.State, news: la.News) needs { la.As
             s.load_failed = failed
         }
         .Changed { account } => s.put(account)
-        .Pending { keys } => { for key in keys { let _ = s.pending.insert(key.clone()) } }
+        .Pending { keys } => { for key in keys { if s.account(key).is_some() { let _ = s.pending.insert(key.clone()) } } }
         .RefreshStarted { total } => { s.refreshing = true; s.refresh_total = total; s.refresh_done = 0 }
         .Ranked { account } => {
             let _ = s.pending.remove(account.key())
@@ -197,6 +197,7 @@ pub fn Desk.hear(mut d: Desk, mut s: la.view.State, news: la.News) needs { la.As
             let kept: Vec<la.Account> = []
             for a in s.accounts { if a.key() != key { kept.push(a.clone()) } }
             s.accounts = kept
+            let _ = s.pending.remove(key)
             if s.selected == .Some(key.clone()) { s.selected = .None }
             s.toast(.Success, s.say("toast.deleted"), "")
         }

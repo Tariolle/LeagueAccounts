@@ -67,4 +67,7 @@ test "profile addresses are encoded" {
 
 test "entities are decoded and stray ampersands kept" {
     assert unescape_html("a &amp; b &#39;&#x27;&quot; & &nope; &") == "a & b ''\" & &nope; &"
+    assert unescape_html("foo&amp") == "foo&amp"
+    assert unescape_html("foo&#39") == "foo&#39"
+    assert unescape_html("&amp&lt;") == "&amp<"
 }

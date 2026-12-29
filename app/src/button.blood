@@ -337,9 +337,9 @@ fn chosen_words(core: Mutex<Core>, system: Lang) -> Words needs { Assets } {
 
 fn refusal(why: str) -> str { "{\"error\":\"$why\"}" }
 
-fn button_reply(core: Mutex<Core>, token: str, question: Question) -> (u64, str) needs { Hub, Pc, Http, Assets, la.win.User, la.win.Mem, std.sys.Fs } {
+fn button_reply(core: Mutex<Core>, token: str, question: Question) -> (u64, str) needs { Hub, Pc, Http, Assets, la.win.User, la.win.Mem, std.sys.Fs, std.sys.Clock } {
     if !button_wanted(core) { return (403, refusal("off")) }
-    let accounts = core.with { mut c => c.accounts.list.clone() }
+    let (accounts, settings) = core.with { mut c => (c.accounts.list.clone(), c.settings.clone()) }
     match question {
         .Preflight => (204, "")
         .Accounts { current } => {
@@ -351,8 +351,9 @@ fn button_reply(core: Mutex<Core>, token: str, question: Question) -> (u64, str)
                 if Hub.login_running() { return (409, refusal("busy")) }
                 // Picking an account closes the client, which must not end a match.
                 if committed_to_match() { return (409, refusal("inMatch")) }
+                let confirm = settings.launch_game && settings.login_method == .Riot && a.ban is .Some(b) && b.active(now_ms())
                 Hub.tell(.SwitchTo { key: a.key() })
-                return (200, "{}")
+                return (200, if confirm { "{\"confirm\":true}" } else { "{}" })
             }
             (404, refusal("failed"))
         }

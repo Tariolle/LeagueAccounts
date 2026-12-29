@@ -66,6 +66,7 @@ fn Rank.points(r: Rank) -> Option<u64> { (try std.num.parse_u64(r.lp.trim())).ok
 
 fn may_pair(high: Rank, low: Rank, server: str) -> bool {
     let (upper, lower) = (high.index(), low.index())
+    if upper > lower { return may_pair(low, high, server) }
     if upper <= 1 { return false }
     if upper == 2 && std.text.eq_ignore_ascii_case(server.trim(), "KR") { return false }
     if server.is_empty() || !high.ranked() || !low.ranked() { return true }
