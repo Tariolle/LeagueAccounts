@@ -215,6 +215,19 @@ def build_lock(path: Path):
                 fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
 
 
+def publish_cache(staged: Path, target: Path) -> None:
+    """A Windows handle can briefly block a rename even under our build lock."""
+    for delay in (0.02, 0.05, 0.1, 0.2, 0.4):
+        try:
+            staged.rename(target)
+            return
+        except OSError as exc:
+            if getattr(exc, "winerror", None) not in (5, 32, 33):
+                raise
+            time.sleep(delay)
+    staged.rename(target)
+
+
 def ensure_ui_web() -> Path:
     """Fetch the pinned package once. Never remove a complete published cache."""
     with build_lock(UI_WEB_CACHE.with_name(UI_WEB_CACHE.name + ".lock")):
@@ -235,7 +248,7 @@ def ensure_ui_web() -> Path:
                 raise RuntimeError("Incomplete pkg/ui/web download")
             if UI_WEB_CACHE.exists():
                 shutil.rmtree(UI_WEB_CACHE)
-            tmp_dir.rename(UI_WEB_CACHE)
+            publish_cache(tmp_dir, UI_WEB_CACHE)
     return UI_WEB_CACHE
 
 
