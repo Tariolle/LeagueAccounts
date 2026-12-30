@@ -73,7 +73,7 @@ Requires Windows 10 or 11 with DirectX 12. Updates are offered at launch and can
 | The Riot Client wasn't ready in time | Open it once yourself (it may be updating), then retry. |
 | Shown online with [Deceive](https://github.com/molenzwiebel/Deceive) | Start Deceive first, then log in with League Accounts. |
 | Ranks show **Unavailable** | Check the Riot ID and region. OP.GG may also be rate-limiting. |
-| Blank client home page with game language `zh_CN` | A Riot content gap. Switch to `zh_MY` or `zh_TW`, or use the [zh-cn-home-locale](https://github.com/pengu-lol/pengu-loader) Pengu Loader plugin. |
+| Blank client home page with game language `zh_CN` | A Riot content gap. Switch to `zh_MY` or `zh_TW`, or use [Awesome_ABC](https://space.bilibili.com/230327779)'s [Pengu Loader](https://pengu.lol) plugin. |
 | Anything else | Open an [issue](https://github.com/Tariolle/LeagueAccounts/issues) with the newest file from **Settings → Log folder**. |
 
 </details>

@@ -78,7 +78,7 @@ fn still_runs(process: u32) -> bool needs { Pc } { if Pc.has_exited(process) { r
 fn RiotWindow.start_service(w: RiotWindow, hidden: bool) needs { Pc } fails { Stopped } {
     let args: Vec<str> = if hidden { ["--headless"] } else { [] }
     for a in w.kept { args.push(a.clone()) }
-    Pc.start(w.service.clone(), args) catch { la.win.WinError { code } => fail stop(if code == la.win.ELEVATION_REQUIRED { .RiotElevated } else { .LaunchFailed }) }
+    Pc.start(w.service, args) catch { la.win.WinError { code } => fail stop(if code == la.win.ELEVATION_REQUIRED { .RiotElevated } else { .LaunchFailed }) }
 }
 
 /// Opens Riot's usual window unless it is there. Riot may need the player before its login form,
@@ -108,11 +108,10 @@ fn RiotWindow.close_own(mut w: RiotWindow) needs { Attempt, Pc } fails { Stopped
 /// Brings Riot's usual window back if this app closed it.
 fn RiotWindow.restore(mut w: RiotWindow) needs { Attempt, Pc, Http, std.sys.Fs } fails { Stopped } {
     if !w.away { return }
-    let closed: Option<LoginError> = try { w.close_own()?; .None } catch { Stopped { why } => .Some(why) }
-    if closed is .Some(why) { fail stop(why) }
+    w.close_own()?
     let back = false
     if w.usual is .Some((args, port)) && running_riot_api() is .Some(api) && api.port == port && !(api.session() is .Unknown { why: .AuthUnavailable }) {
-        back = try { Pc.start(window_program(w.service), args.clone())?; true } catch { la.win.WinError { .. } => false }
+        back = try { Pc.start(window_program(w.service), args)?; true } catch { la.win.WinError { .. } => false }
     }
     if !back { w.start_service(false)? }
     w.away = false

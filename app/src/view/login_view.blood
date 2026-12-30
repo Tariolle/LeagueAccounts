@@ -50,7 +50,7 @@ fn login_body(mut v: ui.View<Msg>, s: State, l: Login, size: ui.Size) {
                 }
             })
             gap_h(mut v, "orbit-gap", 8.0)
-            let (name, tag) = split_riot_id(if account is .Some(a) { label(a) } else { l.key.account_id.clone() })
+            let (name, tag) = la.split_riot_id(if account is .Some(a) { label(a) } else { l.key.account_id.clone() })
             v.row("who", ui.Box { w: .Hug, h: .Hug }, |mut v| {
                 line(mut v, "name", name, 32.0, TITLE, rgb(CREAM))
                 if !tag.is_empty() { line(mut v, "tag", "#$tag", 32.0, TITLE, rgb(0x7A6C4C)) }

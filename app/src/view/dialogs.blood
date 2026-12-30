@@ -12,7 +12,7 @@ pub fn plain(text: str) -> str {
 }
 
 fn home_fix_body(mut v: ui.View<Msg>, s: State) {
-    for (key, text) in [("body", "locale.fixBody"), ("partial", "locale.fixPartial"), ("plugin", "locale.fixPlugin")] { hint(mut v, key, plain(s.say(text))) }
+    for (key, text) in [("body", "locale.fixBody"), ("partial", "locale.fixPartial"), ("plugin", "locale.fixPlugin")] { hint(mut v, key, s.say(text)) }
     v.row("links", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }, |mut v| {
         button(mut v, s, "pengu", s.say("locale.fixPengu"), ButtonSpec { w: .Fill, h: 30.0, size: 11.0 }, .Do { work: .OpenUrl { url: "https://pengu.lol" } })
         button(mut v, s, "author", s.say("locale.fixAuthor"), ButtonSpec { w: .Fill, h: 30.0, size: 11.0 }, .Do { work: .OpenUrl { url: "https://space.bilibili.com/230327779" } })
@@ -269,7 +269,7 @@ fn settings_general(mut v: ui.View<Msg>, s: State) {
             })
         }
         let spec = ButtonSpec { h: 28.0, size: 11.5, pad: 12.0 }
-        if s.plugin == .Off || s.plugin == .Outdated { button(mut v, s, "install", s.say("plugin.install"), spec.clone(), .OpenDialog { dialog: .PluginOffer { offer: false } }) }
+        if s.plugin == .Off || s.plugin == .Outdated { button(mut v, s, "install", s.say("plugin.install"), spec, .OpenDialog { dialog: .PluginOffer { offer: false } }) }
         if s.plugin != .Off { button(mut v, s, "remove", s.say("plugin.remove"), spec, .Do { work: .RemovePlugin }) }
     })
 }
@@ -394,8 +394,8 @@ fn drawer_body(mut v: ui.View<Msg>, s: State, many: bool, w: f32) {
                 quiet_icon_button(mut v, s, "close", "control-close", 17, (.Muted, .Cream), 32.0, 32.0, s.say("common.close"), .Cancel)
             })
             v.row("tabs", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(26.0, 0.0) }, |mut v| {
-                tab(mut v, s, "one", s.say("add.tabSingle"), false, !many)
-                tab(mut v, s, "many", s.say("add.tabMulti"), true, many)
+                tab(mut v, s, "one", s.say("add.tabSingle"), false)
+                tab(mut v, s, "many", s.say("add.tabMulti"), true)
             })
             v.scroll("body", ui.Box { w: .Fill, h: .Fill }, |mut v| {
                 let opacity = interactive(enter(mut v, if many { "bulk" } else { "single" }, 200))
@@ -420,7 +420,8 @@ fn drawer(mut v: ui.View<Msg>, s: State, many: bool, size: ui.Size) {
     })
 }
 
-fn tab(mut v: ui.View<Msg>, s: State, key: str, name: str, many: bool, on: bool) {
+fn tab(mut v: ui.View<Msg>, s: State, key: str, name: str, many: bool) {
+    let on = s.adding == .Some(many)
     let lit = v.hover_within(v.scope_id().child(key))
     v.stack(key, ui.Box { w: .Fill, h: .Fixed { pt: 33.0 }, style: v.style(ui.Style { gradient: if on { .Some(ui.Gradient { from: rgba(TAN, 0.0), to: rgba(TAN, 0.15), vertical: true }) } else { .None } }) }, |mut v| {
         v.col("under", ui.Box { w: .Fill, h: .Fill, justify: .End }, |mut v| rule(mut v, "line", rgb(if on { TAN } else { UMBER })))
@@ -446,8 +447,8 @@ fn add_many(mut v: ui.View<Msg>, s: State) {
     labelled(mut v, "many", s.say("add.multiLabel"), "", |mut v| lines_box(mut v, s, f.many, s.say("add.multiPh")))
     let (total, valid): (u64, u64) = (0, 0)
     for text in f.many.split("\n") { if !text.trim().is_empty() { total += 1; if la.parse_account_line(text).is_some() { valid += 1 } } }
-    let format = s.words.say_with("add.multiHint", [la.slot("format", "AccountID--Name#TAG--password"), la.slot("short", "AccountID--password"), la.slot("dash", "--"), la.slot("one", "-")])
-    hint(mut v, "format", plain(format))
+    let format = s.words.say_with("add.multiHint", [la.slot("format", "AccountID--Name#TAG--password")])
+    hint(mut v, "format", format)
     if total > 0 { line(mut v, "count", s.words.say_with("add.multiCount", [la.slot("valid", "$valid"), la.slot("total", "$total")]), 12.0, STRONG, rgb(GOLD)) }
     labelled(mut v, "server", s.say("add.multiRegion"), "", |mut v| select(mut v, s, "list", SelectSpec { what: .FormServer, name: s.say("add.region"), w: .Fill, h: 42.0 }))
     labelled(mut v, "locale", s.say("edit.locale"), "", |mut v| select(mut v, s, "list", SelectSpec { what: .FormLocale, name: s.say("edit.locale"), w: .Fill, h: 42.0 }))

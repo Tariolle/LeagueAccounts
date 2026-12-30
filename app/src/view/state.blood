@@ -105,7 +105,8 @@ pub enum PluginStatus {
     Off
     On
     Broken
-    /// Installed by an earlier version: it can be turned on again, or removed.
+    /// Installed by an earlier version or missing its plugin files: it can be turned on again, or
+    /// removed.
     Outdated
 }
 
@@ -322,14 +323,6 @@ pub fn State.put(mut s: State, account: la.Account) {
 
 /// `Name#TAG`, or the account ID for an account without one.
 pub fn label(a: la.Account) -> str { if a.name.is_empty() { a.account_id.clone() } else { a.name.clone() } }
-
-/// The name and the tag of a Riot ID.
-pub fn split_riot_id(name: str) -> (str, str) {
-    match (try name.rfind("#")).ok() {
-        .Some(at) => (name[..at].trim().clone(), name[at + 1..].trim().clone())
-        .None => (name.trim().clone(), "")
-    }
-}
 
 pub fn State.friend_rank(s: State) -> Option<la.Rank> {
     if s.mode == .Tft { return .None }

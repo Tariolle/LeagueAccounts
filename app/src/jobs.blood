@@ -20,7 +20,7 @@ fn carry_out(core: Mutex<Core>, move job: Job) needs { Hub, Loader, Pc, Assets, 
         .Load => {
             let news = core.with { mut c =>
                 if c.accounts.load_failed { c.accounts.load() catch { Fault { .. } => () } }
-                News.Accounts { list: c.accounts.list.clone(), failed: c.accounts.load_failed, first: false }
+                News.Accounts { list: c.accounts.list.clone(), failed: c.accounts.load_failed }
             }
             Hub.tell(news)
             confirm_update(core)
@@ -130,7 +130,7 @@ fn add_many(core: Mutex<Core>, text: str, server: str, locale: str) needs { Hub,
     let keys: Vec<AccountKey> = []
     for a in done.added { keys.push(a.key()) }
     let list = core.with { mut c => c.accounts.list.clone() }
-    Hub.tell(.Accounts { list, failed: false, first: false })
+    Hub.tell(.Accounts { list, failed: false })
     Hub.tell(.AddedMany { added: keys.len(), left: rest, skipped: left.len() })
     refresh(core, .Some(keys), .Manual)
 }
@@ -218,7 +218,7 @@ fn import_from(core: Mutex<Core>, path: str) needs { Hub, Vault, Log, std.sys.Fs
     }
     let .Some((added, skipped)) = result else { Hub.tell(.Failed { title: "toast.importFailed", code: "" }); return }
     let list = core.with { mut c => c.accounts.list.clone() }
-    Hub.tell(.Accounts { list, failed: false, first: false })
+    Hub.tell(.Accounts { list, failed: false })
     Hub.tell(.Imported { added, skipped })
 }
 
@@ -375,7 +375,7 @@ fn install_update(core: Mutex<Core>) needs { Hub, Http, Log, std.sys.Fs, std.sys
     if failed is .Some((event, reason)) {
         Log.record(event, reason)
         // Keep the download if the program itself could not be put back.
-        if (try std.sys.Fs.exists(paths.exe)).ok() == .Some(true) { try { std.sys.Fs.remove(paths.staged)? } catch { std.sys.IoError { .. } => () } }
+        if there(paths.exe) { discard(paths.staged) }
     } else { Log.record(.UpdateInstalled, .None) }
     core.with { mut c => c.updating = false }
     set_phase(core, if failed.is_some() { .Failed } else { .Ready })

@@ -20,6 +20,7 @@ test "a check that fails leaves the update on offer" {
         defer { let _ = Mutex.into_inner(move core) }
         core.with { mut c => c.update = la.view.UpdateView { phase: .Available, version: "9.9.9", installable: true } }
         check_update(core, false)
+        assert Script.seen().len() == 1
         let left = core.with { mut c => c.update.clone() }
         assert left.phase == .Available && left.version == "9.9.9" && left.installable
         assert !core.with { mut c => c.updating }
@@ -78,7 +79,7 @@ test "an update is offered as a link while a rollback copy is still protected" {
 fn proven(paths: InstallPaths) -> bool needs { std.sys.Fs } { if Receipt.read(paths.receipt) is .Some(r) { r.healthy } else { false } }
 
 test "a version proves itself only once it has read the accounts" {
-    provide { std.sys.MemFs, Log.Null, Vault.Memory, Hub.Test } {
+    provide { std.sys.MemFs, Log.Null } {
         let core = button_core()
         defer { let _ = Mutex.into_inner(move core) }
         std.sys.Fs.make_dir_all("/data")?

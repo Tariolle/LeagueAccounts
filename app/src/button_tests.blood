@@ -8,7 +8,6 @@ struct Registry {
     entry: str = ""
     /// Each setting's name and value.
     settings: Vec<(str, str)> = []
-    engine: Option<u64> = .Some(108)
     allow: bool = true
     /// Windows doesn't let the entry be read.
     hidden: bool = false
@@ -38,7 +37,7 @@ layer Loader.Test(start: Registry): Loader, Cabinet needs { Assets, std.sys.Fs }
     fn clear_entry() fails { la.win.WinError } { Shared.with_mutex(state) { mut r => r.entry = "" } }
     fn setting(_file: str, name: str) -> str { Shared.with_mutex(state) { mut r => r.setting(name) } }
     fn set_setting(_file: str, name: str, value: Option<str>) -> bool { Shared.with_mutex(state) { mut r => if !r.stuck { r.keep(name, value) }; !r.stuck } }
-    fn major_version(_file: str) -> Option<u64> { Shared.with_mutex(state) { mut r => r.engine } }
+    fn major_version(_file: str) -> Option<u64> { .Some(108) }
     fn elevate(_window: u64, argument: str) -> bool fails { la.win.WinError } {
         let now = Shared.with_mutex(state) { mut r => r.asked.push(argument.clone()); r.clone() }
         if !now.allow { return false }
@@ -281,17 +280,14 @@ test "the button is a switch: off, nothing is loaded and nothing is asked again"
         enable_button(core, 0)
         let plugin = "D:\\Pengu\\plugins\\LeagueAccounts\\index.js"
         assert there(plugin)
-        let _ = change_settings(core) { mut s => s.client_button = false }
-        follow_settings(core, true)
+        turn(core, 0, false)
         assert !there(plugin)
         start_button(core)
         assert !there(plugin)
-        let _ = change_settings(core) { mut s => s.client_button = true }
-        follow_settings(core, false)
+        turn(core, 0, true)
         assert there(plugin)
         // Turned on from Settings while it has nothing to offer, it waits.
-        let _ = change_settings(core) { mut s => s.switch_on_quit = false }
-        follow_settings(core, true)
+        turn(core, 1, false)
         enable_button(core, 0)
         assert !there(plugin)
         assert Cabinet.see().entry.contains("Pengu")

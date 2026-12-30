@@ -12,14 +12,6 @@ pub struct ProfileUpdate {
     pub renewable_at: Option<u64> = .None
 }
 
-pub fn split_riot_id(name: str) -> (str, str) {
-    if (try std.text.rfind(name, "#")).ok() is .Some(at) {
-        (name[..at].trim(), name[at + 1..].trim())
-    } else {
-        (name.trim(), "")
-    }
-}
-
 /// The address of a profile; `game` is `lol` or `tft`.
 pub fn profile_url(game: str, server: str, riot_id: str) -> str {
     let (name, tag) = split_riot_id(riot_id)

@@ -121,7 +121,7 @@ fn fonts(chinese: bool) -> ui.app.FontSet needs { Assets, std.sys.Fs, std.sys.En
         if (try Assets.read("fonts/$file")).ok() is .Some(bytes) {
             let there = (try std.sys.Fs.stat(path)).ok()
             let same = if there is .Some(stat) { stat.len == bytes.len() } else { false }
-            if !same { try { std.sys.Fs.write(path, bytes.clone())? } catch { std.sys.IoError { .. } => () } }
+            if !same { try { std.sys.Fs.write(path, bytes)? } catch { std.sys.IoError { .. } => () } }
         }
         set.add(face, path)
     }

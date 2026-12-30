@@ -41,9 +41,9 @@ flows to verify that the lifecycle/endpoint/identity safeguards are retained.
 
 1. Select an account, then focus Search, an add-account input, or the description
    editor. Delete must edit text without removing the account. Ctrl+C must copy
-   selected text. Return focus to an account-table cell and verify Ctrl+C
-   alternates between account ID and password. A fresh unmodified Delete press
-   may delete the selected account; holding it must not cascade through the
+   selected text. Return focus to an account card or row and verify Ctrl+C copies
+   the account ID and Ctrl+Shift+C copies the password. A fresh unmodified Delete
+   press may delete the selected account; holding it must not cascade through the
    list. Modified Delete presses must not invoke account deletion.
 2. Put a test login form with two text fields in the previous window. Select the
    dummy account, empty the clipboard, and press Ctrl+Shift+V. Verify the switch,
@@ -54,8 +54,8 @@ flows to verify that the lifecycle/endpoint/identity safeguards are retained.
    sequence should run. Verify normal Ctrl+V still works and the shortcut does
    not intercept another application or a native file dialog.
 4. Verify Add New Account, Multi Add, and Friend Elo with an empty account list
-   and a long list. Reduce the window height and scroll the main content to the
-   controls below the independently scrolling table.
+   and a long list. Reduce the window height and scroll the main account list to
+   verify both toolbar controls and bottom cards remain reachable.
 5. With the Riot login method and a test account, try a cold start, a minimized
    client, switching accounts, and cancelling during setup or verification.
    Credentials must be submitted without keystrokes or foreground focus. CAPTCHA

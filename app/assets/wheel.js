@@ -1,5 +1,5 @@
-// The account list as a wheel that turns without end. Shared by the switch panel
-// and by the League client plugin, which gets this file's text: no imports here.
+// The account list as a wheel that turns without end. Shared by the League client
+// plugin and Riot Client quick login, which inline this file's text: no imports here.
 
 /** Up to `MANY` rows need no wheel. */
 export const MANY = 6;

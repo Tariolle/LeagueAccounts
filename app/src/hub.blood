@@ -33,7 +33,7 @@ pub enum Job {
 }
 
 pub enum News {
-    Accounts { list: Vec<Account>, failed: bool, first: bool }
+    Accounts { list: Vec<Account>, failed: bool }
     Changed { account: Account }
     Pending { keys: Vec<AccountKey> }
     RefreshStarted { total: u64 }

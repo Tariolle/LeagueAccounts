@@ -413,20 +413,30 @@ pub fn type_into_riot(service: str, name: str, password: str) -> bool needs { Ke
     false
 }
 
+fn paste_field(handle: Handle, process: u32, window: u64, text: str) -> bool needs { Kernel, User, Mem, std.sys.Clock } {
+    if text.is_empty() { return true }
+    let ok = still_there(handle, process, window) && copy_text(text)
+    if ok {
+        pause(60)
+        ok = still_there(handle, process, window) && paste()
+    }
+    pause(60)
+    ok
+}
+
+fn send_key(handle: Handle, process: u32, window: u64, code: u32) -> bool needs { Kernel, User, Mem, std.sys.Clock } {
+    let ok = still_there(handle, process, window) && press(code)
+    pause(60)
+    ok
+}
+
 /// Name, Tab, password, Enter. Checks before each that the same window still has the keyboard.
 fn type_login(handle: Handle, process: u32, window: u64, name: str, password: str) -> bool needs { Kernel, User, Mem, std.sys.Clock } {
     let done = keys_released()
-    for step in 0..4 {
-        let text = if step == 0 { name.clone() } else if step == 2 { password.clone() } else { "" }
-        if !done || step % 2 == 0 && text.is_empty() { continue }
-        done = still_there(handle, process, window)
-        if done && step % 2 == 0 {
-            done = copy_text(text)
-            pause(60)
-            done = done && still_there(handle, process, window) && paste()
-        } else if done { done = press(if step == 1 { TAB } else { ENTER }) }
-        pause(60)
-    }
+    if done { done = paste_field(handle, process, window, name) }
+    if done { done = send_key(handle, process, window, TAB) }
+    if done { done = paste_field(handle, process, window, password) }
+    if done { done = send_key(handle, process, window, ENTER) }
     // The other program must have read the clipboard before it is emptied.
     pause(250)
     clear_clipboard()

@@ -16,7 +16,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     v.stack("root", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(VOID)), clip_children: true }) }, |mut v| {
         backdrop(mut v, s, size)
         v.col("page", ui.Box.fill(), |mut v| {
-            title_bar(mut v, s, size.w)
+            title_bar(mut v, s)
             body(mut v, s, size)
         })
         layers(mut v, s, size)
@@ -34,7 +34,7 @@ fn backdrop(mut v: ui.View<Msg>, s: State, size: ui.Size) {
     })
 }
 
-fn title_bar(mut v: ui.View<Msg>, s: State, width: f32) {
+fn title_bar(mut v: ui.View<Msg>, s: State) {
     v.stack("title-bar", ui.Box { w: .Fill, h: .Fixed { pt: TITLE_BAR } }, |mut v| {
         v.col("rails", ui.Box.fill(), |mut v| {
             v.rect("top", ui.Box { w: .Fill, h: .Fixed { pt: 2.0 }, style: v.style(ui.Style { bg: .Some(rgb(BRONZE)) }) })
@@ -121,8 +121,8 @@ fn toolbar(mut v: ui.View<Msg>, s: State) {
                 select(mut v, s, "sort", SelectSpec { what: .SortBy, name: s.say("toolbar.sort") })
             })
             v.row("layouts", ui.Box { w: .Hug, h: .Hug, gap: 2.0 }, |mut v| {
-                layout_button(mut v, s, "grid", "layout-grid", !s.list, false)
-                layout_button(mut v, s, "list", "list", s.list, true)
+                layout_button(mut v, s, "grid", "layout-grid", false)
+                layout_button(mut v, s, "list", "list", true)
             })
             button(mut v, s, "add", s.say("side.add"), ButtonSpec { look: .Primary, h: 34.0, pad: 16.0, icon: .Some(("icon_plus", 13, .Gold, .Cream)), enabled: !s.load_failed }, .OpenAdd)
         })
@@ -181,11 +181,11 @@ pub fn input(mut v: ui.View<Msg>, key: str, value: str, hint: str, size: f32, fi
     })
 }
 
-fn layout_button(mut v: ui.View<Msg>, s: State, key: str, name: str, on: bool, list: bool) {
+fn layout_button(mut v: ui.View<Msg>, s: State, key: str, name: str, list: bool) {
     let id = v.scope_id().child(key)
     let tip = s.say(if list { "view.list" } else { "view.grid" })
     v.stack(key, ui.Box.fixed(30.0, 34.0), |mut v| {
-        let target: f32 = if on { 2.0 } else if v.hover_within(id) { 1.0 } else { 0.0 }
+        let target: f32 = if s.list == list { 2.0 } else if v.hover_within(id) { 1.0 } else { 0.0 }
         let part = change(mut v, "ink", target, 150)
         v.col("art", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }, |mut v| {
             if part <= 1.0 { changing_icon(mut v, s, "icon", name, 15, (.Dim, .Quiet), part) }
@@ -319,7 +319,7 @@ fn card_face(mut v: ui.View<Msg>, s: State, a: la.Account, lit: bool, fill: ui.S
             gap_h(mut v, "history-gap", 2.0)
             if !a.name.is_empty() && !a.riot_id_not_found {
                 rule(mut v, "history-rule", rgba(GOLD, 0.1))
-                v.row("history", ui.Box { w: .Fill, h: .Fixed { pt: 25.0 }, align: .Center, gap: 5.0 }, |mut v| history(mut v, s, a, 11.0))
+                v.row("history", ui.Box { w: .Fill, h: .Fixed { pt: 25.0 }, align: .Center, gap: 5.0 }, |mut v| history(mut v, s, a))
             }
             v.space()
             button(mut v, s, "login", s.say("card.login"), ButtonSpec { look: .Play, w: .Fill, h: 32.0, size: PLAY_SIZE, icon: .Some(("icon_next", 14, .Ice, .Cream)) }, .Start { key: a.key() })
@@ -348,7 +348,7 @@ fn row_face(mut v: ui.View<Msg>, s: State, a: la.Account, lit: bool, fill: ui.St
             crest(mut v, s, a, LIST_CREST, 56.0, rank_alpha)
             rank_block(mut v, s, a, 15.0, middle - 66.0, rank_alpha)
         })
-        if past { v.col("history", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }, |mut v| history(mut v, s, a, 11.0)) }
+        if past { v.col("history", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }, |mut v| history(mut v, s, a)) }
         button(mut v, s, "login", s.say("card.login"), ButtonSpec { look: .Play, h: 32.0, size: PLAY_SIZE, pad: 16.0, icon: .Some(("icon_next", 14, .Ice, .Cream)) }, .Start { key: a.key() })
         more_button(mut v, s, a)
     })
@@ -366,7 +366,7 @@ fn more_button(mut v: ui.View<Msg>, s: State, a: la.Account) {
 }
 
 fn name_line(mut v: ui.View<Msg>, s: State, a: la.Account, lit: bool, size: f32, room: f32) {
-    let (name, tag) = split_riot_id(label(a))
+    let (name, tag) = la.split_riot_id(label(a))
     let hash = if tag.is_empty() { "" } else { "#$tag" }
     let tag_w = if hash.is_empty() { 0.0 } else { v.measure_text(hash, sized(12.0, STRONG)) + 5.0 }
     let shown = fitted(mut v, name, size, TITLE, room - tag_w - 22.0)
@@ -509,10 +509,10 @@ fn rank_block(mut v: ui.View<Msg>, s: State, a: la.Account, size: f32, room: f32
     })
 }
 
-fn history(mut v: ui.View<Msg>, s: State, a: la.Account, size: f32) {
+fn history(mut v: ui.View<Msg>, s: State, a: la.Account) {
     let saved = match s.mode { .Lol => a.reached_last_season.clone(), .Tft => a.tft.last_set.clone() }
-    line(mut v, "season", s.say(if s.mode == .Lol { "card.lastSeason" } else { "card.lastSet" }), size, BODY, rgb(MUTED))
-    line(mut v, "standing", s.words.standing(saved), size, BODY, rgb(CREAM))
+    line(mut v, "season", s.say(if s.mode == .Lol { "card.lastSeason" } else { "card.lastSet" }), 11.0, BODY, rgb(MUTED))
+    line(mut v, "standing", s.words.standing(saved), 11.0, BODY, rgb(CREAM))
 }
 
 fn empty(mut v: ui.View<Msg>, s: State) {

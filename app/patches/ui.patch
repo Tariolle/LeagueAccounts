@@ -1184,12 +1184,11 @@ index 4e6658b..39ade67 100644
                  }
              }
              seg_pos = covered;
-@@ -1636,6 +1795,45 @@ static uint32_t shape_utf16(
+@@ -1636,6 +1795,44 @@ static uint32_t shape_utf16(
      }
      if (pos < wlen) complete = false;
  
 +    // UAX #9 L2: reorder shaped runs visually from highest level down to lowest odd level.
-+    // Glyphs inside each RTL run are already in visual order from DirectWrite.
 +    if (bidi_levels && !run_oom && run_n > 1u && max_lvl > 0u) {
 +        uint8_t min_odd = (min_lvl & 1u) ? min_lvl : (uint8_t)(min_lvl + 1u);
 +        if (min_odd <= max_lvl) {

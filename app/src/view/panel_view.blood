@@ -131,7 +131,7 @@ pub fn State.panel_act(mut s: State, act: PanelAct) {
             let d = held
             s.panel.drag = .None
             // Letting go of the wheel is not picking the account under the pointer.
-            if !d.moved { if key is .Some(k) { s.panel_login(k.clone()) }; return }
+            if !d.moved { if key is .Some(k) { s.panel_login(k) }; return }
             // A flick keeps turning, unless the pointer had stopped before it was lifted.
             let speed: f64 = if time - d.time < 60 { d.speed } else { 0.0 }
             s.panel.turn_to(std.f64.round(s.panel.target + speed * 180.0 / WHEEL_ROW), s.now, 0)
@@ -216,7 +216,7 @@ pub fn Art.load_panel(mut a: Art, mut w: ui.Window, mode: la.Mode, scale: f32) n
 
 fn panel_picture(mut v: ui.View<Msg>, s: State, key: str, name: str, size: f32) { v.image(key, ui.Size { w: size, h: size }, s.panel.art.find(name)) }
 
-fn act(what: PanelAct) -> Msg { .Panel { act: what.clone() } }
+fn act(move what: PanelAct) -> Msg { .Panel { act: move what } }
 
 /// Draws the panel's window.
 pub fn draw_panel(s: State, mut v: ui.View<Msg>) {

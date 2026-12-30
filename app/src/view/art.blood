@@ -68,7 +68,7 @@ const PICTURES: [(str, u64, u64); 14] = [
     ("frame/title_divider.png", 332, 4), ("frame/close.png", 18, 18), ("frame/frame-button-close-top-down.png", 38, 68), ("frame/tooltip-system-caret.png", 16, 11)
 ]
 
-/// Sprites: file, sheet size, and the top of each state with its name's suffix.
+/// Sprites: file, frame size in points, and number of states.
 const SPRITES: [(str, u64, u64, u64); 2] = [("controls/checkbox-spritesheet.png", 14, 14, 4), ("controls/radio.png", 20, 20, 8)]
 
 /// How wide and high a rank's crest is drawn, in points, on a card, in a list and at sign-in.
@@ -246,7 +246,7 @@ pub fn Art.load(mut a: Art, mut w: ui.Window, scale: f32) needs { la.Assets, ui.
 }
 
 /// Prepares the pictures that few people see, when they are first needed: the crests of banned
-/// accounts, and the sign-in screen with the crest of `login`.
+/// accounts, and the sign-in crest of `login`.
 pub fn Art.load_late(mut a: Art, mut w: ui.Window, banned: [u64], login: Option<u64>, scale: f32) -> bool needs { la.Assets, ui.WindowHost } fails { la.Missing, image.Error } {
     let changed = false
     for tier in banned {

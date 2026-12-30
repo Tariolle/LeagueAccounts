@@ -209,7 +209,7 @@ test "a backup keeps settings, passwords and rank details" {
     provide { std.sys.MemFs, Vault.Memory, Log.Null } {
         let a = Accounts.at(FILE)
         let seen: Option<RankProvenance> = .Some(RankProvenance { source: "OP.GG", source_updated_at: .Some(42) })
-        let _ = a.add([Account { locale: .Some("zh_CN"), skip_profile_update: true, rank_provenance: seen.clone(), ..sample("exported") }])?
+        let _ = a.add([Account { locale: .Some("zh_CN"), skip_profile_update: true, rank_provenance: seen, ..sample("exported") }])?
         let text = a.to_backup()?
         assert text.contains("dummy-password")
         let b = Accounts.at("/data/restored.json")

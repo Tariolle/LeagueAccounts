@@ -1298,20 +1298,14 @@ async function main() {
     inStep = true
     try {
       const now = performance.now()
-      const frame = ui.step(now, kind, mods, a, b)
+      let frame = ui.step(now, kind, mods, a, b)
       if (frame.quit) { clearSchedule(); return }
       const wantScale = Math.max(0.5, Math.min(2, ui.uiScale() / 100))
-      const scaleChanged = Math.abs(wantScale - curUiScale) > 0.001
-      if (scaleChanged) {
+      if (Math.abs(wantScale - curUiScale) > 0.001) {
         curUiScale = wantScale
         cachedBaseKey = ''; cachedFrostKey = ''
         const [logW, logH] = logicalSize()
-        const resized = ui.step(now, EV.resize, 0, Math.round(logW * 16), Math.round(logH * 16))
-        const cur = CURSORS[ui.cursor()] ?? 'default'
-        if (cur !== lastCursor) { lastCursor = cur; surface.style.cursor = cur }
-        paint(resized, now)
-        schedule(resized.wakeup, ui.demoWakeupMs())
-        return
+        frame = ui.step(now, EV.resize, 0, Math.round(logW * 16), Math.round(logH * 16))
       }
       const cur = CURSORS[ui.cursor()] ?? 'default'
       if (cur !== lastCursor) { lastCursor = cur; surface.style.cursor = cur }
@@ -1466,10 +1460,7 @@ async function main() {
     if (!moveRaf) {
       moveRaf = requestAnimationFrame(() => {
         moveRaf = 0
-        if (!pendingMove) return
-        const mv = pendingMove
-        pendingMove = null
-        step(EV.move, mv.mods, mv.x, mv.y)
+        flushPendingMove()
       })
     }
   })

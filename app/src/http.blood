@@ -2,10 +2,10 @@
 namespace la
 
 @derive(Copy, Eq)
-pub enum Method { Get, Post, Put, Patch, Delete }
+pub enum Method { Get, Post, Put, Delete }
 
 pub fn Method.name(m: Method) -> str {
-    match m { .Get => "GET", .Post => "POST", .Put => "PUT", .Patch => "PATCH", .Delete => "DELETE" }
+    match m { .Get => "GET", .Post => "POST", .Put => "PUT", .Delete => "DELETE" }
 }
 
 pub struct Request {
@@ -64,6 +64,6 @@ pub layer Http.Windows: Http needs { la.win.Mem, la.win.HttpApi, std.sys.Clock }
             la.win.HttpFault.Request => fail Fault.of(.Request)
             la.win.HttpFault.Body => fail Fault.of(.ResponseBody)
         }
-        Response { status: answer.status.to_u64(), body: answer.body.clone(), retry_after: answer.retry_after.clone() }
+        Response { status: answer.status.to_u64(), body: answer.body, retry_after: answer.retry_after }
     }
 }

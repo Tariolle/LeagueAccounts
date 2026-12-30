@@ -173,8 +173,8 @@ fn World.programs(w: World) -> Vec<la.win.Running> {
     out
 }
 
-fn World.close(mut w: World, choice: [str]) {
-    w.ended.push(joined(choice, " "))
+fn World.close(mut w: World, choice: Vec<str>) {
+    w.ended.push(std.text.join(choice, " "))
     if w.never_closes { return }
     for c in choice {
         match c {
@@ -189,15 +189,13 @@ fn World.close(mut w: World, choice: [str]) {
 }
 
 fn World.open(mut w: World, program: str, args: Vec<str>) {
-    w.started.push("$program ${joined(args, " ")}")
+    w.started.push("$program ${std.text.join(args, " ")}")
     if program == RIOT_WINDOW { w.window = true; return }
     if !w.service && w.true_args { w.service_args = args.clone() }
     w.service = true
     if args.contains("--headless") { return }
     if w.window_takes > 0 { w.window_at = .Some(w.now + w.window_takes) } else { w.window = true }
 }
-
-fn quoted_json(text: str) -> str { std.json.encode(text) }
 
 fn World.answer(mut w: World, method: str, url: str, body: str) -> (u64, str) {
     if url.contains("/json/list") {
@@ -207,7 +205,7 @@ fn World.answer(mut w: World, method: str, url: str, body: str) -> (u64, str) {
     if url.starts_with("https://127.0.0.1:5002") {
         if !w.game { return (0, "") }
         if w.game_user.is_empty() { return (404, "{}") }
-        if url.contains("/lol-login/v1/session") { return (200, "{\"state\":\"SUCCEEDED\",\"username\":${quoted_json(w.game_user)}}") }
+        if url.contains("/lol-login/v1/session") { return (200, "{\"state\":\"SUCCEEDED\",\"username\":${std.json.encode(w.game_user)}}") }
         if url.contains("current-summoner") { return (200, "{\"gameName\":\"Player One\",\"tagLine\":\"euw\"}") }
         return (404, "{}")
     }
@@ -226,8 +224,8 @@ fn World.answer(mut w: World, method: str, url: str, body: str) -> (u64, str) {
     if path == "/help" { return (200, if w.can_sign_out { "{\"functions\":{\"DeletePlayerSessionLifecycleV1Session\":{}}}" } else { "{\"functions\":{}}" }) }
     if path.contains("/userinfo") {
         if w.user.is_empty() { return (404, "{}") }
-        let info = "{\"username\":${quoted_json(w.user)},${w.info[1..]}"
-        return (200, "{\"userInfo\":${quoted_json(info)}}")
+        let info = "{\"username\":${std.json.encode(w.user)},${w.info[1..]}"
+        return (200, "{\"userInfo\":${std.json.encode(info)}}")
     }
     if path == "/riotclient/region-locale" {
         if method == "PUT" { w.regions.push(body.clone()); if !w.region_stuck { w.server = "EUW" }; return (204, "") }
@@ -236,7 +234,7 @@ fn World.answer(mut w: World, method: str, url: str, body: str) -> (u64, str) {
     if path.contains("region_data") { return (200, "{\"EUNE\":{\"rso_platform_id\":\"EUN1\"},\"EUW\":{\"rso_platform_id\":\"EUW1\"}}") }
     if path.contains("/product-locales/") {
         if method == "PUT" { if w.knows_locale { w.locale = json_read(body).as_str() ?? "" }; return (204, "") }
-        return (200, quoted_json(w.locale))
+        return (200, std.json.encode(w.locale))
     }
     if path.contains("/patch-states/") {
         let at = w.second()
@@ -292,7 +290,7 @@ fn World.page(mut w: World, text: str) {
         if w.by_hand { w.user = "Someone" } else if w.closes_window { w.own = false }
         if w.lost_pick { w.page_lost = true; value = "\"gone\"" }
         let row: Option<u64> = try w.picks.remove(0)
-        if !w.lost_pick { value = if row is .Some(i) { quoted_json(w.listed[i]) } else { "\"\"" } }
+        if !w.lost_pick { value = if row is .Some(i) { std.json.encode(w.listed[i]) } else { "\"\"" } }
     }
     if script.contains("Quick.fail(") { w.asked.push(script.clone()) }
     if script.contains(".fill(") {
@@ -311,7 +309,7 @@ fn World.page(mut w: World, text: str) {
             w.now += w.check_takes
             if w.cancel_on_retry { w.cancelled = true }
             value = "\"invalid_request\""
-        } else if w.form != "success" { value = quoted_json(w.form) }
+        } else if w.form != "success" { value = std.json.encode(w.form) }
         else if w.form_password == w.good_password { w.user = w.form_user.clone(); value = "\"success\"" }
         else { value = "\"auth_failure\"" }
     }
@@ -351,7 +349,7 @@ layer Computer(move start: World): Pc, Http, Attempt, Lab {
     fn end_all(choice: Vec<str>, _force: bool) { Shared.with_mutex(state) { mut w => w.close(choice) } }
     fn start(program: str, args: Vec<str>) fails { la.win.WinError } { Shared.with_mutex(state) { mut w => w.open(program, args) } }
     fn start_owned(program: str, args: Vec<str>) -> la.win.Started fails { la.win.WinError } {
-        Shared.with_mutex(state) { mut w => w.started.push("own $program ${joined(args, " ")}"); w.own = true; w.own_at = w.now + w.own_takes }
+        Shared.with_mutex(state) { mut w => w.started.push("own $program ${std.text.join(args, " ")}"); w.own = true; w.own_at = w.now + w.own_takes }
         la.win.stand_in_program()
     }
     fn ended(_program: la.win.Started) -> bool { Shared.with_mutex(state) { mut w => !w.own } }
@@ -384,12 +382,6 @@ layer Computer(move start: World): Pc, Http, Attempt, Lab {
 }
 
 layer Assets.None: Assets { fn read(_name: str) -> Vec<u8> fails { Missing } { let none: Vec<u8> = []; none } }
-
-fn joined(parts: [str], by: str) -> str {
-    let out = ""
-    for i in 0..parts.len() { if i > 0 { out.push(by) }; out.push(parts[i]) }
-    out
-}
 
 fn put(path: str, text: str) needs { std.sys.Fs } {
     let end = (try path.rfind(if path.contains("\\") { "\\" } else { "/" })).ok() ?? 0
@@ -475,9 +467,7 @@ test "a refused password ends the login at once, and brings Riot's window back" 
     let (result, w) = attempt(World { good_password: "another" }, as_player())
     assert result == .Err(.AuthRejected)
     assert !w.own && w.window && w.launches.is_empty()
-    let tried: u64 = 0
-    for s in w.steps { if s == .SignIn { tried += 1 } }
-    assert tried == 1
+    assert sign_ins(w) == 1
     for (says, why) in [("rate_limited", LoginError.RateLimited), ("captcha_rejected", .CaptchaRejected), ("captcha_expired", .CaptchaRejected), ("service_unavailable", .SignInFailed), ("other_error", .SignInFailed), ("request_timeout", .SignInFailed), ("form_error_after_mfa", .SignInFailed), ("something_new", .RendererFailed)] {
         let (other, again) = attempt(World { form: says.clone() }, as_player())
         assert other == .Err(why)

@@ -15,15 +15,12 @@ pub shareable extern service LoaderApi {
     fn version_part(data: u64, name: u64, mut value: u64, mut size: u32) -> i32 = "VerQueryValueW";
     fn move_file(from: u64, to: u64, flags: u32) -> i32 = "MoveFileExW";
     fn execute(info: u64) -> i32 = "ShellExecuteExW";
-    fn exit_code(process: u64, mut code: u32) -> i32 = "GetExitCodeProcess";
 }
 
 const LEAGUE_ENTRY: str = "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Image File Execution Options\\LeagueClientUx.exe"
 const DEBUGGER: str = "Debugger"
 const REFUSED: u32 = 1223
 const MORE_DATA: u32 = 234
-
-fn checked(code: i32) fails { WinError } { if code != 0 { fail WinError { code: code.to_u32() } } }
 
 /// Program Files, whatever the environment says.
 pub fn program_files() -> str needs { LoaderApi, Mem } fails { WinError } {
@@ -53,7 +50,7 @@ pub fn set_league_entry(text: str) needs { LoaderApi, Mem } fails { WinError } {
     let pad = Pad.new(2048 + text.len() * 2)
     defer Pad.close(move pad)
     let (path, name, value) = (pad.wide(LEAGUE_ENTRY), pad.wide(DEBUGGER), pad.wide(text))
-    checked(LoaderApi.reg_set_at(LOCAL_MACHINE, path, name, 1, value, ((std.utf16.utf8_to_utf16(text).len() + 1) * 2).to_u32()))?
+    check(LoaderApi.reg_set_at(LOCAL_MACHINE, path, name, 1, value, ((std.utf16.utf8_to_utf16(text).len() + 1) * 2).to_u32()))?
 }
 
 /// Removes the entry, and its key when that holds nothing else.
@@ -61,7 +58,7 @@ pub fn clear_league_entry() needs { LoaderApi, User, Mem } fails { WinError } {
     let pad = Pad.new(2048)
     defer Pad.close(move pad)
     let (path, name) = (pad.wide(LEAGUE_ENTRY), pad.wide(DEBUGGER))
-    checked(LoaderApi.reg_drop_at(LOCAL_MACHINE, path, name))?
+    check(LoaderApi.reg_drop_at(LOCAL_MACHINE, path, name))?
     let key: u64 = 0
     if User.reg_open(LOCAL_MACHINE, path, 0, 1, mut key) != 0 { return }
     let (keys, values): (u32, u32) = (1, 1)
@@ -125,7 +122,7 @@ pub fn run_elevated(window: u64, program: str, argument: str) -> bool needs { Lo
     let .Some(process) = Handle.of(read_u64(info + 104)) else { fail WinError { code: 6 } }
     let _ = Kernel.wait(process.raw, 0xFFFF_FFFF)
     let code: u32 = 1
-    let _ = LoaderApi.exit_code(process.raw, mut code)
+    let _ = Kernel.exit_code(process.raw, mut code)
     Handle.close(move process)
     if code != 0 { fail WinError { code } }
     true
