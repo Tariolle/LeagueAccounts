@@ -6,6 +6,7 @@ import os
 import sys
 import tempfile
 import time
+import traceback
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -32,8 +33,11 @@ def worker(cache, results, start):
 
     with patch.object(build.subprocess, "check_output", side_effect=download):
         start.wait()
-        root = build.ensure_ui_web()
-        results.put((len(calls), build.ui_web_complete(root)))
+        try:
+            root = build.ensure_ui_web()
+            results.put((len(calls), build.ui_web_complete(root)))
+        except Exception:
+            results.put(traceback.format_exc())
 
 
 class BuildIsolationTest(unittest.TestCase):
@@ -51,6 +55,30 @@ class BuildIsolationTest(unittest.TestCase):
                 with self.assertRaisesRegex(SystemExit, "BLOOD_WEB_COMPILER"):
                     build.find_tool("BLOOD_WEB_COMPILER", "unused", "unused.exe")
 
+    def test_cache_rename_recovers_from_a_transient_windows_denial(self):
+        build = load_build()
+        denied = PermissionError("cache directory busy")
+        denied.winerror = 5
+        with tempfile.TemporaryDirectory() as temp:
+            source, target = Path(temp) / "staging", Path(temp) / "cache"
+            source.mkdir()
+            rename = source.rename
+            attempts = iter([denied, None])
+
+            def busy_once(destination):
+                error = next(attempts)
+                if error:
+                    raise error
+                return rename(destination)
+
+            with patch.object(Path, "rename", side_effect=busy_once):
+                build.publish_cache(source, target)
+            self.assertTrue(target.is_dir())
+            with patch.object(Path, "rename", side_effect=denied), patch.object(build.time, "sleep"):
+                with self.assertRaises(PermissionError):
+                    build.publish_cache(target, source)
+
+    # Good test: caught WinError 5 during publication on Windows.
     def test_concurrent_cache_publication(self):
         with tempfile.TemporaryDirectory() as temp:
             cache = Path(temp) / "pkg"
@@ -64,6 +92,9 @@ class BuildIsolationTest(unittest.TestCase):
                     child.start()
                 start.set()
                 values = [results.get(timeout=30) for _ in children]
+                for value in values:
+                    if isinstance(value, str):
+                        self.fail(value)
                 self.assertEqual(sorted(values), [(0, True), (0, True), (len(load_build().UI_WEB_FILES), True)])
                 self.assertFalse((cache / "partial").exists())
             finally:

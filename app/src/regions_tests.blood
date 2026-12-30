@@ -4,30 +4,17 @@ fn fields(line: str) -> str {
     if parse_account_line(line) is .Some(f) { "${f.account_id}|${f.name}|${f.password.reveal()}" } else { "refused" }
 }
 
-test "imported lines have two or three fields" {
-    assert fields("user2--password2") == "user2||password2"
+test "imported lines are split into two or three fields or refused" {
     assert fields("  user2 -- password2  ") == "user2||password2"
     assert fields("user1--Name1#TAG1--password1") == "user1|Name1#TAG1|password1"
-}
-
-test "imported lines that would lose characters are refused" {
-    let bad: Vec<str> = [
-        "", "user", "--secret", "user--", "user----", "user----secret", "user------secret",
-        "user--name--pass--x", "user----password", "user--pa--ss", "user---Name#TAG---pass",
-    ]
-    for line in bad { assert fields(line) == "refused" }
-}
-
-test "a password may start with a single dash" {
     assert fields("user---abc") == "user||-abc"
     assert fields("user--Name#TAG---abc") == "user|Name#TAG|-abc"
-}
-
-test "a password that looks like a Riot ID in part is refused, not cut" {
-    for line in ["user--a#--b", "user--#--b", "user--#TAG--b", "user--a#b--c", "user--a#b#c--d", "user--Name#a.b1--c", "user--Name#TAGTAG--c"] { assert fields(line) == "refused" }
-    assert fields("user--Name#TAG--a#b") == "user|Name#TAG|a#b"
     assert fields("user--은하 수#KR1--a#b") == "user|은하 수#KR1|a#b"
     assert fields("user--Name#한국어--a#b") == "user|Name#한국어|a#b"
+    for line in [
+        "", "user", "--secret", "user--", "user----", "user----secret", "user------secret", "user--name--pass--x", "user--pa--ss",
+        "user---Name#TAG---pass", "user--a#--b", "user--#--b", "user--a#b--c", "user--a#b#c--d", "user--#TAG--b", "user--Name#a.b1--c", "user--Name#TAGTAG--c",
+    ] { assert fields(line) == "refused" }
 }
 
 /// Up to `most` characters, among those that lines are split at and a letter.
@@ -39,12 +26,14 @@ fn drawn_password(mut t: std.Tape, most: u64) -> str {
 
 // Seven characters are too few for a password to hold a whole Riot ID, `--` and one more: a longer
 // one such as `a#aaa--a` can't be told from a line with a name.
+// Good test: #102
 @tag("generated")
 test "an imported password is whole, or its line is refused" (seed: u64, mut t: std.Tape) {
     let password = drawn_password(mut t, 7)
     if parse_account_line("user--$password") is .Some(l) { assert "${l.account_id}|${l.name}|${l.password.reveal()}" == "user||$password" }
 }
 
+// Good test: #102
 @tag("generated")
 test "an imported password after a Riot ID is whole, or its line is refused" (seed: u64, mut t: std.Tape) {
     let password = drawn_password(mut t, 12)

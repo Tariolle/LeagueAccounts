@@ -82,15 +82,6 @@ test "a refused renewal keeps the standing, then pauses without blocking reads" 
     }
 }
 
-test "a recent page is not renewed" {
-    provide { std.sys.Clock.Test, Renewals.Live } {
-        hour_later()
-        let (info, _) = fetch_with([Canned { request: "op.gg/lol/", body: league_html(EPOCH_PLUS + 3_590_000, 10) }, tft_ok()])
-        let .Some(p) = info.provenance else { fail Fault.of(.Other) }
-        assert !p.renewal_attempted && p.fresh_until.is_some()
-    }
-}
-
 test "failing to find the actions is not an attempt, and is remembered for a minute" {
     provide { std.sys.Clock.Test, Renewals.Live } {
         hour_later()

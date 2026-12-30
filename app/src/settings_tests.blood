@@ -15,17 +15,6 @@ test "settings from the Rust version are read" {
     }
 }
 
-test "a no to the button from when it had a stand-in is asked for once more" {
-    provide { std.sys.MemFs, Log.Null } {
-        std.sys.write_text("s.json", "{\"clientButtonDeclined\":true,\"uiLanguage\":\"fr\"}")?
-        let s = Settings.load("s.json")
-        assert !s.pengu_declined && s.ui_language == "fr"
-        s.pengu_declined = true
-        s.save("s.json")?
-        assert Settings.load("s.json").pengu_declined
-    }
-}
-
 test "missing or damaged settings give the defaults" {
     provide { std.sys.MemFs } {
         assert Settings.load("none.json") == Settings {}

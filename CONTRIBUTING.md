@@ -2,7 +2,7 @@
 
 ## Building from source
 
-The app is written in [Blood](https://github.com/anomalyco/blood), a language that is still in development, and follows its latest version. A new release of it can break the build: `app/src/` or the patches in `app/patches/` then need an update. You also need the Visual Studio C++ Build Tools with the Windows SDK (including `fxc.exe`), Python 3 and Git.
+Use [Blood v0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25) on PATH. The build fetches the dependencies locked in `app/package.lock`. When upgrading Blood, update the lock, the Windows installer and CI versions, and the browser build’s UI commit together. Check the patches in `app/patches/` against the new version. You also need the Visual Studio C++ Build Tools with the Windows SDK (including `fxc.exe`), Python 3 and Git.
 
 ```powershell
 ./scripts/build.ps1         # builds LeagueAccounts.exe

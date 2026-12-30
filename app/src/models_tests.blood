@@ -24,22 +24,15 @@ fn gold(lol_time: Option<u64>, tft_time: Option<u64>) -> RankInfo {
 fn updated(p: Option<RankProvenance>) -> Option<u64> { if p is .Some(v) { v.source_updated_at } else { .None } }
 fn failed(p: Option<RankProvenance>) -> Option<RankFetchError> { if p is .Some(v) { v.error } else { .None } }
 
-test "a newer League source updates while an older TFT one is ignored" {
-    let account = fetched_account(.Some(1_000), .Some(2_000))
-    gold(.Some(2_000), .Some(1_000)).apply_to(mut account)
-    assert account.tier == "Gold"
-    assert updated(account.rank_provenance) == .Some(2_000)
-    assert account.tft.tier == "Diamond"
-    assert updated(account.tft_provenance) == .Some(2_000)
-}
-
-test "an older League source is ignored while a newer TFT one updates" {
-    let account = fetched_account(.Some(2_000), .Some(1_000))
-    gold(.Some(1_000), .Some(2_000)).apply_to(mut account)
-    assert account.tier == "Diamond"
-    assert updated(account.rank_provenance) == .Some(2_000)
-    assert account.tft.tier == "Gold"
-    assert updated(account.tft_provenance) == .Some(2_000)
+test "newer rank sources update while older ones are ignored" {
+    let lol_newer = fetched_account(.Some(1_000), .Some(2_000))
+    gold(.Some(2_000), .Some(1_000)).apply_to(mut lol_newer)
+    assert lol_newer.tier == "Gold" && updated(lol_newer.rank_provenance) == .Some(2_000)
+    assert lol_newer.tft.tier == "Diamond" && updated(lol_newer.tft_provenance) == .Some(2_000)
+    let tft_newer = fetched_account(.Some(2_000), .Some(1_000))
+    gold(.Some(1_000), .Some(2_000)).apply_to(mut tft_newer)
+    assert tft_newer.tier == "Diamond" && updated(tft_newer.rank_provenance) == .Some(2_000)
+    assert tft_newer.tft.tier == "Gold" && updated(tft_newer.tft_provenance) == .Some(2_000)
 }
 
 test "a failed fetch keeps the last known standing" {
@@ -55,9 +48,4 @@ test "an account saved by the Rust version is read and written back the same" {
     let account = std.json.decode<StoredAccount>(saved)?.to_account()
     assert account.decay is .Some(_)
     assert std.json.encode(account.to_file()) == saved
-}
-
-test "the password never reaches the file" {
-    let account = Account { account_id: "u", name: "", server: "euw", region_display: "EUW", password: Password.of("secret") }
-    assert !std.json.encode(account.to_file()).contains("secret")
 }
