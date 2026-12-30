@@ -212,7 +212,7 @@ fn tiers(mut v: ui.View<Msg>, s: State) {
                 }
                 v.col("crest", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }, |mut v| {
                     let opacity: f32 = if bright { 1.0 } else if s.tier.is_some() { 0.34 } else { 0.82 }
-                    let name = mini_name(tier, s.mode)
+                    let name = mini_name(tier)
                     let part = highlight(mut v, "light", v.hover_within(id), 150)
                     let size = ui.Size { w: 30.0, h: 28.0 }
                     v.stack("icons", ui.Box.fixed(size.w, size.h), |mut v| {

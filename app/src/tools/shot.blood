@@ -94,7 +94,7 @@ fn shoot(assets: str, out: str, name: str, lang: la.Lang) needs { ui.WindowHost,
         turn(mut r, mut state)
         if pass == 0 {
             let _ = r.with_window(1) { w =>
-                try { if state.panel.near { state.panel.art.load_panel(mut w, .Lol, 1.0)? } else { state.art.load(mut w, 1.0)? } } catch {
+                try { if state.panel.near { state.panel.art.load_panel(mut w, 1.0)? } else { state.art.load(mut w, 1.0)? } } catch {
                     la.Missing { name } => std.sys.Stdio.eprintln("missing $name")
                     _ => std.sys.Stdio.eprintln("a picture can't be read")
                 }

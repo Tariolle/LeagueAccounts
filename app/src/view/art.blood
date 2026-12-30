@@ -80,7 +80,7 @@ pub const LOGIN_CREST: (u64, u64) = (328, 254)
 pub const BANNED: u64 = 100
 
 pub fn crest_name(tier: u64, size: (u64, u64)) -> str { "rank/${size.0}/$tier" }
-pub fn mini_name(tier: u64, mode: la.Mode) -> str { "mini/${if mode == .Tft { "tft" } else { "lol" }}/$tier" }
+pub fn mini_name(tier: u64) -> str { "mini/$tier" }
 pub fn picture_name(file: str, w: u64) -> str { "$file/$w" }
 
 /// The client's turning ring: one image, whose pixels change with the clock.
@@ -232,16 +232,13 @@ pub fn Art.load(mut a: Art, mut w: ui.Window, scale: f32) needs { la.Assets, ui.
         let name = std.text.ascii_lower_str(la.TIERS[tier])
         let crest = open("ranks/$name.png")?
         for size in [CARD_CREST, LIST_CREST] { a.put_fit(mut w, crest_name(tier, size), crest, size, scale)? }
-        for mode in [la.Mode.Lol, .Tft] {
-            let mini = mini_name(tier, mode)
-            let source = open(if mode == .Lol { "crests/$name.png" } else { "crests/$name-tft.png" })?
-            let sized = fit(source, px(30, scale), px(28, scale))?
-            a.put(mut w, mini, sized.pixels, sized.w, sized.h)
-            for i in 0..sized.pixels.len() {
-                if i % 4 != 3 { sized.pixels[i] = std.num.min(255, sized.pixels[i].to_u64() * 122 / 100).to_u8() }
-            }
-            a.put(mut w, "$mini/lit", sized.pixels, sized.w, sized.h)
+        let mini = mini_name(tier)
+        let sized = fit(open("crests/$name.png")?, px(30, scale), px(28, scale))?
+        a.put(mut w, mini, sized.pixels, sized.w, sized.h)
+        for i in 0..sized.pixels.len() {
+            if i % 4 != 3 { sized.pixels[i] = std.num.min(255, sized.pixels[i].to_u64() * 122 / 100).to_u8() }
         }
+        a.put(mut w, "$mini/lit", sized.pixels, sized.w, sized.h)
     }
 }
 
