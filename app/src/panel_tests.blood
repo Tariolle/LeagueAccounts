@@ -141,6 +141,31 @@ test "the panel lists the other accounts and signs in" {
     assert !s.panel_shown() && s.panel.face is .Idle
 }
 
+test "the panel leaves with a dialog that closed during its login" {
+    let s = panel_state()
+    let key = s.accounts[0].key()
+    s.panel_act(.Pick { key: key.clone() })
+    // The watch tells it once, and another client may already be in front.
+    s.panel.follow(true, .None)
+    assert s.panel_shown()
+    s.panel_end("", .None, false)
+    s.panel.tick(s.now + 3000)
+    assert s.panel.face is .Idle && !s.panel_shown()
+    // After a failure too, once it is closed.
+    let failed = panel_state()
+    failed.panel_act(.Pick { key: key.clone() })
+    failed.panel.follow(true, .None)
+    failed.panel_end("riot_unavailable", .None, false)
+    assert failed.panel_shown()
+    failed.panel_act(.Dismiss)
+    assert !failed.panel_shown()
+    // A dialog that is still open keeps it.
+    let open = panel_state()
+    open.panel_act(.Pick { key })
+    open.panel_end("login_cancelled", .None, false)
+    assert open.panel.face is .Idle && open.panel_shown()
+}
+
 test "a success leaves by itself, and refused or banned accounts aren't tried again" {
     let s = panel_state()
     let key = s.accounts[0].key()
