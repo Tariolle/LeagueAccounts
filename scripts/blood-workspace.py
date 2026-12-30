@@ -2,7 +2,7 @@
 
 Blood compiles a downloaded package's C files under stricter rules than those of a package
 of the same workspace, and refuses the interface package's own files on Windows. So the packages
-that app/package.lock names, downloaded and checked by `blood pkg update`, are laid beside the app
+that app/package.lock names, downloaded and checked by `blood pkg fetch`, are laid beside the app
 as members of one workspace. Their package descriptions are adapted, and app/patches/ui.patch
 makes the interface package redraw only the part of the window that changed: it draws everything
 again for each frame otherwise, which costs a lot of processor time without a graphics card. It also

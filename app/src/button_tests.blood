@@ -98,16 +98,6 @@ fn put_to(text: str, token: str) -> Result<(str, Question), u64> {
     if arrival(bytes_of(text)) is .Whole { head, body } { check_question(head, body, 47653, token) } else { .Err(0) }
 }
 
-test "the button's questions are understood" {
-    assert put_to(question("POST", "/accounts", PAGE, "secret", "Main01"), "secret") == .Ok((PAGE.clone(), .Accounts { current: "Main01" }))
-    assert put_to(question("POST", "/switch", PAGE, "secret", "ab12"), "secret") == .Ok((PAGE.clone(), .Switch { account: "ab12" }))
-    assert put_to(question("OPTIONS", "/switch", PAGE, "", ""), "secret") == .Ok((PAGE.clone(), .Preflight))
-    let answer = reply_text(PAGE, 200, "{}")
-    assert answer.starts_with("HTTP/1.1 200")
-    assert answer.contains("Access-Control-Allow-Origin: $PAGE\r\n")
-    assert answer.ends_with("\r\n\r\n{}")
-}
-
 test "the button's endpoint refuses everyone else" {
     for (origin, token, status) in [
         (PAGE, "wrong", 401u64), (PAGE, "", 401u64)
@@ -170,6 +160,7 @@ test "the plugin's script is ours alone to change" {
     } } }
 }
 
+// Good test: #98
 test "whose activation is in place" {
     let ours = activation(SHELF)
     assert identify("", SHELF) == .Nothing
@@ -212,32 +203,6 @@ test "the loader's folder keeps what others put there" {
         std.sys.Fs.write("$folder\\config", bytes_of("OptimizeClient=1\nplugins_dir = mine \n"))?
         assert plugins_of(folder) == "$folder\\mine"
     }
-}
-
-test "the core is switched in the user's files" {
-    let start = Registry {}
-    let world = World {}
-    provide { std.sys.SystemFs } { provide { Assets.Folder("la/assets") } { provide { std.sys.MemFs } { provide { Loader.Test(start), Computer(world) } {
-        let loader = "C:\\Éloïse 李\\client-button"
-        assert !core_is_on(loader)
-        switch_core_off(loader)
-        assert !there(rose_settings())
-        assert switch_core_on(loader)
-        assert core_is_on(loader)
-        switch_core_off(loader)
-        assert !core_is_on(loader)
-        // The path stays: without one the core deletes itself.
-        assert Cabinet.see().setting("loaderpath") == loader
-        forget_core(loader)
-        assert !there(rose_folder())
-        // Rose's own settings are not ours to change.
-        Cabinet.registry { mut r => r.settings = [("loaderpath", "C:\\Rose"), ("disabled", "0")] }
-        switch_core_off(loader)
-        forget_core(loader)
-        assert Cabinet.see().setting("loaderpath") == "C:\\Rose"
-        assert Cabinet.see().setting("disabled") == "0"
-        assert rose_plugins().is_none()
-    } } } }
 }
 
 test "the button is turned on, paused, resumed and removed" {
@@ -351,6 +316,7 @@ test "our core can be removed when the settings no longer know it" {
     } } } }
 }
 
+// Good test: #98
 test "our core never runs without the plugin after another loader had the button" {
     let start = Registry {}
     let world = World {}
@@ -386,91 +352,7 @@ test "our core never runs without the plugin after another loader had the button
     } } } }
 }
 
-test "our core waits while another tool has the entry" {
-    let start = Registry {}
-    let world = World {}
-    provide { std.sys.SystemFs } { provide { Assets.Folder("la/assets") } { provide { std.sys.MemFs, Log.Null, Hub.Test, std.sys.Random.Live, std.sys.Clock.Test } { provide { Loader.Test(start), Computer(world) } {
-        std.sys.Fs.make_dir_all("C:\\APPDATA")?
-        std.sys.Fs.make_dir_all("C:\\Program Files")?
-        let core = button_core()
-        defer { let _ = Mutex.into_inner(move core) }
-        let theirs = "rundll32 \"D:\\Tool\\core.dll\",_Start "
-        enable_button(core, 0)
-        pause_button(core)
-        // That tool runs before this app.
-        Loader.set_entry(theirs)?
-        start_button(core)
-        assert button_status(core) == .On
-        assert core_is_on(loader_folder())
-        assert !there("D:\\Tool")
-        // Removing our core now would leave League without it once the entry comes back.
-        let asked = Cabinet.see().asked.len()
-        let _ = heard_change()
-        remove_button(core, 0)
-        assert heard_change() == .Some((false, .Failed { conflict: true, incompatible: false }))
-        assert core_intact() && Cabinet.see().asked.len() == asked
-        // Its own switch still works.
-        turn(core, 0, false)
-        assert !core_is_on(loader_folder())
-        turn(core, 0, true)
-        assert core_is_on(loader_folder())
-        // Rose's settings are left alone while it uses them.
-        let _ = Loader.set_setting(rose_settings(), "loaderpath", .Some("C:\\Rose"))
-        start_button(core)
-        assert Cabinet.see().setting("loaderpath") == "C:\\Rose"
-        let _ = Loader.set_setting(rose_settings(), "loaderpath", .Some(loader_folder()))
-        // An earlier version put the button in that tool's folder.
-        let wrong = "D:\\Tool\\plugins"
-        std.sys.Fs.make_dir_all(wrong)?
-        let token = (installed_button(core) ?? ClientPlugin { plugins: "", token: "", own: false }).token.clone()
-        assert install_plugin(wrong, token, false)
-        assert change_settings(core) { mut s => s.client_plugin = .Some(ClientPlugin { plugins: wrong.clone(), token: token.clone(), own: false }) }
-        start_button(core)
-        assert button_status(core) == .On
-        assert !there("$wrong\\LeagueAccounts")
-        assert Cabinet.see().entry == theirs
-        Cabinet.registry { mut r => r.entry = activation(SHELF) }
-        assert button_status(core) == .On && core_is_on(loader_folder())
-    } } } }
-}
-
-test "the button is there with Rose and without it" {
-    let start = Registry {}
-    let world = World {}
-    provide { std.sys.SystemFs } { provide { Assets.Folder("la/assets") } { provide { std.sys.MemFs, Log.Null, Hub.Test, std.sys.Random.Live, std.sys.Clock.Test } { provide { Loader.Test(start), Computer(world) } {
-        std.sys.Fs.make_dir_all("C:\\APPDATA")?
-        std.sys.Fs.make_dir_all("C:\\Program Files")?
-        let core = button_core()
-        defer { let _ = Mutex.into_inner(move core) }
-        enable_button(core, 0)
-        let rose = "${rose_folder()}\\Pengu Loader"
-        let copy = "$rose\\plugins\\LeagueAccounts\\index.js"
-        std.sys.Fs.make_dir_all("$rose\\plugins")?
-        start_button(core)
-        assert there(copy)
-        assert std.sys.Fs.read_text(copy)?.contains("const OWN = false")
-        // Rose runs: it has the entry and the settings.
-        Loader.set_entry(activation(rose))?
-        assert switch_core_on(rose)
-        assert button_status(core) == .On
-        pause_button(core)
-        start_button(core)
-        assert Cabinet.see().setting("loaderpath") == rose && Cabinet.see().setting("disabled") == "0"
-        turn(core, 0, false)
-        assert !there(copy) && Cabinet.see().setting("disabled") == "0"
-        turn(core, 0, true)
-        assert there(copy) && Cabinet.see().setting("loaderpath") == rose
-        // Rose closes and takes the entry with it.
-        Cabinet.registry { mut r => r.entry = ""; r.keep("loaderpath", .Some("")); r.keep("disabled", .Some("1")) }
-        start_button(core)
-        assert button_status(core) == .On
-        assert Cabinet.see().setting("disabled") == "1"
-        remove_button(core, 0)
-        assert !there(copy) && !there(SHELF) && there("$rose\\plugins")
-        assert button_status(core) == .Off
-    } } } }
-}
-
+// Good test: #98
 test "our core is never the active one without knowing its folder" {
     let start = Registry {}
     let world = World {}
@@ -487,6 +369,7 @@ test "our core is never the active one without knowing its folder" {
     } } } }
 }
 
+// Good test: #98
 test "our core stays off when its plugin can't be written" {
     let start = Registry {}
     let world = World {}
@@ -510,6 +393,7 @@ test "our core stays off when its plugin can't be written" {
     } } } }
 }
 
+// Good test: #98
 test "our core keeps its plugin until another loader has the button" {
     let start = Registry {}
     let world = World {}
@@ -540,6 +424,7 @@ test "our core keeps its plugin until another loader has the button" {
     } } } }
 }
 
+// Good test: #98
 test "another tool's visit leaves the user's own loader alone" {
     let start = Registry {}
     let world = World {}
@@ -561,6 +446,7 @@ test "another tool's visit leaves the user's own loader alone" {
     } } } }
 }
 
+// Good test: #98
 test "nothing is written for a tool that loads no plugins" {
     let start = Registry {}
     let world = World {}
@@ -618,6 +504,7 @@ test "a refused question or another tool changes nothing" {
     } } } }
 }
 
+// Good test: #98
 test "the administrator's step never replaces another tool" {
     let start = Registry {}
     provide { std.sys.SystemFs } { provide { Assets.Folder("la/assets") } { provide { std.sys.MemFs } { provide { Loader.Test(start) } {

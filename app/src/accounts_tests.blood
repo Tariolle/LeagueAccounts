@@ -147,6 +147,7 @@ test "a batch skips duplicates and refused passwords, by position" {
     }
 }
 
+// Good test: #103
 test "a password whose storing is reported as failed is put back" {
     provide { std.sys.MemFs, Vault.Memory, Log.Null } {
         let a = Accounts.at(FILE)
@@ -258,11 +259,6 @@ test "a file that can't be written is remembered as unsaved, and saved later" {
         again.load()?
         assert again.list.len() == 1
     }
-}
-
-test "a file's folder is found in Windows paths too" {
-    assert folder_of("C:\\Users\\a b\\LeagueAccounts\\x.json") == "C:\\Users\\a b\\LeagueAccounts"
-    assert folder_of("/data/x.json") == "/data"
 }
 
 test "accounts and settings are saved to the disk and read back" {

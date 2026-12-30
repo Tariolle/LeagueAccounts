@@ -32,8 +32,18 @@ $env:APPDATA = Join-Path $data 'Roaming'; $env:LOCALAPPDATA = Join-Path $data 'L
 $app = Start-Process -FilePath $Exe -PassThru
 $env:APPDATA, $env:LOCALAPPDATA = $saved
 $null = $app.Handle
+function Wait-Window([Diagnostics.Process] $proc, [int] $maxSeconds) {
+    $deadline = [DateTime]::UtcNow.AddSeconds($maxSeconds)
+    while ([DateTime]::UtcNow -lt $deadline -and -not $proc.HasExited) {
+        $proc.Refresh()
+        if ($proc.MainWindowHandle -ne [IntPtr]::Zero) { return }
+        Start-Sleep -Milliseconds 150
+    }
+    throw "No window appeared for process $($proc.Id) within $maxSeconds seconds."
+}
 try {
-    Start-Sleep -Seconds $WaitSeconds
+    Wait-Window $app $WaitSeconds
+    Start-Sleep -Milliseconds 1500
     Add-Type -Namespace Win -Name Mouse -MemberDefinition @'
 [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
 [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint x, uint y, uint data, System.UIntPtr extra);
@@ -45,7 +55,8 @@ try {
         $standIn = Join-Path $data 'LeagueClientUx.exe'
         Copy-Item "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" $standIn
         $client = Start-Process $standIn -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', "$PSScriptRoot\quit-dialog.ps1", '-Seconds', '90' -PassThru
-        Start-Sleep -Seconds 6
+        Wait-Window $client 6
+        Start-Sleep -Milliseconds 1000
         & $click 600 60
         # The panel first gives the button inside the client 40 seconds to load.
         Start-Sleep -Seconds 45

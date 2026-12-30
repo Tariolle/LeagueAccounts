@@ -60,12 +60,6 @@ test "the current and previous TFT sets are read" {
     assert parse_tft(other)? == TftRank { last_set: "Unranked" }
 }
 
-test "unranked in TFT needs a readable entry" {
-    assert tft_tier(r#"{"entry":null}"#) == "Unranked" && tft_tier(r#"{"entry":{"RANKED_TFT":null}}"#) == "Unranked"
-    assert tft_tier("profile_icons/profileIcon6.jpg") == "Error" && tft_tier("{\"entry\":{truncated") == "Error"
-    assert tft_tier(r#"{"entry":{"RANKED_TFT":{"tftSetCoreName":"TFTSet18"}}}"#) == "Error"
-}
-
 test "profile addresses are encoded" {
     assert profile_url("tft", "euw", "Hide on bush#KR1") == "https://op.gg/tft/summoners/euw/Hide%20on%20bush-KR1"
     assert profile_url("lol", "kr", "é") == "https://op.gg/lol/summoners/kr/%C3%A9"

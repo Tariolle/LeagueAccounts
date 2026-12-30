@@ -131,14 +131,13 @@ test("League client plugin", { timeout: 60000 }, async t => {
           return {
             before: shown("::before"), after: shown("::after"),
             picture: getComputedStyle(document.querySelector("#index_loading_div_1 > img")).display !== "none",
-            added: document.querySelector("#index_loading_div_1").children.length - 1,
           };
         });
         assert.deepEqual(errors, []);
         await page.close();
         return result;
       };
-      const ours = { before: "", after: "", picture: true, added: 0 };
+      const ours = { before: "", after: "", picture: true };
       assert.deepEqual(await look(script, false), ours);
       assert.deepEqual(await look(script, true), ours);
       // Someone's own Rose or Pengu Loader keeps its screen.

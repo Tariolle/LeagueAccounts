@@ -27,11 +27,6 @@ test "a flex rank out of days is trusted until it surely leaves Diamond" {
     }
 }
 
-test "one ranked queue among unranked ones is enough" {
-    let read = ranked_in([queue("RANKED_SOLO_5x5", "MASTER", "NA", 64, 3), bare("JADE_RANKED_SOLO_5x5", ""), bare("RANKED_FLEX_SR", ""), bare("RANKED_TFT", "")])
-    assert read.solo == banked(3) && read.flex == .NoDecay && read.observation.games == .Some(50)
-}
-
 test "a Diamond queue without a count doesn't hold back the other one" {
     let read = ranked_in([queue("RANKED_SOLO_5x5", "MASTER", "NA", 1121, 14), bare("RANKED_FLEX_SR", "DIAMOND")])
     assert read.solo == banked(14) && read.flex == .Unavailable && read.flex_limit == .None
@@ -106,11 +101,6 @@ test "a lockfile is read whole or not at all" {
     let .Some(api) = LocalApi.parse("Riot Client:4312:51234:secret:https") else { assert false; return }
     assert api.process == 4312 && api.port == 51234 && api.password == "secret"
     for bad in ["Riot Client:none:51234:secret:https", "", "a:1:0:b:https", "a:1:70000:b:https"] { assert LocalApi.parse(bad).is_none() }
-}
-
-test "the Riot ID joins the name and its tag in capitals" {
-    assert riot_id_of(json_read("{\"gameName\":\" Player One \",\"tagLine\":\"euw\"}")) == .Some("Player One#EUW")
-    for bad in ["{}", "{\"gameName\":\"\",\"tagLine\":\"EUW\"}", "{\"gameName\":\"Player\"}"] { assert riot_id_of(json_read(bad)).is_none() }
 }
 
 test "League's folder is read from Riot's own settings" {

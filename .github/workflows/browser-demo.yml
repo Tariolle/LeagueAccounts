@@ -21,18 +21,30 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ${{ runner.temp }}/browser-demo-tools
+            ~/.cache/blood
+          key: browser-demo-blood-0.0.25-wasi-35.0-${{ hashFiles('app/package.lock') }}
+          restore-keys: |
+            browser-demo-blood-0.0.25-wasi-35.0-
       - name: Install pinned Blood and WASM toolchain
         shell: bash
         run: |
           set -euo pipefail
           tools="$RUNNER_TEMP/browser-demo-tools"
-          mkdir -p "$tools/blood" "$tools/wasi"
-          curl --fail --location --retry 3 https://github.com/anomalyco/blood/releases/download/v0.0.24/blood-0.0.24-linux-x86_64.tar.gz -o "$tools/blood.tar.gz"
-          echo "e17a873659d8efbc8b772a50fdfda5d4caa34918f03d69b7bbc519028aceda94  $tools/blood.tar.gz" | sha256sum --check -
-          tar -xzf "$tools/blood.tar.gz" -C "$tools/blood"
-          curl --fail --location --retry 3 https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-35/wasi-sdk-35.0-x86_64-linux.tar.gz -o "$tools/wasi.tar.gz"
-          echo "92848e3c1e3ba924d88489232ab916af7e7ff143ae9dd5f0e437ee0ba4e88d72  $tools/wasi.tar.gz" | sha256sum --check -
-          tar -xzf "$tools/wasi.tar.gz" --strip-components=1 -C "$tools/wasi"
+          if [ ! -x "$tools/blood/blood" ] || [ ! -x "$tools/wasi/bin/clang" ]; then
+            mkdir -p "$tools/blood" "$tools/wasi"
+            curl --fail --location --retry 3 https://github.com/anomalyco/blood/releases/download/v0.0.25/blood-0.0.25-linux-x86_64.tar.gz -o "$tools/blood.tar.gz"
+            echo "0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84  $tools/blood.tar.gz" | sha256sum --check -
+            tar -xzf "$tools/blood.tar.gz" -C "$tools/blood"
+            rm -f "$tools/blood.tar.gz"
+            curl --fail --location --retry 3 https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-35/wasi-sdk-35.0-x86_64-linux.tar.gz -o "$tools/wasi.tar.gz"
+            echo "92848e3c1e3ba924d88489232ab916af7e7ff143ae9dd5f0e437ee0ba4e88d72  $tools/wasi.tar.gz" | sha256sum --check -
+            tar -xzf "$tools/wasi.tar.gz" --strip-components=1 -C "$tools/wasi"
+            rm -f "$tools/wasi.tar.gz"
+          fi
           "$tools/blood/blood" --version
           "$tools/wasi/bin/clang" --version
           "$tools/wasi/bin/wasm-ld" --version

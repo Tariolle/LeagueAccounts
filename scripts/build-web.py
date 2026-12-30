@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parent.parent
 APP = ROOT / "app"
 WEB = ROOT / "web"
 OUT = ROOT / "target" / "web-demo"
-UI_WEB_COMMIT = "41b020de0f8213cccfbd1d538d937ca0eb4b9c1a"  # Blood v0.0.24, matching app/package.lock
+UI_WEB_COMMIT = "427981f4d5a53da52eaa1f70b75170bd23c2de46"  # Blood v0.0.25, matching app/package.lock
 UI_WEB_CACHE = Path(tempfile.gettempdir()) / f"blood-ui-web-{UI_WEB_COMMIT}"
 
 UI_WEB_FILES = [
@@ -215,6 +215,19 @@ def build_lock(path: Path):
                 fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
 
 
+def publish_cache(staged: Path, target: Path) -> None:
+    """A Windows handle can briefly block a rename even under our build lock."""
+    for delay in (0.02, 0.05, 0.1, 0.2, 0.4):
+        try:
+            staged.rename(target)
+            return
+        except OSError as exc:
+            if getattr(exc, "winerror", None) not in (5, 32, 33):
+                raise
+            time.sleep(delay)
+    staged.rename(target)
+
+
 def ensure_ui_web() -> Path:
     """Fetch the pinned package once. Never remove a complete published cache."""
     with build_lock(UI_WEB_CACHE.with_name(UI_WEB_CACHE.name + ".lock")):
@@ -235,7 +248,7 @@ def ensure_ui_web() -> Path:
                 raise RuntimeError("Incomplete pkg/ui/web download")
             if UI_WEB_CACHE.exists():
                 shutil.rmtree(UI_WEB_CACHE)
-            tmp_dir.rename(UI_WEB_CACHE)
+            publish_cache(tmp_dir, UI_WEB_CACHE)
     return UI_WEB_CACHE
 
 

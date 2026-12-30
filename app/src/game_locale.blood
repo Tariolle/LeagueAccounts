@@ -84,21 +84,15 @@ fn sample_settings() -> str {
     "locale_data:\n    available_locales:\n    - \"zh_MY\"\n    - \"zh_TW\"\n    default_locale: \"zh_TW\"\nsettings:\n    create_shortcut: false\n    locale: \"zh_TW\"\n    shortcut_name: \"League of Legends.lnk\"\n"
 }
 
-test "the game's language is set and allowed, and nothing else changes" {
+test "game locale settings are updated cleanly or left alone" {
     assert locale_line(lines_of(sample_settings())) == .Some((7, "zh_TW"))
     let expected = sample_settings().replace("    - \"zh_MY\"", "    - \"zh_CN\"\n    - \"zh_MY\"").replace("    locale: \"zh_TW\"", "    locale: \"zh_CN\"")
     assert with_locale(sample_settings(), "zh_CN") == .Some(expected)
     assert with_locale(sample_settings(), "zh_MY") == .Some(sample_settings().replace("    locale: \"zh_TW\"", "    locale: \"zh_MY\""))
     let last = sample_settings().replace("    - \"zh_TW\"\n", "")
     assert with_locale(last, "zh_TW") == .Some(sample_settings())
-}
-
-test "an empty language and Windows line endings are written cleanly" {
     let empty = sample_settings().replace("    locale: \"zh_TW\"", "    locale: \"\"").replace("\n", "\r\n")
     assert with_locale(empty, "zh_MY") == .Some(sample_settings().replace("    locale: \"zh_TW\"", "    locale: \"zh_MY\"").replace("\n", "\r\n"))
-}
-
-test "a settings file of another shape, or an unknown language, is left alone" {
     assert with_locale("settings:\n    locale: \"zh_TW\"\n", "zh_CN").is_none()
     assert with_locale("locale_data:\n    default_locale: \"zh_TW\"\n", "zh_CN").is_none()
     for bad in ["xx_YY", "zh_MY\"\n  injected: true", "en_US\n", "\nen_US", "en_US\t"] { assert with_locale(sample_settings(), bad).is_none() }

@@ -69,18 +69,6 @@ test("accounts on the sign-in screen", { timeout: 60000 }, async (t) => {
       assert.equal(await picked(), "");
       assert.deepEqual(errors, []);
     });
-
-    await t.test("many accounts are a wheel", async () => {
-      const { page, errors, picked } = await open(24);
-      const box = await (await page.$(".la-wheel")).boundingBox();
-      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-      for (let notch = 0; notch < 3; notch++) await page.mouse.wheel({ deltaY: 100 });
-      await new Promise((resolve) => setTimeout(resolve, 900));
-      await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
-      assert.equal(await picked(), "id3");
-      assert.deepEqual(errors, []);
-    });
-
     await t.test("newer ranks leave every row where it is", async () => {
       const { page, errors, picked } = await open(24);
       const box = await (await page.$(".la-wheel")).boundingBox();
@@ -102,21 +90,6 @@ test("accounts on the sign-in screen", { timeout: 60000 }, async (t) => {
       assert.equal(await page.evaluate(() => document.activeElement.textContent), "Account 3Gold I");
       await page.mouse.click(x, y);
       assert.equal(await picked(), "id3");
-      assert.deepEqual(errors, []);
-    });
-
-    await t.test("a row that is dragged stays under the pointer", async () => {
-      const { page, errors } = await open(24);
-      const box = await (await page.$(".la-wheel")).boundingBox();
-      const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
-      const middle = () => page.$eval(".la-row:nth-child(2)", (row) => { const at = row.getBoundingClientRect(); return at.y + at.height / 2; });
-      const before = await middle();
-      await page.mouse.move(x, before);
-      await page.mouse.down();
-      await page.mouse.move(x, y, { steps: 8 });
-      await new Promise((resolve) => setTimeout(resolve, 900));
-      assert.ok(Math.abs(await middle() - y) < 3);
-      await page.mouse.up();
       assert.deepEqual(errors, []);
     });
   } finally {

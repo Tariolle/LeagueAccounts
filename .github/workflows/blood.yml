@@ -1,6 +1,6 @@
 name: Blood
 
-# Tests and builds the app on Windows, then opens it with made-up accounts.
+# Builds and tests the app on Windows in parallel, then opens it with made-up accounts.
 on:
   pull_request:
   push:
@@ -14,39 +14,98 @@ concurrency:
   group: blood-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  BLOOD_VERSION: v0.0.25
+
 jobs:
-  # `check` is a required status, so it always reports.
-  check:
+  build:
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ${{ runner.temp }}/blood/${{ env.BLOOD_VERSION }}
+            ~/AppData/Local/blood/cache
+          key: blood-win-${{ env.BLOOD_VERSION }}-${{ hashFiles('app/package.lock') }}
+          restore-keys: |
+            blood-win-${{ env.BLOOD_VERSION }}-
       - name: Install Blood
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: ./scripts/install-blood.ps1
-      - name: Build and test
+        run: ./scripts/install-blood.ps1 -Version ${{ env.BLOOD_VERSION }}
+      - name: Build
         shell: pwsh
-        run: ./scripts/build.ps1 -Test
-      # The scripts that run inside Riot's own clients.
+        run: ./scripts/build.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LeagueAccounts-blood
+          path: LeagueAccounts.exe
+
+  tests:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ${{ runner.temp }}/blood/${{ env.BLOOD_VERSION }}
+            ~/AppData/Local/blood/cache
+          key: blood-win-${{ env.BLOOD_VERSION }}-${{ hashFiles('app/package.lock') }}
+          restore-keys: |
+            blood-win-${{ env.BLOOD_VERSION }}-
+      - name: Install Blood
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/install-blood.ps1 -Version ${{ env.BLOOD_VERSION }}
+      - name: Test
+        shell: pwsh
+        run: ./scripts/build.ps1 -TestOnly
+
+  # The scripts that run inside Riot's own clients.
+  scripts:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/cache@v4
+        with:
+          path: ~/AppData/Local/npm-cache
+          key: npm-win-${{ hashFiles('package-lock.json') }}
+          restore-keys: npm-win-
       - name: Test the clients' scripts
         shell: pwsh
         run: |
-          npm ci
+          npm ci --prefer-offline
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           npm test | Tee-Object -Variable lines
           if ($LASTEXITCODE) {
             $why = ($lines | Select-String '^\s*(not ok|error:|expected:|actual:|\+ |- )' | Select-Object -First 25) -join '%0A'
             "::error title=scripts::$why"
             exit 1
           }
-      - uses: actions/upload-artifact@v4
-        with:
-          name: LeagueAccounts-blood
-          path: LeagueAccounts.exe
+
+  # `check` is a required status, so it always reports once build and all tests finish.
+  check:
+    if: always()
+    needs: [build, tests, scripts]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify required checks
+        shell: bash
+        run: |
+          if [ "${{ needs.build.result }}" != "success" ] || [ "${{ needs.tests.result }}" != "success" ] || [ "${{ needs.scripts.result }}" != "success" ]; then
+            echo "build=${{ needs.build.result }} tests=${{ needs.tests.result }} scripts=${{ needs.scripts.result }}"
+            exit 1
+          fi
 
   open:
-    needs: check
+    needs: build
     runs-on: windows-latest
     strategy:
       fail-fast: false
