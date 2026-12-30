@@ -6,7 +6,7 @@ name: Release
 # nothing reaches users before that.
 #
 # Plain versions only: a pre-release tag such as v3.1.0-beta would publish as
-# the latest release, and apps compare it as equal to v3.1.0.
+# the latest release (and older v3 clients did not parse pre-release precedence).
 on:
   push:
     tags: ["v[0-9]+.[0-9]+.[0-9]+"]

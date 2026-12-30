@@ -24,6 +24,15 @@ pub fn region_display(server: str) -> str {
     server.clone()
 }
 
+/// The name and the tag of a Riot ID.
+pub fn split_riot_id(name: str) -> (str, str) {
+    if (try std.text.rfind(name, "#")).ok() is .Some(at) {
+        (name[..at].trim(), name[at + 1..].trim())
+    } else {
+        (name.trim(), "")
+    }
+}
+
 /// The fields of one imported line.
 @derive(Eq)
 pub struct ImportLine {
@@ -75,14 +84,9 @@ pub struct RankKey { tier: u64, division: u64, lp: i64 }
 
 pub fn rank_sort_key(tier: str, division: str, lp: str) -> RankKey {
     let tier_at = TIERS.len()
-    for i in 0..TIERS.len() { if std.text.eq_ignore_ascii_case(TIERS[i], tier) { tier_at = i; break } }
-    let division_at: u64 = match std.text.ascii_upper_str(division.trim()) {
-        "I" | "1" => 0
-        "II" | "2" => 1
-        "III" | "3" => 2
-        "IV" | "4" => 3
-        _ => 9
-    }
+    let trimmed = tier.trim()
+    for i in 0..TIERS.len() { if std.text.eq_ignore_ascii_case(TIERS[i], trimmed) { tier_at = i; break } }
+    let division_at = if division_of(division) is .Some(d) { d - 1 } else { 9 }
     RankKey { tier: tier_at, division: division_at, lp: -(std.num.parse_i64(lp.trim()) ?? 0) }
 }
 

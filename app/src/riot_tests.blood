@@ -2,10 +2,10 @@ namespace la
 
 fn queue(kind: str, tier: str, division: str, lp: u64, days: i64) -> str { "{\"queueType\":\"$kind\",\"tier\":\"$tier\",\"division\":\"$division\",\"leaguePoints\":$lp,\"wins\":30,\"losses\":20,\"warnings\":{\"daysUntilDecay\":$days}}" }
 fn bare(kind: str, tier: str) -> str { "{\"queueType\":\"$kind\",\"tier\":\"$tier\",\"division\":\"NA\",\"warnings\":null}" }
-fn decay_in(queues: [str], at: u64) -> Option<DecayReading> { decay_of(json_read("{\"queues\":[${joined(queues, ",")}]}"), at) }
+fn decay_in(queues: Vec<str>, at: u64) -> Option<DecayReading> { decay_of(json_read("{\"queues\":[${std.text.join(queues, ",")}]}"), at) }
 fn banked(days: u32) -> QueueDecay { .Banked { days } }
 
-fn ranked_in(queues: [str]) -> DecayRead {
+fn ranked_in(queues: Vec<str>) -> DecayRead {
     if decay_in(queues, 1000) is .Some(.Ranked { read }) { return read }
     assert false
     DecayRead { observation: DecayObservation { read_at: 0 }, solo: .NoDecay, flex: .NoDecay, flex_limit: .None }
@@ -64,7 +64,7 @@ test "only a finished session is handed to the game" {
 }
 
 fn restricted(kind: str, scope: str, until: u64) -> str { "{\"type\":\"$kind\",\"scope\":\"$scope\",\"dat\":{\"expirationMillis\":$until}}" }
-fn ban_in(list: [str]) -> Option<Ban> { league_ban(json_read("{\"ban\":{\"restrictions\":[${joined(list, ",")}]}}"), 1000) }
+fn ban_in(list: Vec<str>) -> Option<Ban> { league_ban(json_read("{\"ban\":{\"restrictions\":[${std.text.join(list, ",")}]}}"), 1000) }
 
 test "only current suspensions from League count as bans" {
     assert ban_in([restricted("TEXT_CHAT_RESTRICTION", "lol", 9000), restricted("REPUTATION_LIMIT", "lol", 0), restricted("TIME_BAN", "lol", 5000)]) == .Some(Ban { until: .Some(5000) })
@@ -79,7 +79,7 @@ test "only current suspensions from League count as bans" {
 fn plays_on(platforms: [str]) -> std.json.Value {
     let entries: Vec<str> = []
     for p in platforms { entries.push("{\"cpid\":\"$p\",\"active\":true}") }
-    json_read("{\"lol\":${entries[0]},\"lol_region\":[${joined(entries, ",")}]}")
+    json_read("{\"lol\":${entries[0]},\"lol_region\":[${std.text.join(entries, ",")}]}")
 }
 
 test "Riot's region follows the account's own" {

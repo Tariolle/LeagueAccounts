@@ -65,16 +65,14 @@ fn countdown_sec(s: la.view.State) -> u64 {
     if at > s.now { (at - s.now + 999) / 1000 } else { 0 }
 }
 
-fn login_in_progress(s: la.view.State) -> bool {
-    if s.login is .Some(l) { l.ending.is_none() } else { false }
-}
-
-fn sync_fontset_rev(mut h: Handle) {
+fn sync_fontset_rev(mut h: Handle) -> bool {
     let want_odd: u64 = if h.model.state.words.lang.chinese() { 1u64 } else { 0u64 }
     if (h.surface.shell.fontset_rev & 1u64) != want_odd {
         h.surface.shell.fontset_rev = h.surface.shell.fontset_rev + 1u64
         h.surface.win.invalidate()
+        return true
     }
+    false
 }
 
 fn start_refresh(mut m: DemoModel, keys: [la.AccountKey], full: bool) {
@@ -266,7 +264,7 @@ fn run_work(mut m: DemoModel, move work: la.view.Work) {
             .Minimize | .Close => m.state.toast(.Info, "Browser demo", "Window controls are simulated here.")
         }
         // The demo has no League client, so the panel that joins its quit window never shows.
-        .HideWindow | .SavePrefs | .RetryLoad | .ShowApp | .PanelLogin { .. } => {}
+        .SavePrefs | .RetryLoad | .ShowApp | .PanelLogin { .. } => {}
         .Refresh { .. } => {
             let keys: Vec<la.AccountKey> = []
             for a in m.state.accounts { keys.push(a.key()) }
@@ -409,9 +407,6 @@ fn run_work(mut m: DemoModel, move work: la.view.Work) {
         .SaveLanguage { lang } => {
             m.state.settings.ui_language = lang.code()
             m.state.words = load_words(lang)
-            if !m.state.dialogs.is_empty() && m.state.dialogs[m.state.dialogs.len() - 1] is .Welcome {
-                let _ = try m.state.dialogs.remove(m.state.dialogs.len() - 1)
-            }
         }
         .Import | .Export => {
             m.state.toast(.Info, "Browser demo", "File import/export is available in the Windows app.")
@@ -486,7 +481,7 @@ fn compute_wakeup_ms(m: DemoModel) -> u32 {
     let now = s.now
     // Continuous animations (ring spinner, departing cards).
     let animating = !s.still
-        && (s.refreshing || !s.pending.is_empty() || login_in_progress(s) || s.opening() || !s.departing.is_empty())
+        && (s.refreshing || !s.pending.is_empty() || s.login_runs() || s.opening() || !s.departing.is_empty())
     if animating { return 1u32 }
 
     let best: u64 = 0u64
@@ -561,7 +556,7 @@ pub fn masked_field_id(handle: u64) -> u64 {
     if !s.dialogs.is_empty() {
         let top = s.dialogs.len() - 1
         if s.dialogs[top] is .Edit { .. } {
-            let id = path_id(["over", "dialog-$top", "middle", "box", "frame-place", "frame", "inside", "body", "content", "password", "edge", "box", "text-box", "text"])
+            let id = path_id(["over", "dialog-$top", "middle", "box", "frame-place", "frame", "panel", "edge", "fill", "inside", "body", "content", "password", "edge", "box", "text-box", "text"])
             if field_exists(h.surface, id) { return id.bits }
         }
     }
@@ -615,17 +610,14 @@ pub fn step_surface(
     h.model.state.now = BASE_NOW + now_ns / 1_000_000u64
     if kind == 2u32 && a > 0 { h.model.state.width = a.to_f32() / 16.0 }
     let changed = advance_all(mut h.model)
-    let animating = !h.model.state.still && login_in_progress(h.model.state)
+    let animating = !h.model.state.still && h.model.state.login_runs()
     if changed || ((kind == 0u32 || kind == 1u32) && animating) {
         h.surface.win.invalidate()
     }
-    sync_fontset_rev(mut h)
+    let _ = sync_fontset_rev(mut h)
     let hdr = h.surface.step_with(mut h.model, now_ns, kind, mods, a, b, draw_demo, on_demo)
     // Language may have changed inside `on_demo`; if so, bump `fontset_rev` and redraw immediately.
-    let want_odd: u64 = if h.model.state.words.lang.chinese() { 1u64 } else { 0u64 }
-    if (h.surface.shell.fontset_rev & 1u64) != want_odd {
-        h.surface.shell.fontset_rev = h.surface.shell.fontset_rev + 1u64
-        h.surface.win.invalidate()
+    if sync_fontset_rev(mut h) {
         let hdr2 = h.surface.step_with(mut h.model, now_ns, 0u32, 0u32, 0, 0, draw_demo, on_demo)
         return ui.web.write_header(hdr2, mut header)
     }

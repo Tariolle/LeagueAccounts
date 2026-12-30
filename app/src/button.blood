@@ -34,11 +34,9 @@ fn own_loader(core: Mutex<Core>) -> Option<str> needs { Pc } {
 /// The open client has its own button.
 pub fn button_alive(core: Mutex<Core>, now: u64) -> bool { core.with { mut c => c.button_seen > 0 && now < c.button_seen + BUTTON_ALIVE_MS } }
 
-/// The button can only sign in through the Riot Client.
-pub fn switching_enabled(core: Mutex<Core>) -> bool { core.with { mut c => c.settings.switch_on_quit && c.settings.login_method == .Riot } }
-
-/// The button is to be loaded into the client. With nothing for it to offer, it isn't.
-pub fn button_wanted(core: Mutex<Core>) -> bool { switching_enabled(core) && core.with { mut c => c.settings.client_button } }
+/// The button is to be loaded into the client. It can only sign in through the Riot Client, and
+/// with nothing for it to offer it isn't.
+pub fn button_wanted(core: Mutex<Core>) -> bool { core.with { mut c => c.settings.switch_on_quit && c.settings.login_method == .Riot && c.settings.client_button } }
 
 /// Whether the loader of `plugins` gives the client our button. Rose gets a copy of our core's.
 fn loads_button(p: ClientPlugin, plugins: str) -> bool needs { Pc, std.sys.Fs } {
@@ -133,7 +131,7 @@ fn refresh_plugin(p: ClientPlugin) -> bool needs { Loader, Pc, Assets, std.sys.F
 }
 
 /// At the app's start: the script follows its version, and the core works again.
-pub fn start_button(core: Mutex<Core>) needs { Hub, Loader, Pc, Assets, Log, std.sys.Fs, std.sys.Clock } {
+pub fn start_button(core: Mutex<Core>) needs { Loader, Pc, Assets, Log, std.sys.Fs, std.sys.Clock } {
     let wanted = button_wanted(core)
     let reclaimed = reclaim_core(core, wanted)
     let ready = false
@@ -337,9 +335,9 @@ fn chosen_words(core: Mutex<Core>, system: Lang) -> Words needs { Assets } {
 
 fn refusal(why: str) -> str { "{\"error\":\"$why\"}" }
 
-fn button_reply(core: Mutex<Core>, token: str, question: Question) -> (u64, str) needs { Hub, Pc, Http, Assets, la.win.User, la.win.Mem, std.sys.Fs } {
+fn button_reply(core: Mutex<Core>, token: str, question: Question) -> (u64, str) needs { Hub, Pc, Http, Assets, la.win.User, la.win.Mem, std.sys.Fs, std.sys.Clock } {
     if !button_wanted(core) { return (403, refusal("off")) }
-    let accounts = core.with { mut c => c.accounts.list.clone() }
+    let (accounts, settings) = core.with { mut c => (c.accounts.list.clone(), c.settings.clone()) }
     match question {
         .Preflight => (204, "")
         .Accounts { current } => {
@@ -351,8 +349,9 @@ fn button_reply(core: Mutex<Core>, token: str, question: Question) -> (u64, str)
                 if Hub.login_running() { return (409, refusal("busy")) }
                 // Picking an account closes the client, which must not end a match.
                 if committed_to_match() { return (409, refusal("inMatch")) }
+                let confirm = settings.launch_game && settings.login_method == .Riot && a.ban is .Some(b) && b.active(now_ms())
                 Hub.tell(.SwitchTo { key: a.key() })
-                return (200, "{}")
+                return (200, if confirm { "{\"confirm\":true}" } else { "{}" })
             }
             (404, refusal("failed"))
         }

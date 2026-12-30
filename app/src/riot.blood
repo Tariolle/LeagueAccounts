@@ -46,29 +46,27 @@ fn split_path(path: str) -> (str, str) {
 
 fn parent_of(path: str) -> str { let p = path.replace("/", "\\"); let at = (try p.rfind("\\")).ok() ?? 0; p[..at].clone() }
 
-fn file_there(path: str) -> bool needs { std.sys.Fs } { (try std.sys.Fs.exists(path)).ok() ?? false }
-
 /// Where `RiotClientServices.exe` is, from Riot's own list of installations.
 pub fn riot_client_path() -> Option<str> needs { Pc, std.sys.Fs } {
     let list = (try std.sys.Fs.read_text("${Pc.folder("ProgramData")}\\Riot Games\\RiotClientInstalls.json")).ok() ?? ""
     let known = json_read(list)
     let path = json_text(known, ["rc_default"])
     if path.is_empty() { path = json_text(known, ["rc_live"]) }
-    if !path.is_empty() && file_there(path) { return .Some(path) }
+    if !path.is_empty() && there(path) { return .Some(path) }
     let usual = "C:\\Riot Games\\Riot Client\\RiotClientServices.exe"
-    if file_there(usual) { .Some(usual) } else { .None }
+    if there(usual) { .Some(usual) } else { .None }
 }
 
 /// Whether Riot's own data says the game is installed.
 pub fn game_installed(game: Game) -> bool needs { Pc, std.sys.Fs } {
-    file_there("${Pc.folder("ProgramData")}\\Riot Games\\Metadata\\${game.product()}.live")
+    there("${Pc.folder("ProgramData")}\\Riot Games\\Metadata\\${game.product()}.live")
 }
 
 /// Where the League client is installed.
 pub fn league_folder() -> Option<str> needs { Pc, std.sys.Fs } {
     let text = (try std.sys.Fs.read_text(product_settings_path("league_of_legends"))).ok()?
     let folder = install_path(text)?
-    if file_there(folder) { .Some(folder) } else { .None }
+    if there(folder) { .Some(folder) } else { .None }
 }
 
 fn install_path(settings: str) -> Option<str> {
@@ -370,11 +368,15 @@ fn started_by_riot(programs: [la.win.Running], program: la.win.Running) -> bool 
     let parent = program.parent
     // The numbers of programs that ended are used again, so this could go around in circles.
     for _ in 0..16 {
-        let next: Option<la.win.Running> = .None
-        for p in programs { if p.process == parent { next = .Some(p.clone()) } }
-        let .Some(p) = next else { return false }
-        if p.name == "riotclientservices.exe" { return true }
-        parent = p.parent
+        let found = false
+        for p in programs {
+            if p.process != parent { continue }
+            if p.name == "riotclientservices.exe" { return true }
+            parent = p.parent
+            found = true
+            break
+        }
+        if !found { return false }
     }
     false
 }

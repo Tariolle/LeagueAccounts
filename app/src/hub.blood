@@ -5,8 +5,6 @@ namespace la
 pub enum Job {
     Load
     Refresh { mode: RefreshMode }
-    /// A few accounts, after adding or renaming them.
-    RefreshSome { keys: Vec<AccountKey> }
     Add { account: Account }
     AddMany { text: str, server: str, locale: str }
     Edit { key: AccountKey, changes: AccountChanges }
@@ -35,7 +33,7 @@ pub enum Job {
 }
 
 pub enum News {
-    Accounts { list: Vec<Account>, failed: bool, first: bool }
+    Accounts { list: Vec<Account>, failed: bool }
     Changed { account: Account }
     Pending { keys: Vec<AccountKey> }
     RefreshStarted { total: u64 }

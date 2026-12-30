@@ -39,7 +39,7 @@ pub fn watch_riot(core: Mutex<Core>, system: Lang) needs { Hub, Pc, Http, Renewa
     let (leave, missing): (bool, u64) = (false, 0)
     while Hub.rest(RIOT_LOOK_MS) {
         if !quick_enabled(core) || Hub.login_running() { continue }
-        match provide { Attempt.Between(core) } { riot_waits() } {
+        match riot_waits() {
             .No => { leave = false; missing = 0 }
             .Closed => { missing += 1; if missing >= LEFT_LOOKS { leave = false } }
             .Unsure => { missing = 0 }
@@ -60,7 +60,7 @@ enum Waits {
 
 /// Whether a Riot Client on screen waits for a login. One that starts with Windows, out of sight,
 /// is left alone: replacing it would open its window. So is one with a game, which would end too.
-fn riot_waits() -> Waits needs { Attempt, Pc, Http, std.sys.Fs } {
+fn riot_waits() -> Waits needs { Pc, Http, std.sys.Fs } {
     let windows = riot_windows()
     if windows.is_empty() { return if service_runs() { .Closed } else { .No } }
     if Pc.shown(windows) != .Open { return .Unsure }
@@ -185,7 +185,7 @@ fn close_quietly(mut w: RiotWindow) needs { Attempt, Pc } {
 /// Signed in by hand: Riot's own window goes on, with the game it was opened for.
 fn hand_over(mut w: RiotWindow, game: Option<Game>) needs { Attempt, Pc, Http, Log, std.sys.Fs } {
     bring_back(mut w)
-    if game is .Some(g) { Pc.start(w.service.clone(), ["--launch-product=${g.product()}", "--launch-patchline=live"]) catch { la.win.WinError { .. } => () } }
+    if game is .Some(g) { Pc.start(w.service, ["--launch-product=${g.product()}", "--launch-patchline=live"]) catch { la.win.WinError { .. } => () } }
 }
 
 /// Keeps the list up to date until something happens.
@@ -219,14 +219,17 @@ fn wait_for_pick(core: Mutex<Core>, system: Lang, mut w: RiotWindow, token: str,
             }
         }
         turn += 1
-        let list: (Vec<Account>, str) = core.with { mut c => (c.accounts.list.clone(), c.settings.ui_language.clone()) }
         // Riot's page can load again, and then knows nothing of the list.
         let known = w.run_script("typeof globalThis.__leagueAccountsQuick === \"object\"", .RendererInject)? is .Bool { value: true }
         if !known {
             let _ = w.run_script(asset_text("riot_renderer.js"), .RendererInject)?
             let _ = w.run_script(quick_script(), .RendererInject)?
         }
-        if !known || page.list != .Some(list.clone()) {
+        let updated: Option<(Vec<Account>, str)> = core.with { mut c =>
+            let same = if page.list is .Some((prev_accounts, prev_lang)) { prev_accounts == c.accounts.list && prev_lang == c.settings.ui_language } else { false }
+            if !known || !same { .Some((c.accounts.list.clone(), c.settings.ui_language.clone())) } else { .None }
+        }
+        if updated is .Some(list) {
             // Much of an account is never shown, as when its rank was read.
             let answer = quick_answer(list.0, token, chosen_words(core, system))
             if !known || page.answer != answer { let _ = w.run_script("globalThis.__leagueAccountsQuick.show($answer)", .RendererInject)? }

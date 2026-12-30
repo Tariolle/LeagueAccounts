@@ -38,4 +38,7 @@ test "duo ranges are riots" {
     assert(!may_duo(rank("Master", "", "900"), rank("Master", "", "100"), "EUW"))
     assert(!may_duo(rank("Master", "", "100"), rank("Master", "", "100"), "KR"))
     assert(!may_duo(rank("Grandmaster", "", "500"), rank("Master", "", "100"), "EUW"))
+    assert(may_duo(rank(" Gold ", "I", "0"), rank("Silver", "I", "0"), "EUW"))
+    assert(may_duo(rank("Silver", "I", "0"), rank(" Gold ", "I", "0"), "EUW"))
+    assert(rank_sort_key(" Gold ", "I", "0") < rank_sort_key("Silver", "I", "0"))
 }

@@ -431,9 +431,7 @@ fn start_game(game: Game, o: LoginOptions) needs { Attempt, Pc, Http, Log, std.s
     // Then the League client wouldn't start either.
     if !answers { fail stop(.GameLaunchFailed) }
     // Only now: had the game not started, Riot's window would be the way to it.
-    let windows: Vec<u32> = []
-    for p in Pc.running() { if p.name == "riot client.exe" { windows.push(p.process) } }
-    Pc.hide(windows)
+    Pc.hide(riot_windows())
 }
 
 /// Turns of about a second that a launch may take, besides those spent on an update.

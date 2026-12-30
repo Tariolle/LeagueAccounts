@@ -1,8 +1,7 @@
-// The account list as a wheel that turns without end. Shared by the switch panel
-// and by the League client plugin, which gets this file's text: no imports here.
+// The account list as a wheel that turns without end. Shared by the League client
+// plugin and Riot Client quick login, which inline this file's text: no imports here.
 
-/** Height of the wheel, in the client's pixels. Up to `MANY` rows need none. */
-export const WHEEL = 184;
+/** Up to `MANY` rows need no wheel. */
 export const MANY = 6;
 
 const RADIUS = 96;

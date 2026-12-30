@@ -271,13 +271,6 @@ pub fn Accounts.delete(mut a: Accounts, key: AccountKey) needs { std.sys.Fs, Vau
     a.list = move next
 }
 
-/// Replaces the stored and the cached password together, or neither.
-pub fn Accounts.change_password(mut a: Accounts, key: AccountKey, password: Password) needs { Vault, Log } fails { Fault } {
-    let .Some(at) = a.find(key) else { fail Fault.of(.NotFound) }
-    set_password(key.credential(), password)?
-    a.list[at].password = password.clone()
-}
-
 /// Admits an account to a refresh, which cancels its earlier tickets.
 pub fn Accounts.begin_refresh(mut a: Accounts, key: AccountKey) -> Option<RankJob> {
     let account = a.get(key)?
@@ -301,7 +294,9 @@ pub fn Accounts.to_backup(mut a: Accounts) -> str needs { Vault, Log } fails { F
     let backup: Vec<BackupAccount> = []
     for account in mut a.list {
         if account.password.is_empty() {
-            account.password = try { get_password(account.key().credential())? ?? Password {} } catch { Fault { .. } => Password {} }
+            account.password = (get_password(account.key().credential()) catch {
+                e => { Log.record(.ExportFailed, e.reason); fail e }
+            }) ?? Password {}
         }
         backup.push(BackupAccount.of(account))
     }

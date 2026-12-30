@@ -11,9 +11,9 @@
 import {
   ABI_VERSION, HEADER_WORDS, HEADER_BYTES, MAX_EDIT_BYTES,
   FLAG_RING, FLAG_QUIT, FLAG_HAS_FOCUS_VALUE, FLAG_MODAL, CTRL_OVERLAY,
-  QUAD_OVERLAY, QUAD_FROST, QUAD_CLIP_INDEX, QUAD_OVERLAY_BAND_SHIFT, QUAD_OVERLAY_BAND_MASK,
+  QUAD_OVERLAY, QUAD_FROST, QUAD_OVERLAY_BAND_SHIFT, QUAD_OVERLAY_BAND_MASK,
   STROKE_KIND, CAP_ROUND, CAP_DASH, NO_CLIP,
-  HEADER, STRIDE, QUAD, STROKE, CLIP, A11Y, ROLE, A11Y_FLAG, A11Y_ACT, EV, EDIT_OP,
+  HEADER, STRIDE, QUAD, STROKE, CLIP, A11Y, ROLE, A11Y_FLAG, A11Y_ACT, EV,
   decodeWakeup,
 } from './abi.js'
 import { bindEditor } from './editor.js'
@@ -797,9 +797,7 @@ export async function openLeagueSurface(wasmBytes, width, height, reduced) {
   const planes = {
     quads: { stride: STRIDE.quad, fn: e.read_surface_quads, ptr: 0, cap: 0 },
     tris: { stride: STRIDE.tri, fn: e.read_surface_tris, ptr: 0, cap: 0 },
-    icons: { stride: STRIDE.icon, fn: e.read_surface_icons, ptr: 0, cap: 0 },
     runs: { stride: STRIDE.run, fn: e.read_surface_runs, ptr: 0, cap: 0 },
-    glyphs: { stride: STRIDE.glyph, fn: e.read_surface_glyphs, ptr: 0, cap: 0 },
     strokes: { stride: STRIDE.stroke, fn: e.read_surface_strokes, ptr: 0, cap: 0 },
     images: { stride: STRIDE.image, fn: e.read_surface_images, ptr: 0, cap: 0 },
     clips: { stride: STRIDE.clip, fn: e.read_surface_clips, ptr: 0, cap: 0 },
@@ -1216,9 +1214,6 @@ async function main() {
       canvas.width = pw; canvas.height = ph
       baseCache.width = pw; baseCache.height = ph
       cachedBaseKey = ''; cachedFrostKey = ''
-    } else if (baseCache.width !== pw || baseCache.height !== ph) {
-      baseCache.width = pw; baseCache.height = ph
-      cachedBaseKey = ''; cachedFrostKey = ''
     }
 
     const chinese = ui.isChinese()
@@ -1303,20 +1298,14 @@ async function main() {
     inStep = true
     try {
       const now = performance.now()
-      const frame = ui.step(now, kind, mods, a, b)
+      let frame = ui.step(now, kind, mods, a, b)
       if (frame.quit) { clearSchedule(); return }
       const wantScale = Math.max(0.5, Math.min(2, ui.uiScale() / 100))
-      const scaleChanged = Math.abs(wantScale - curUiScale) > 0.001
-      if (scaleChanged) {
+      if (Math.abs(wantScale - curUiScale) > 0.001) {
         curUiScale = wantScale
         cachedBaseKey = ''; cachedFrostKey = ''
         const [logW, logH] = logicalSize()
-        const resized = ui.step(now, EV.resize, 0, Math.round(logW * 16), Math.round(logH * 16))
-        const cur = CURSORS[ui.cursor()] ?? 'default'
-        if (cur !== lastCursor) { lastCursor = cur; surface.style.cursor = cur }
-        paint(resized, now)
-        schedule(resized.wakeup, ui.demoWakeupMs())
-        return
+        frame = ui.step(now, EV.resize, 0, Math.round(logW * 16), Math.round(logH * 16))
       }
       const cur = CURSORS[ui.cursor()] ?? 'default'
       if (cur !== lastCursor) { lastCursor = cur; surface.style.cursor = cur }
@@ -1420,7 +1409,7 @@ async function main() {
     if (e.pointerType !== 'touch') surface.focus({ preventScroll: true })
     const [x, y] = posOf(e)
     const mods = keyMods(e) | (e.button === 2 ? BUTTON_RIGHT_MOD : 0)
-    if (e.button === 0 && activePointer === null) {
+    if (e.button === 0) {
       activePointer = e.pointerId
       pointerCaptured = false
       if (typeof surface.setPointerCapture === 'function') {
@@ -1471,10 +1460,7 @@ async function main() {
     if (!moveRaf) {
       moveRaf = requestAnimationFrame(() => {
         moveRaf = 0
-        if (!pendingMove) return
-        const mv = pendingMove
-        pendingMove = null
-        step(EV.move, mv.mods, mv.x, mv.y)
+        flushPendingMove()
       })
     }
   })

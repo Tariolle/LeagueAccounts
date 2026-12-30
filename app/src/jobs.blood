@@ -20,13 +20,12 @@ fn carry_out(core: Mutex<Core>, move job: Job) needs { Hub, Loader, Pc, Assets, 
         .Load => {
             let news = core.with { mut c =>
                 if c.accounts.load_failed { c.accounts.load() catch { Fault { .. } => () } }
-                News.Accounts { list: c.accounts.list.clone(), failed: c.accounts.load_failed, first: false }
+                News.Accounts { list: c.accounts.list.clone(), failed: c.accounts.load_failed }
             }
             Hub.tell(news)
             confirm_update(core)
         }
         .Refresh { mode } => refresh(core, .None, mode)
-        .RefreshSome { keys } => refresh(core, .Some(keys), .Manual)
         .Add { account } => add(core, account)
         .AddMany { text, server, locale } => add_many(core, text, server, locale)
         .Edit { key, changes } => edit(core, key, changes)
@@ -131,7 +130,7 @@ fn add_many(core: Mutex<Core>, text: str, server: str, locale: str) needs { Hub,
     let keys: Vec<AccountKey> = []
     for a in done.added { keys.push(a.key()) }
     let list = core.with { mut c => c.accounts.list.clone() }
-    Hub.tell(.Accounts { list, failed: false, first: false })
+    Hub.tell(.Accounts { list, failed: false })
     Hub.tell(.AddedMany { added: keys.len(), left: rest, skipped: left.len() })
     refresh(core, .Some(keys), .Manual)
 }
@@ -219,7 +218,7 @@ fn import_from(core: Mutex<Core>, path: str) needs { Hub, Vault, Log, std.sys.Fs
     }
     let .Some((added, skipped)) = result else { Hub.tell(.Failed { title: "toast.importFailed", code: "" }); return }
     let list = core.with { mut c => c.accounts.list.clone() }
-    Hub.tell(.Accounts { list, failed: false, first: false })
+    Hub.tell(.Accounts { list, failed: false })
     Hub.tell(.Imported { added, skipped })
 }
 
@@ -239,16 +238,17 @@ fn export_to(core: Mutex<Core>, path: str) needs { Hub, Vault, Log, std.sys.Fs }
 /// only one such refresh runs at once.
 pub fn refresh(core: Mutex<Core>, keys: Option<Vec<AccountKey>>, mode: RefreshMode) needs { Hub, Http, Renewals, Log, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
     let full = keys.is_none()
-    let jobs: Vec<RankJob> = core.with { mut c =>
+    let (busy, jobs): (bool, Vec<RankJob>) = core.with { mut c =>
         let jobs: Vec<RankJob> = []
-        if full { if c.refreshing { return jobs }; c.refreshing = true }
+        if full { if c.refreshing { return (true, jobs) }; c.refreshing = true }
         let wanted: Vec<AccountKey> = []
         match keys { .Some(some) => { for k in some { wanted.push(k.clone()) } }, .None => { for a in c.accounts.list { wanted.push(a.key()) } } }
         for key in wanted { if c.accounts.begin_refresh(key) is .Some(job) { jobs.push(job) } }
         // Without `full`, the refresh of every account that may be running goes on.
         if full && jobs.is_empty() { c.refreshing = false }
-        jobs
+        (false, jobs)
     }
+    if busy { return }
     if jobs.is_empty() { if full { Hub.tell(.Refreshed { error: "", full }) }; return }
     if full { Hub.tell(.RefreshStarted { total: jobs.len() }) }
     Log.record(if mode == .Auto { .AutoRefreshStarted } else { .RankRefreshStarted }, .None)
@@ -317,7 +317,7 @@ fn show_update(core: Mutex<Core>, asked: bool) needs { Hub } { let status = core
 fn set_phase(core: Mutex<Core>, phase: la.view.UpdatePhase) needs { Hub } { core.with { mut c => c.update.phase = phase }; show_update(core, false) }
 
 /// Looks for a newer version, and offers it. Nothing is downloaded yet.
-fn check_update(core: Mutex<Core>, asked: bool) needs { Hub, Http, Log, std.sys.Clock } {
+fn check_update(core: Mutex<Core>, asked: bool) needs { Hub, Http, Log, std.sys.Fs, std.sys.Clock } {
     let before: Option<la.view.UpdatePhase> = core.with { mut c =>
         if c.updating || c.update.phase == .Ready || c.update.phase == .Restarting { return .None }
         c.updating = true
@@ -327,6 +327,8 @@ fn check_update(core: Mutex<Core>, asked: bool) needs { Hub, Http, Log, std.sys.
     set_phase(core, .Checking)
     let found: Result<Option<Release>, Reason> = try { Result<Option<Release>, Reason>.Ok(latest_release()?) } catch { Fault { reason } => .Err(reason) }
     let now = std.sys.Clock.now() / 1_000_000
+    let program = core.with { mut c => c.program.clone() }
+    let swappable = !program.is_empty() && can_swap(InstallPaths.of(program))
     match move found {
         .Ok(latest) => core.with { mut c =>
             c.updating = false
@@ -335,8 +337,9 @@ fn check_update(core: Mutex<Core>, asked: bool) needs { Hub, Http, Log, std.sys.
             c.update = la.view.UpdateView { phase: .UpToDate }
             if latest is .Some(release) {
                 let newer = is_newer(release.version, VERSION)
-                // A release that turned out to be an older program is only offered as a link.
-                let installable = newer && release.executable.is_some() && c.settings.mislabeled_release != .Some(release.version.clone())
+                // A release that turned out to be an older program, or while a rollback copy is
+                // still protected, is offered as a link instead of failing after download.
+                let installable = newer && release.executable.is_some() && swappable && c.settings.mislabeled_release != .Some(release.version.clone())
                 c.update = la.view.UpdateView { phase: if newer { .Available } else { .UpToDate }, version: release.version.clone(), url: release.url.clone(), installable }
                 if installable { c.download = release.executable.clone() }
             }
@@ -372,14 +375,15 @@ fn install_update(core: Mutex<Core>) needs { Hub, Http, Log, std.sys.Fs, std.sys
     if failed is .Some((event, reason)) {
         Log.record(event, reason)
         // Keep the download if the program itself could not be put back.
-        if (try std.sys.Fs.exists(paths.exe)).ok() == .Some(true) { try { std.sys.Fs.remove(paths.staged)? } catch { std.sys.IoError { .. } => () } }
+        if there(paths.exe) { discard(paths.staged) }
     } else { Log.record(.UpdateInstalled, .None) }
     core.with { mut c => c.updating = false }
     set_phase(core, if failed.is_some() { .Failed } else { .Ready })
 }
 
 fn fetch_update(core: Mutex<Core>, download: Download, paths: InstallPaths) needs { Hub, Http, Log, std.sys.Fs, std.sys.Clock } fails { Fault, std.sys.IoError } {
-    // Fails now rather than after the download when the folder can't be written.
+    // Fails before downloading when a rollback copy is still protected or the folder can't be written.
+    if !can_swap(paths) { fail refused(paths.old) }
     std.sys.Fs.write(paths.staged, [])?
     let whole: Vec<u8> = []
     while whole.len() < download.size {

@@ -10,7 +10,6 @@ pub enum Event {
     SessionStarted
     SessionEnded
     AppRunFailed
-    DataDirectoryFailed
     AccountsLoadFailed
     AccountsSaveFailed
     AccountsSaveStopped
@@ -19,15 +18,12 @@ pub enum Event {
     CredentialReadFailed
     CredentialWriteFailed
     CredentialDeleteFailed
-    RankClientFailed
     RankFetchFailed
     TftFetchFailed
     SettingsSaveFailed
     AutoRefreshStarted
     RankRefreshStarted
     RankRefreshCompleted
-    RankWorkerPanicked
-    ShortcutInstallFailed
     ClipboardFailed
     LoginStarted
     LoginProgress
@@ -46,7 +42,6 @@ pub enum Event {
     UpdateInstalled
     UpdateFailed
     UpdateRestarted
-    Panic
     HostsPatched
     HostsRestored
     // The button inside the League client.
@@ -67,7 +62,6 @@ priv fn Event.code(e: Event) -> str {
         .SessionStarted => "session_started"
         .SessionEnded => "session_ended"
         .AppRunFailed => "app_run_failed"
-        .DataDirectoryFailed => "data_directory_failed"
         .AccountsLoadFailed => "accounts_load_failed"
         .AccountsSaveFailed => "accounts_save_failed"
         .AccountsSaveStopped => "accounts_save_stopped"
@@ -76,15 +70,12 @@ priv fn Event.code(e: Event) -> str {
         .CredentialReadFailed => "credential_read_failed"
         .CredentialWriteFailed => "credential_write_failed"
         .CredentialDeleteFailed => "credential_delete_failed"
-        .RankClientFailed => "rank_client_failed"
         .RankFetchFailed => "rank_fetch_failed"
         .TftFetchFailed => "tft_fetch_failed"
         .SettingsSaveFailed => "settings_save_failed"
         .AutoRefreshStarted => "auto_refresh_started"
         .RankRefreshStarted => "rank_refresh_started"
         .RankRefreshCompleted => "rank_refresh_completed"
-        .RankWorkerPanicked => "rank_worker_panicked"
-        .ShortcutInstallFailed => "shortcut_install_failed"
         .ClipboardFailed => "clipboard_failed"
         .LoginStarted => "login_started"
         .LoginProgress => "login_progress"
@@ -102,7 +93,6 @@ priv fn Event.code(e: Event) -> str {
         .UpdateInstalled => "update_installed"
         .UpdateFailed => "update_failed"
         .UpdateRestarted => "update_restarted"
-        .Panic => "panic"
         .HostsPatched => "hosts_patched"
         .HostsRestored => "hosts_restored"
         .ClientButtonOff => "client_button_off"
@@ -193,7 +183,6 @@ pub enum Reason {
     SessionPending
     SessionActionRequired
     HostsPatchFailed
-    LoginFormReady
     GameIdentityPending
     GameProcessPending
     LaunchPending
@@ -224,7 +213,6 @@ pub enum Reason {
     GameLaunchFailed
     AccountMismatch
     AccountBanned
-    WorkerPanicked
     None
     PermissionDenied
     NotFound
@@ -251,8 +239,6 @@ pub enum Reason {
     ProfileMissing
     Checksum
     VersionMismatch
-    HostsPatched
-    HostsRestored
     LocaleApplied
     LocaleRejected
     LocaleUnavailable
@@ -310,7 +296,6 @@ pub fn Reason.code(r: Reason) -> str {
         .SessionPending => "session_pending"
         .SessionActionRequired => "session_action_required"
         .HostsPatchFailed => "hosts_patch_failed"
-        .LoginFormReady => "login_form_ready"
         .GameIdentityPending => "game_identity_pending"
         .GameProcessPending => "game_process_pending"
         .LaunchPending => "launch_pending"
@@ -341,7 +326,6 @@ pub fn Reason.code(r: Reason) -> str {
         .GameLaunchFailed => "game_launch_failed"
         .AccountMismatch => "account_mismatch"
         .AccountBanned => "account_banned"
-        .WorkerPanicked => "worker_panicked"
         .None => "none"
         .PermissionDenied => "permission_denied"
         .NotFound => "not_found"
@@ -368,8 +352,6 @@ pub fn Reason.code(r: Reason) -> str {
         .ProfileMissing => "profile_missing"
         .Checksum => "checksum"
         .VersionMismatch => "version_mismatch"
-        .HostsPatched => "hosts_patched"
-        .HostsRestored => "hosts_restored"
         .LocaleApplied => "locale_applied"
         .LocaleRejected => "locale_rejected"
         .LocaleUnavailable => "locale_unavailable"

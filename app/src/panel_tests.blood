@@ -160,3 +160,21 @@ test "a success leaves by itself, and refused or banned accounts aren't tried ag
     banned.panel_act(.Pick { key: banned.accounts[0].key() })
     assert banned.work.is_empty() && banned.panel.face is .Failed { retry: .None, .. }
 }
+
+test "cancelling a wheel drag does not sign in" {
+    let s = panel_state()
+    s.accounts = []
+    for i in 0..9 { s.accounts.push(Account { account_id: "id$i", server: "euw", region_display: "EUW", name: "Player$i#EUW" }) }
+    s.panel_act(.Toggle)
+    let list = s.panel_accounts()
+    s.panel_act(.Grab { y: 100.0, time: 1 })
+    s.panel_act(.Drop)
+    assert s.work.is_empty() && !s.panel.busy()
+    s.panel_act(.Grab { y: 100.0, time: 1 })
+    s.panel_act(.Pull { y: 60.0, time: 20 })
+    s.panel_act(.Drop)
+    assert s.work.is_empty() && !s.panel.busy()
+    s.panel_act(.Grab { y: 100.0, time: 1 })
+    s.panel_act(.Release { time: 50, key: .Some(list[3].key()) })
+    assert s.panel.busy()
+}

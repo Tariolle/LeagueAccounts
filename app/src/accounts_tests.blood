@@ -2,6 +2,8 @@ namespace la
 
 /// Passwords kept in memory, which can refuse a write or a delete like Windows may.
 service VaultControl {
+    /// Refuses every read for this username.
+    fn refuse_read(username: str);
     /// Refuses every write for this username.
     fn refuse_write(username: str);
     /// Stores the next write for this username, then reports a failure.
@@ -11,13 +13,14 @@ service VaultControl {
 
 struct VaultState {
     entries: Map<str, Secret>
+    refuse_read: str
     refuse_write: str
     break_write: str
     refuse_delete: str
 }
 
 fn empty_vault() -> Shared<Mutex<VaultState>> {
-    Shared.new_mutex(VaultState { entries: Map.new(), refuse_write: "", break_write: "", refuse_delete: "" })
+    Shared.new_mutex(VaultState { entries: Map.new(), refuse_read: "", refuse_write: "", break_write: "", refuse_delete: "" })
 }
 
 fn vault_write(mut s: VaultState, target: str, username: str, password: Password) -> bool {
@@ -36,13 +39,18 @@ fn vault_delete(mut s: VaultState, target: str) -> bool {
 
 layer Vault.Memory: Vault, VaultControl {
     let state: Shared<Mutex<VaultState>> = empty_vault()
-    fn read(target: str) -> Option<Secret> { Shared.with_mutex(state) { mut s => s.entries.lookup(target) } }
+    fn read(target: str) -> Option<Secret> fails { Fault } {
+        let refused = Shared.with_mutex(state) { mut s => !s.refuse_read.is_empty() && target.starts_with(s.refuse_read) }
+        if refused { fail Fault.of(.CredentialStore) }
+        Shared.with_mutex(state) { mut s => s.entries.lookup(target) }
+    }
     fn write(target: str, username: str, password: Password) fails { Fault } {
         if !Shared.with_mutex(state, { mut s => vault_write(mut s, target, username, password) }) { fail Fault.of(.CredentialStore) }
     }
     fn delete(target: str) fails { Fault } {
         if !Shared.with_mutex(state, { mut s => vault_delete(mut s, target) }) { fail Fault.of(.CredentialStore) }
     }
+    fn refuse_read(username: str) { Shared.with_mutex(state) { mut s => s.refuse_read = username.clone() } }
     fn refuse_write(username: str) { Shared.with_mutex(state) { mut s => s.refuse_write = username.clone() } }
     fn break_write(username: str) { Shared.with_mutex(state) { mut s => s.break_write = username.clone() } }
     fn refuse_delete(username: str) { Shared.with_mutex(state) { mut s => s.refuse_delete = username.clone() } }
@@ -201,7 +209,7 @@ test "a backup keeps settings, passwords and rank details" {
     provide { std.sys.MemFs, Vault.Memory, Log.Null } {
         let a = Accounts.at(FILE)
         let seen: Option<RankProvenance> = .Some(RankProvenance { source: "OP.GG", source_updated_at: .Some(42) })
-        let _ = a.add([Account { locale: .Some("zh_CN"), skip_profile_update: true, rank_provenance: seen.clone(), ..sample("exported") }])?
+        let _ = a.add([Account { locale: .Some("zh_CN"), skip_profile_update: true, rank_provenance: seen, ..sample("exported") }])?
         let text = a.to_backup()?
         assert text.contains("dummy-password")
         let b = Accounts.at("/data/restored.json")
@@ -210,6 +218,22 @@ test "a backup keeps settings, passwords and rank details" {
         assert b.import_backup("[{\"account_id\":\"old\",\"region\":\" EUNE \",\"locale\":\"\"},{\"account_id\":\" \"}]")? == (1, 1)
         let .Some(old) = b.get(AccountKey { account_id: "old", server: "eune" }) else { fail Fault.of(.NotFound) }
         assert old.locale == .None && old.region_display == "EUNE" && old.tier == "Unranked"
+    }
+}
+
+test "a backup fails instead of exporting a blank password when the vault fails" {
+    provide { std.sys.MemFs, Vault.Memory, Log.Null } {
+        let a = Accounts.at(FILE)
+        let _ = a.add([sample("locked")])?
+        // Simulate an uncached password that must be read from Credential Manager.
+        a.list[0].password = Password {}
+        VaultControl.refuse_read("euw:locked")
+        assert (try a.to_backup()).is_err()
+        // An absent vault entry is not an error and still exports empty.
+        VaultControl.refuse_read("")
+        delete_password("euw:locked")?
+        let text = a.to_backup()?
+        assert text.contains("\"password\": \"\"")
     }
 }
 

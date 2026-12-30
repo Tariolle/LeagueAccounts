@@ -39,15 +39,21 @@ fn there(path: str) -> bool needs { std.sys.Fs } { (try std.sys.Fs.exists(path))
 
 fn refused(path: str) -> std.sys.IoError { std.sys.io_of(std.os.EACCES, path) }
 
+/// Whether the running program may be swapped now. Within a day of an update (or without a
+/// readable healthy receipt), the old copy stays protected.
+pub fn can_swap(paths: InstallPaths) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    if !there(paths.old) { return true }
+    if Receipt.read(paths.receipt) is .Some(r) { r.aged(now_ms()) } else { false }
+}
+
 /// Swaps the program for the checked download. After any failure the program and the receipt are
 /// as they were.
 pub fn swap(paths: InstallPaths, version: str) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
     if version.trim().is_empty() || !there(paths.staged) { fail refused(paths.staged) }
+    if !can_swap(paths) { fail refused(paths.old) }
     let previous = Receipt.read(paths.receipt)
     let now = now_ms()
     let has_old = there(paths.old)
-    // Within a day of an update, the old copy is the only version known to work.
-    if has_old && !(if previous is .Some(r) { r.aged(now) } else { false }) { fail refused(paths.old) }
     let spare = "${paths.old}.spare"
     Receipt { target_version: version.clone(), installed_at_ms: now, healthy: false }.save(paths.receipt)?
     let step: u64 = 0
@@ -59,9 +65,17 @@ pub fn swap(paths: InstallPaths, version: str) needs { std.sys.Fs, std.sys.Clock
         std.sys.Fs.rename(paths.staged, paths.exe)?
     } catch {
         std.sys.IoError { kind, path } => {
-            if step == 2 { std.sys.Fs.rename(paths.old, paths.exe)? }
-            if step >= 1 && has_old { std.sys.Fs.rename(spare, paths.old)? }
-            if previous is .Some(r) { r.save(paths.receipt)? } else { std.sys.Fs.remove(paths.receipt)? }
+            let exe_restored = if step == 2 {
+                try { std.sys.Fs.rename(paths.old, paths.exe)?; true } catch { std.sys.IoError { .. } => false }
+            } else { true }
+            if step >= 1 && has_old && exe_restored {
+                try { std.sys.Fs.rename(spare, paths.old)? } catch { std.sys.IoError { .. } => () }
+            }
+            if previous is .Some(r) {
+                try { r.save(paths.receipt)? } catch { std.sys.IoError { .. } => () }
+            } else {
+                discard(paths.receipt)
+            }
             fail std.sys.IoError { kind, path }
         }
     }
@@ -177,6 +191,7 @@ test "an update that can't be installed leaves everything as it was" {
         for (old, staged, version, receipt) in cases {
             std.sys.Fs.remove_tree("/data")?
             let p = update_folder(old, staged, receipt.clone())?
+            assert can_swap(p) == old.is_empty()
             let done = try { swap(p, version)?; true } catch { std.sys.IoError { .. } => false }
             assert !done
             assert std.sys.Fs.read_text(p.exe)? == "current"
@@ -186,6 +201,7 @@ test "an update that can't be installed leaves everything as it was" {
         }
         std.sys.Fs.remove_tree("/data")?
         let p = update_folder("rollback", "new", .Some(works))?
+        assert can_swap(p)
         swap(p, "9.9.9")?
         assert std.sys.Fs.read_text(p.old)? == "current"
         assert !there("${p.old}.spare")

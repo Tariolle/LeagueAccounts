@@ -1,8 +1,6 @@
 /// The sample accounts of the browser demo.
 namespace la.tools.demo
 
-fn split(text: str) -> Vec<str> { let out: Vec<str> = []; for part in text.split("|") { out.push(part.clone()) }; out }
-
 const ACCOUNTS: [str; 11] = [
     "mainacc01|Hextech Fox#EUW|EUW|412|main|Diamond|II|57|Diamond IV 12LP|Master||142|Diamond I"
     "smurfy_tr|Kebab Enjoyer#TR1|TR|187|smurf|Emerald|IV|23|Platinum I|Gold|III|64|Gold IV"
@@ -21,7 +19,7 @@ pub fn accounts(now: u64) -> Vec<la.Account> {
     let out: Vec<la.Account> = []
     let day: u64 = 86_400_000
     for text in ACCOUNTS {
-        let f = split(text)
+        let f = text.split("|")
         let read = la.DecayObservation { read_at: now - 2 * day, seen_at: now - 2 * day }
         let older = la.DecayObservation { read_at: now - 3 * day, seen_at: now - 3 * day }
         let decay: Option<la.Decay> = match f[0] {

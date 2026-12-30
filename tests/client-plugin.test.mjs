@@ -107,6 +107,21 @@ test("League client plugin", { timeout: 60000 }, async t => {
       await page.waitForFunction(() => document.querySelectorAll(".la-switch").length === 2);
       assert.deepEqual(errors, []);
     });
+    await t.test("unlocks the list when switching requires confirmation", async () => {
+      const { page, sent, errors } = await open(url => url.port === "47654"
+        && (url.pathname === "/accounts" ? [200, ACCOUNTS] : url.pathname === "/switch" ? [200, { confirm: true }] : [200, {}]));
+      await page.waitForFunction(() => performance.getEntriesByType("resource").some(entry => entry.name.endsWith("/accounts")));
+      await new Promise(resolve => setTimeout(resolve, 100));
+      await page.evaluate(openDialog);
+      const button = await page.waitForSelector(".la-switch lol-uikit-flat-button");
+      await button.click();
+      await page.waitForFunction(() => document.querySelector(".la-list").offsetHeight >= 184);
+      await page.click(".la-row:nth-child(2)");
+      await page.waitForFunction(() => !document.querySelector(".la-row").disabled);
+      assert.equal(await page.$eval(".la-message", el => el.hidden), true);
+      assert.ok(sent.some(({ path, body }) => path === "/switch" && body === "id1"));
+      assert.deepEqual(errors, []);
+    });
     await t.test("leaves the dialog alone when the app is closed", async () => {
       const { page, errors } = await open(() => null);
       await page.evaluate(openDialog);

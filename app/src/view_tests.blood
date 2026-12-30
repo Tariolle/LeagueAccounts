@@ -40,13 +40,15 @@ fn two_accounts() -> la.view.State {
     la.view.State { accounts: [Account { account_id: "one", name: "One#EUW", server: "euw", region_display: "EUW" }, Account { account_id: "two", name: "Two#KR", server: "kr", region_display: "KR" }], words: english_words(), now: 1_798_203_900_000 }
 }
 
-fn Screen.with(mut s: Screen, dialog: la.view.Dialog) { s.state.dialogs.push(dialog.clone()); s.scene.invalidate(); s.settle() }
+fn Screen.redraw(mut s: Screen) { s.scene.invalidate(); s.settle() }
+
+fn Screen.with(mut s: Screen, dialog: la.view.Dialog) { s.state.dialogs.push(dialog.clone()); s.redraw() }
 
 fn Screen.type(mut s: Screen, text: str) { for c in text.chars() { s.press(.Char { ch: c }) } }
 
 fn Screen.ctrl(mut s: Screen, ch: u32) { s.does(.Key { key: .Char { ch }, mods: ui.Mods { cmd: true } }) }
 
-/// Presses Tab until the control `path` ends with has the keyboard.
+/// Presses Tab until the control `id` has the keyboard.
 fn Screen.tab_to(mut s: Screen, id: ui.Id) -> bool {
     for _press in 0..80 { s.press(.Tab); if s.focused() == id { return true } }
     false
@@ -62,8 +64,7 @@ test "escape closes the dialog on top, and the list over it first" {
     let s = screen(two_accounts())
     s.with(.Settings)
     s.state.popup = .Some(la.view.Popup { what: .Language, at: ui.Rect { x: 400.0, y: 300.0, w: 176.0, h: 30.0 } })
-    s.scene.invalidate()
-    s.settle()
+    s.redraw()
     s.press(.Escape)
     assert s.state.popup.is_none() && s.state.dialogs.len() == 1
     s.press(.Escape)
@@ -94,7 +95,7 @@ test "escape and enter work in the panel that adds accounts" {
     assert s.state.adding.is_none()
 }
 
-fn Screen.later(mut s: Screen, ms: u64) { s.state.now += ms; let _ = s.state.tick(); s.scene.invalidate(); s.settle() }
+fn Screen.later(mut s: Screen, ms: u64) { s.state.now += ms; let _ = s.state.tick(); s.redraw() }
 
 fn Screen.height(s: Screen, path: [str]) -> f32 { if s.scene.rect_of(id_of(path)) is .Some(r) { r.h } else { 0.0 } }
 
@@ -173,6 +174,24 @@ fn offered(plugin: la.view.PluginStatus, declined: bool) -> la.view.State {
     s
 }
 
+test "without animations the wheel turns at once" {
+    let still = la.view.State { still: true, now: 5 }
+    still.panel_act(.Toggle)
+    still.panel_act(.Turn { by: 2.0 })
+    assert !still.panel.moving()
+    let animated = la.view.State { still: false, now: 5 }
+    animated.panel_act(.Toggle)
+    animated.panel_act(.Turn { by: 2.0 })
+    assert animated.panel.moving()
+}
+
+test "the edit dialog password field matches the web demo mask path" {
+    let s = screen(two_accounts())
+    s.state.update(.Edit { key: euw("one") })
+    s.redraw()
+    let id = id_of(["over", "dialog-0", "middle", "box", "frame-place", "frame", "panel", "edge", "fill", "inside", "body", "content", "password", "edge", "box", "text-box", "text"])
+    assert s.scene.rect_of(id).is_some()
+}
 test "the button in the client is proposed at the start until it is on or refused" {
     let s = offered(.Off, false)
     assert s.dialogs.len() == 1 && s.dialogs[0] is .PluginOffer { offer: true }
@@ -237,15 +256,13 @@ test "changing motion preferences keeps mounted controls settled and cancels exi
     let panel = ["over", "drawer", "side", "panel"]
     let one = id_of(["page", "body", "inner", "accounts"]).index(0).child("euw:one")
     s.state.still = false
-    s.scene.invalidate()
-    s.settle()
+    s.redraw()
     assert s.pose(panel).0 == 1002.0 && s.pose_id(one).1 == 1.0
     s.press(.Escape)
     s.frame(1050)
     assert s.pose(panel).0 > 1002.0
     s.state.still = true
-    s.scene.invalidate()
-    s.settle()
+    s.redraw()
     assert s.pose(panel).1 < 0.0 && s.pose(["over", "drawer", "shade"]).1 < 0.0
 }
 
@@ -286,8 +303,7 @@ test "the sign-in result settles and the screen fades away" {
     s.frame(1000)
     let login = la.view.Login { key: s.state.accounts[0].key(), via_riot: true, steps: [(.SignIn, .Active)], title: "Signing in" }
     s.state.login = .Some(login.clone())
-    s.scene.invalidate()
-    s.settle()
+    s.redraw()
     s.frame(1100)
     let stage = id_of(["over", "login", "stage-place", "stage"])
     assert (s.pose_id(stage).1 / s.pose(["over", "login"]).1 - 0.5).abs() < 0.001
@@ -296,8 +312,7 @@ test "the sign-in result settles and the screen fades away" {
     assert s.pose(["page", "body"]).1 <= 0.0
     login.end(.Success, "Done", "", false)
     s.state.login = .Some(move login)
-    s.scene.invalidate()
-    s.settle()
+    s.redraw()
     let crest = stage.child("orbit").child("crest")
     let ending = stage.child("status").child("ending")
     let .Some(start) = s.scene.rect_of(crest) else { assert false; return }
@@ -309,8 +324,7 @@ test "the sign-in result settles and the screen fades away" {
     let .Some(end) = s.scene.rect_of(crest) else { assert false; return }
     assert start.y == end.y + 5.0 && s.pose_id(crest).1 == 1.0
     s.state.update(.CloseLogin)
-    s.scene.invalidate()
-    s.settle()
+    s.redraw()
     s.frame(2025)
     assert (s.pose(["over", "login"]).1 - 0.1976).abs() < 0.01
     s.frame(2200)
@@ -324,8 +338,7 @@ fn signing_in() -> Screen {
     s.state.start(s.state.accounts[0].key(), true)
     s.state.work.clear()
     if s.state.login is .Some(l) { let l = l.clone(); l.reach(.SignIn, s.state.words); s.state.login = .Some(l) }
-    s.scene.invalidate()
-    s.settle()
+    s.redraw()
     s
 }
 
@@ -374,8 +387,7 @@ test "the title bar works over a sign-in" {
         s.click(["page", "title-bar", "modes", "tft"])
         assert !s.state.login_open() && s.state.login_runs() && s.state.mode == .Tft
         s.state.update(.OpenLogin)
-        s.scene.invalidate()
-        s.settle()
+        s.redraw()
         assert s.state.login_open()
     }
     s.state.work.clear()
@@ -402,8 +414,7 @@ test "the settings open over a sign-in, and close back to it" {
     for way in 0..2 {
         if way == 0 { s.click(["page", "title-bar", "sides", "controls", "settings"]) } else { s.ctrl(',') }
         s.answered()
-        s.scene.invalidate()
-        s.settle()
+        s.redraw()
         assert s.state.dialogs.len() == 1 && s.state.login_open()
         assert s.scene.rect_of(box).is_some() && s.scene.rect_of(stage).is_some() && s.scene.rect_of(id_of(LOGIN_CARD)).is_none()
         s.press(.Escape)
@@ -420,8 +431,7 @@ test "a sign-in asked for elsewhere under open settings is seen in the corner" {
     let s = screen(two_accounts())
     s.with(.Settings)
     s.state.start(s.state.accounts[0].key(), true)
-    s.scene.invalidate()
-    s.settle()
+    s.redraw()
     assert s.state.login_runs() && !s.state.login_open() && s.state.dialogs.len() == 1
     assert s.scene.rect_of(id_of(LOGIN_CARD)).is_some()
 }
@@ -431,8 +441,7 @@ test "the title bar works over a dialog and the add panel" {
     let s = screen(two_accounts())
     s.state.update(.OpenAdd)
     s.state.form.error = "Wrong"
-    s.scene.invalidate()
-    s.settle()
+    s.redraw()
     s.click(["page", "title-bar", "modes", "tft"])
     assert s.state.mode == .Tft && s.state.adding == .Some(false)
     s.click(["page", "title-bar", "sides", "controls", "settings"])
@@ -456,8 +465,7 @@ test "the card of a sign-in opens its screen again" {
     let s = signing_in()
     s.state.update(.SetMode { mode: .Tft })
     assert !s.state.login_open() && s.state.login_runs() && s.state.mode == .Tft
-    s.scene.invalidate()
-    s.settle()
+    s.redraw()
     let .Some(r) = s.scene.rect_of(id_of(LOGIN_CARD).child("line").child("open")) else { assert false; return }
     s.does(.Down { x: r.x + 60.0, y: r.y + 8.0 })
     s.does(.Up { x: r.x + 60.0, y: r.y + 8.0 })

@@ -39,9 +39,7 @@ fn save_prefs(s: la.view.State, path: str) needs { std.sys.Fs } {
 
 /// Loads a language's texts into the window.
 pub fn speak(mut s: la.view.State, lang: la.Lang) needs { la.Assets } {
-    let english = (try la.Assets.read("lang/en.json")).ok()
-    let own = (try la.Assets.read("lang/${lang.code()}.json")).ok()
-    s.words = la.Words.read(lang, std.text.from_utf8_lossy(english ?? []), std.text.from_utf8_lossy(own ?? []))
+    s.words = la.Words.read(lang, la.asset_text("lang/en.json"), la.asset_text("lang/${lang.code()}.json"))
 }
 
 /// What only the window's own thread may do.
@@ -71,7 +69,7 @@ fn copied(mut s: la.view.State, done: bool, note: str) {
 pub fn Desk.hide(mut d: Desk) { d.shown = false }
 
 /// Does what the window asked for: at once when it is quick, as a job otherwise.
-pub fn Desk.do_work(mut d: Desk, mut s: la.view.State, move work: la.view.Work) needs { la.Hub, la.Assets, la.Log, la.win.User, la.win.Mem, ui.desktop.Host, std.sys.Fs } {
+pub fn Desk.do_work(mut d: Desk, mut s: la.view.State, move work: la.view.Work) needs { la.Hub, la.Log, la.win.User, la.win.Mem, ui.desktop.Host, std.sys.Fs } {
     match move work {
         .Window { act } => match act {
             .Minimize => { let _ = la.win.User.show(d.window, 6) }
@@ -79,7 +77,6 @@ pub fn Desk.do_work(mut d: Desk, mut s: la.view.State, move work: la.view.Work) 
             // The button in the League client and the list in the Riot Client need the app open.
             .Close => if s.settings.switch_on_quit || s.settings.quick_login && s.settings.login_method == .Riot { d.hide() } else { d.quit = true }
         }
-        .HideWindow => d.hide()
         .SavePrefs => save_prefs(s, d.prefs)
         .Refresh { force } => la.Hub.ask(.Refresh { mode: if force { .Force } else { .Manual } })
         .RetryLoad => la.Hub.ask(.Load)
@@ -150,13 +147,13 @@ fn close_form(mut s: la.view.State) {
 /// Changes the window after a job's news.
 pub fn Desk.hear(mut d: Desk, mut s: la.view.State, news: la.News) needs { la.Assets } {
     match news {
-        .Accounts { list, failed, first } => {
+        .Accounts { list, failed } => {
             s.accounts = list.clone()
-            if s.load_failed && failed && !first { s.load_retried = true }
+            if s.load_failed && failed { s.load_retried = true }
             s.load_failed = failed
         }
         .Changed { account } => s.put(account)
-        .Pending { keys } => { for key in keys { let _ = s.pending.insert(key.clone()) } }
+        .Pending { keys } => { for key in keys { if s.account(key).is_some() { let _ = s.pending.insert(key.clone()) } } }
         .RefreshStarted { total } => { s.refreshing = true; s.refresh_total = total; s.refresh_done = 0 }
         .Ranked { account } => {
             let _ = s.pending.remove(account.key())
@@ -197,6 +194,7 @@ pub fn Desk.hear(mut d: Desk, mut s: la.view.State, news: la.News) needs { la.As
             let kept: Vec<la.Account> = []
             for a in s.accounts { if a.key() != key { kept.push(a.clone()) } }
             s.accounts = kept
+            let _ = s.pending.remove(key)
             if s.selected == .Some(key.clone()) { s.selected = .None }
             s.toast(.Success, s.say("toast.deleted"), "")
         }

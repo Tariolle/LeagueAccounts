@@ -10,7 +10,7 @@ const NEW_SIZE: u64 = 14_680_064
 struct Demo { accounts: Vec<la.Account>, settings: la.Settings, startup: bool = false }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, la.win.User, la.win.Mem, la.win.Kernel, la.win.HttpApi, la.win.Gdi } {
+    provide { std.sys.Host, la.win.User, la.win.Mem } {
         provide { la.Log.Null, la.Hub.Windows, la.Assets.Program, ui.WindowHost, ui.desktop.Host.Live, std.tasks.PoolTasks } {
             let folder = "${la.read_folders().lookup("LOCALAPPDATA") ?? ""}\\LeagueAccounts\\dev"
             try { std.sys.Fs.make_dir_all(folder)? } catch { std.sys.IoError { .. } => () }
@@ -63,7 +63,7 @@ fn answer(demo: Mutex<Demo>, move job: la.Job) needs { la.Hub, std.sys.Clock } {
     match move job {
         .Load => {
             let list = demo.with { mut d => d.accounts.clone() }
-            la.Hub.tell(.Accounts { list, failed: false, first: false })
+            la.Hub.tell(.Accounts { list, failed: false })
         }
         .Refresh { .. } => {
             let (keys, list): (Vec<la.AccountKey>, Vec<la.Account>) = ([], demo.with { mut d => d.accounts.clone() })
@@ -71,7 +71,6 @@ fn answer(demo: Mutex<Demo>, move job: la.Job) needs { la.Hub, std.sys.Clock } {
             la.Hub.tell(.RefreshStarted { total: keys.len() })
             read_ranks(demo, keys, true)
         }
-        .RefreshSome { keys } => read_ranks(demo, keys, false)
         .Add { account } => {
             if !put_new(demo, account) { la.Hub.tell(.FormFailed { title: "toast.addFailed", code: "duplicate" }); return }
             la.Hub.tell(.Added { account: account.clone() })
@@ -171,7 +170,7 @@ fn add_many(demo: Mutex<Demo>, text: str, server: str, locale: str) needs { la.H
         skipped += 1
     }
     let list = demo.with { mut d => d.accounts.clone() }
-    la.Hub.tell(.Accounts { list, failed: false, first: false })
+    la.Hub.tell(.Accounts { list, failed: false })
     la.Hub.tell(.AddedMany { added: keys.len(), left, skipped })
     read_ranks(demo, keys, false)
 }

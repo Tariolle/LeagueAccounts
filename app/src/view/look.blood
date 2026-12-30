@@ -23,8 +23,6 @@ pub fn font_files(chinese: bool) -> [(u8, str); 7] {
 }
 
 pub const VOID: u32 = 0x010A13
-/// The window's own ground.
-pub const NIGHT: u32 = 0x060E17
 pub const CREAM: u32 = 0xF0E6D2
 pub const GOLD: u32 = 0xC8AA6E
 pub const TAN: u32 = 0xCDBE91
@@ -102,20 +100,20 @@ pub fn vertical(from: u32, to: u32) -> Option<ui.Gradient> { .Some(ui.Gradient {
 
 /// A frame drawn as a gradient behind its contents: the client's gold borders.
 @derive(Copy)
-pub struct Frame { pub top: u32, pub bottom: u32, pub width: f32, pub fill_top: u32, pub fill_bottom: u32 }
+pub struct Frame { pub top: u32, pub bottom: u32, pub fill_top: u32, pub fill_bottom: u32 }
 
 @derive(Copy, Eq)
 pub enum Look { Plain, Primary, Danger, Play }
 
 fn button_frame(look: Look, hovered: bool, enabled: bool) -> (Frame, u32) {
-    if !enabled { return (Frame { top: 0x3C3C41, bottom: 0x3C3C41, width: 2.0, fill_top: SLATE, fill_bottom: SLATE }, ASH) }
+    if !enabled { return (Frame { top: 0x3C3C41, bottom: 0x3C3C41, fill_top: SLATE, fill_bottom: SLATE }, ASH) }
     let gold: (u32, u32) = if hovered { (0xF0E6D8, 0xC89C3C) } else { (0xC8AA6E, 0x785B28) }
     match look {
-        .Play => if hovered { (Frame { top: 0xCDFAFA, bottom: 0x3097C6, width: 2.0, fill_top: SLATE, fill_bottom: 0x14353F }, 0xCDFAFA) }
-            else { (Frame { top: 0x08B1B2, bottom: 0x005A82, width: 2.0, fill_top: SLATE, fill_bottom: SLATE }, 0xA3C7C7) }
-        .Primary => (Frame { top: gold.0, bottom: gold.1, width: 2.0, fill_top: if hovered { 0x1F2B31 } else { 0x1E282D }, fill_bottom: if hovered { 0x514A31 } else { 0x141B21 } }, if hovered { 0xFFF6E0 } else { CREAM })
-        .Danger => (Frame { top: gold.0, bottom: gold.1, width: 2.0, fill_top: if hovered { 0x49302A } else { 0x30201D }, fill_bottom: if hovered { 0x49302A } else { 0x30201D } }, if hovered { 0xFFD6C5 } else { 0xED9B86 })
-        .Plain => (Frame { top: gold.0, bottom: gold.1, width: 2.0, fill_top: if hovered { 0x1E232A } else { SLATE }, fill_bottom: if hovered { 0x4A4330 } else { SLATE } }, if hovered { CREAM } else { TAN })
+        .Play => if hovered { (Frame { top: 0xCDFAFA, bottom: 0x3097C6, fill_top: SLATE, fill_bottom: 0x14353F }, 0xCDFAFA) }
+            else { (Frame { top: 0x08B1B2, bottom: 0x005A82, fill_top: SLATE, fill_bottom: SLATE }, 0xA3C7C7) }
+        .Primary => (Frame { top: gold.0, bottom: gold.1, fill_top: if hovered { 0x1F2B31 } else { 0x1E282D }, fill_bottom: if hovered { 0x514A31 } else { 0x141B21 } }, if hovered { 0xFFF6E0 } else { CREAM })
+        .Danger => (Frame { top: gold.0, bottom: gold.1, fill_top: if hovered { 0x49302A } else { 0x30201D }, fill_bottom: if hovered { 0x49302A } else { 0x30201D } }, if hovered { 0xFFD6C5 } else { 0xED9B86 })
+        .Plain => (Frame { top: gold.0, bottom: gold.1, fill_top: if hovered { 0x1E232A } else { SLATE }, fill_bottom: if hovered { 0x4A4330 } else { SLATE } }, if hovered { CREAM } else { TAN })
     }
 }
 
@@ -187,7 +185,7 @@ pub fn button(mut v: ui.View<Msg>, s: State, key: str, label: str, spec: ButtonS
     let (frame, ink) = button_frame(spec.look, false, spec.enabled)
     let (over, lit) = button_frame(spec.look, true, spec.enabled)
     let quiet = spec.look == .Plain && !spec.docked
-    let width: f32 = if quiet { 1.0 } else { frame.width }
+    let width: f32 = if quiet { 1.0 } else { 2.0 }
     let click = if s.clicked == id { enter(mut v, "click-${s.clicks}", 400) } else { 1.0 }
     let scale = 0.94 + 0.06 * std.num.min(click * 400.0 / 130.0, 1.0)
     v.stack(key, ui.Box { w: spec.w, h: .Fixed { pt: spec.h }, style: v.style(ui.Style { scale, clip_children: click < 1.0 }) }, |mut v| {
@@ -273,7 +271,7 @@ pub fn card_press(e: ui.InputEvent, key: la.AccountKey) -> ui.Reply<Msg> {
 
 /// A framed drop-down list: closed, it shows what is chosen. `label` is written inside it, `name`
 /// beside or above it.
-pub struct SelectSpec { pub what: Pop, pub w: ui.Sizing = .Hug, pub label: str = "", pub name: str = "", pub plain: bool = false, pub h: f32 = 34.0 }
+pub struct SelectSpec { pub what: Pop, pub w: ui.Sizing = .Hug, pub label: str = "", pub name: str = "", pub h: f32 = 34.0 }
 
 pub fn select(mut v: ui.View<Msg>, s: State, key: str, spec: SelectSpec) {
     let id = v.scope_id().child(key)

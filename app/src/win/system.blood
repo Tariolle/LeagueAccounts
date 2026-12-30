@@ -21,14 +21,17 @@ pub fn copy_text(text: str) -> bool needs { User, Mem } {
     let source = pad.wide(text)
     let block = User.global_alloc(0x42, (units + 1) * 2)
     if block == 0 { return false }
-    Mem.copy_in(User.global_lock(block), read_bytes(source, (units + 1) * 2))
+    let at = User.global_lock(block)
+    if at == 0 { let _ = User.global_free(block); return false }
+    Mem.copy_in(at, read_bytes(source, (units + 1) * 2))
     let _ = User.global_unlock(block)
     if !open_clipboard() { let _ = User.global_free(block); return false }
     defer { let _ = User.clip_close() }
     let _ = User.clip_empty()
     let mark = User.global_alloc(0x42, 4)
     // Without its mark, the text would stay in the history: leave nothing instead.
-    if mark == 0 || User.clip_set(User.clip_format(private), mark) == 0 { let _ = User.clip_empty(); let _ = User.global_free(block); return false }
+    if mark == 0 { let _ = User.clip_empty(); let _ = User.global_free(block); return false }
+    if User.clip_set(User.clip_format(private), mark) == 0 { let _ = User.clip_empty(); let _ = User.global_free(mark); let _ = User.global_free(block); return false }
     if User.clip_set(UNICODE_TEXT, block) == 0 { let _ = User.clip_empty(); let _ = User.global_free(block); return false }
     true
 }
@@ -120,11 +123,6 @@ pub fn read_registry(root: u64, path: str, name: str) -> Option<Vec<u8>> needs {
     if is_missing(got) { return .None }
     check(got)?
     .Some(read_bytes(data, size.to_u64()))
-}
-
-/// A registry value that holds text.
-pub fn registry_text(root: u64, path: str, name: str) -> Option<str> needs { User, Mem } {
-    .Some(text_of(registry_value(root, path, name)?))
 }
 
 /// The text that a registry value holds, up to its first zero.
