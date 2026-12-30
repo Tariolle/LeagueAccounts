@@ -39,10 +39,26 @@ fn there(path: str) -> bool needs { std.sys.Fs } { (try std.sys.Fs.exists(path))
 
 fn refused(path: str) -> std.sys.IoError { std.sys.io_of(std.os.EACCES, path) }
 
-/// Whether the running program may be swapped now. Within a day of an update (or without a
-/// readable healthy receipt), the old copy stays protected.
+/// When a file was last written. A rename keeps it.
+fn written_ms(path: str) -> Option<u64> needs { std.sys.Fs } {
+    let stat = (try std.sys.Fs.stat(path)).ok()?
+    .Some(std.num.max(stat.modified.ns, 0).to_u64() / 1_000_000)
+}
+
+/// Whether a program written then has been in place for a day. 0 is an unknown time.
+fn settled(written: u64, now: u64) -> bool { written > 0 && now >= written + ROLLBACK_MS }
+
+/// Whether the running program may be swapped now. Within a day of an update (or with a receipt
+/// that is unreadable or not healthy), the old copy stays protected.
+///
+/// Versions 3.1.0 to 3.4.1 left an old copy but no receipt. Without one, the time the running
+/// program was written stands for the time it was installed.
 pub fn can_swap(paths: InstallPaths) -> bool needs { std.sys.Fs, std.sys.Clock } {
     if !there(paths.old) { return true }
+    // Only a receipt that is surely missing counts as none.
+    if (try std.sys.Fs.exists(paths.receipt)).ok() == .Some(false) {
+        return settled(written_ms(paths.exe) ?? 0, now_ms())
+    }
     if Receipt.read(paths.receipt) is .Some(r) { r.aged(now_ms()) } else { false }
 }
 
@@ -98,7 +114,7 @@ pub fn clean_up(paths: InstallPaths, after_update: bool) needs { std.sys.Fs, std
             if there(paths.old) { std.sys.Clock.sleep(std.time.millis(200)) }
         }
     }
-    if (try std.sys.Fs.stat(paths.staged)).ok() is .Some(stat) && now > std.num.max(stat.modified.ns, 0).to_u64() / 1_000_000 + STALE_DOWNLOAD_MS { discard(paths.staged) }
+    if written_ms(paths.staged) is .Some(at) && now > at + STALE_DOWNLOAD_MS { discard(paths.staged) }
 }
 
 /// The version the last update installed.
@@ -206,6 +222,12 @@ test "an update that can't be installed leaves everything as it was" {
         assert std.sys.Fs.read_text(p.old)? == "current"
         assert !there("${p.old}.spare")
     }
+}
+
+test "without a receipt, an old copy is protected until the program is a day old" {
+    assert !settled(1000, 1000 + ROLLBACK_MS - 1)
+    assert settled(1000, 1000 + ROLLBACK_MS)
+    assert !settled(0, ROLLBACK_MS * 2)
 }
 
 test "an update that fails after the program was moved puts it back" {
