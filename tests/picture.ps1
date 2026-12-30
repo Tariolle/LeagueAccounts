@@ -9,7 +9,7 @@
   card's LOG IN and then closes the app, and fails if it stopped on the way. Uses a throwaway
   APPDATA and LOCALAPPDATA.
 #>
-param([Parameter(Mandatory)] [string] $Exe, [int] $WaitSeconds = 8, [switch] $Panel, [switch] $SignIn)
+param([Parameter(Mandatory)] [string] $Exe, [switch] $Panel, [switch] $SignIn)
 $ErrorActionPreference = 'Stop'
 $Exe = (Resolve-Path $Exe).Path
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
@@ -32,17 +32,15 @@ $env:APPDATA = Join-Path $data 'Roaming'; $env:LOCALAPPDATA = Join-Path $data 'L
 $app = Start-Process -FilePath $Exe -PassThru
 $env:APPDATA, $env:LOCALAPPDATA = $saved
 $null = $app.Handle
-function Wait-Window([Diagnostics.Process] $proc, [int] $maxSeconds) {
-    $deadline = [DateTime]::UtcNow.AddSeconds($maxSeconds)
-    while ([DateTime]::UtcNow -lt $deadline -and -not $proc.HasExited) {
-        $proc.Refresh()
-        if ($proc.MainWindowHandle -ne [IntPtr]::Zero) { return }
+# Slow is not broken: only a program that stopped fails here. One that hangs meets the job's time limit.
+function Wait-Ready([Diagnostics.Process] $proc, [string] $name, [scriptblock] $ready) {
+    while (-not (& $ready)) {
+        if ($proc.HasExited) { throw "$name stopped before its window appeared: $($proc.ExitCode)" }
         Start-Sleep -Milliseconds 150
     }
-    throw "No window appeared for process $($proc.Id) within $maxSeconds seconds."
 }
 try {
-    Wait-Window $app $WaitSeconds
+    Wait-Ready $app 'The app' { $app.Refresh(); $app.MainWindowHandle -ne [IntPtr]::Zero }
     Start-Sleep -Milliseconds 1500
     Add-Type -Namespace Win -Name Mouse -MemberDefinition @'
 [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
@@ -54,8 +52,10 @@ try {
     if ($Panel) {
         $standIn = Join-Path $data 'LeagueClientUx.exe'
         Copy-Item "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" $standIn
-        $client = Start-Process $standIn -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', "$PSScriptRoot\quit-dialog.ps1", '-Seconds', '90' -PassThru
-        Wait-Window $client 6
+        $shown = [Threading.EventWaitHandle]::new($false, 'ManualReset', "leagueaccounts-picture-$PID")
+        $client = Start-Process $standIn -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', "$PSScriptRoot\quit-dialog.ps1", '-Seconds', '90', '-ShownEvent', "leagueaccounts-picture-$PID" -PassThru
+        $null = $client.Handle
+        Wait-Ready $client 'The stand-in client' { $shown.WaitOne(0) }
         Start-Sleep -Milliseconds 1000
         & $click 600 60
         # The panel first gives the button inside the client 40 seconds to load.

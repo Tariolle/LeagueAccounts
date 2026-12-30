@@ -4,9 +4,9 @@
 
 .DESCRIPTION
   picture.ps1 runs it under the client's program name, to see the switch panel join the dialog on a
-  machine without League. Closes by itself.
+  machine without League. Sets the event named by -ShownEvent once it is on screen. Closes by itself.
 #>
-param([int] $Width = 1024, [int] $Height = 576, [int] $Seconds = 30)
+param([int] $Width = 1024, [int] $Height = 576, [int] $Seconds = 30, [string] $ShownEvent)
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
 $form = New-Object Windows.Forms.Form
 $form.FormBorderStyle = 'None'; $form.StartPosition = 'Manual'; $form.Location = '0,0'
@@ -24,5 +24,8 @@ $form.Add_Paint({
 $timer = New-Object Windows.Forms.Timer
 $timer.Interval = $Seconds * 1000
 $timer.Add_Tick({ $form.Close() })
-$form.Add_Shown({ $form.Activate(); $timer.Start() })
+$form.Add_Shown({
+    $form.Activate(); $timer.Start()
+    if ($ShownEvent) { $null = [Threading.EventWaitHandle]::OpenExisting($ShownEvent).Set() }
+})
 [Windows.Forms.Application]::Run($form)
