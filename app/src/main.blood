@@ -153,7 +153,6 @@ enum Opening { Shown, Minimized, Hidden }
 /// The switch panel's window: what is on screen now.
 struct PanelWindow {
     window: u64 = 0
-    mode: la.Mode = .Lol
     scale: f64 = 0.0
     at: Option<la.win.Rect> = .None
     /// How often its pictures were lost.
@@ -168,11 +167,9 @@ fn PanelWindow.follow(mut p: PanelWindow, mut r: ui.app.Runner<u64, la.view.Msg>
     let resets = lost_pictures(r.window_handle(PANEL))
     if resets != p.resets { p.resets = resets; s.panel.ready = false; s.panel.art = la.view.Art.new() }
     let .Some(dialog) = s.panel.dialog else { p.hide(); return }
-    if p.scale != dialog.scale || p.mode != s.mode || !s.panel.ready {
+    if p.scale != dialog.scale || !s.panel.ready {
         p.scale = dialog.scale
-        p.mode = s.mode
-        let mode = s.mode
-        let _ = r.with_window(PANEL) { w => let _: Option<()> = try s.panel.art.load_panel(mut w, mode, dialog.scale.to_f32()) }
+        let _ = r.with_window(PANEL) { w => let _: Option<()> = try s.panel.art.load_panel(mut w, dialog.scale.to_f32()) }
         s.panel.ready = true
         r.invalidate_all()
     }

@@ -10,7 +10,7 @@ The artwork and fonts under `app/assets/` are Riot Games assets, distributed thr
 
 The bundle contains:
 
-- League ranked emblems and LoL/TFT miniature crests from `rcp-fe-lol-static-assets`.
+- League ranked emblems and miniature crests (the same ones for LoL and TFT) from `rcp-fe-lol-static-assets`.
 - Full-size unranked art from `rcp-fe-lol-shared-components/unranked.png`, referenced by the client's `lol-regalia-emblem-element` (`--regalia-emblem-unranked`). Cards and the login view use this emblem; the header tier filter retains the native miniature crests. Its transparent canvas padding is accounted for in the layout.
 - Beaufort for LoL and Spiegel fonts from `rcp-fe-lol-typekit`.
 - The Magic background, navigation art and the empty-search Poro from `rcp-fe-lol-static-assets`, plus the TFT game selector from `rcp-fe-lol-parties`. Rank crests are static, including on hover.
