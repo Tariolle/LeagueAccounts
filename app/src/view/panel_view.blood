@@ -197,10 +197,10 @@ pub fn State.panel_end(mut s: State, code: str, ban: Option<la.Ban>, final_: boo
 }
 
 /// Prepares the panel's own pictures: windows don't share theirs.
-pub fn Art.load_panel(mut a: Art, mut w: ui.Window, mode: la.Mode, scale: f32) needs { la.Assets, ui.WindowHost } fails { la.Missing, image.Error } {
+pub fn Art.load_panel(mut a: Art, mut w: ui.Window, scale: f32) needs { la.Assets, ui.WindowHost } fails { la.Missing, image.Error } {
     for tier in 0..la.UNRANKED + 1 {
         let name = std.text.ascii_lower_str(la.TIERS[tier])
-        let mini = open(if mode == .Tft && tier != la.UNRANKED { "crests/$name-tft.png" } else { "crests/$name.png" })?
+        let mini = open("crests/$name.png")?
         for size in [22u64, 26u64] { a.put_fit(mut w, "row/$size/$tier", mini, (size, size), scale)? }
     }
     for (file, size, ink) in [("warning", 12u64, 0xFF2345u32), ("check", 16u64, 0x67CDB0u32), ("control-close", 12u64, 0xA09B8Cu32)] {

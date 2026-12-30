@@ -75,22 +75,10 @@
       "sha256": "207c76b236c5bdd238d2d05314a9b505b573ad9aff732ff2c251f87ee9792208"
     },
     {
-      "file": "crests/iron-tft.svg",
-      "url": "https://raw.communitydragon.org/16.20/plugins/rcp-fe-lol-static-assets/global/default/ranked-mini-crests/iron_tft.svg",
-      "bytes": 2082,
-      "sha256": "746e095d4e2a7c26c38d76b5379bb691aa97ec77bc2f2610dcbfbe40fc37b039"
-    },
-    {
       "file": "crests/bronze.svg",
       "url": "https://raw.communitydragon.org/16.20/plugins/rcp-fe-lol-static-assets/global/default/ranked-mini-crests/bronze.svg",
       "bytes": 1404,
       "sha256": "272c4e2bed1908fba19ae61795752d7343332377cf7fdea44657a0754951429e"
-    },
-    {
-      "file": "crests/bronze-tft.svg",
-      "url": "https://raw.communitydragon.org/16.20/plugins/rcp-fe-lol-static-assets/global/default/ranked-mini-crests/bronze_tft.svg",
-      "bytes": 2007,
-      "sha256": "d16d4f8d412b30041e425f960f0015a3a6f48e1475c3d0d2673869e8c0bba3f3"
     },
     {
       "file": "crests/silver.svg",
@@ -99,22 +87,10 @@
       "sha256": "249a586ddfe5151f9bf7d3bfde2cc72bc4d49ff3dc2d34b2132ab4e1fd620a13"
     },
     {
-      "file": "crests/silver-tft.svg",
-      "url": "https://raw.communitydragon.org/16.20/plugins/rcp-fe-lol-static-assets/global/default/ranked-mini-crests/silver_tft.svg",
-      "bytes": 2071,
-      "sha256": "0926afc6bd1d9a69ae4d5212f40c08d00a5540379167c3afd839ce257a401f23"
-    },
-    {
       "file": "crests/gold.svg",
       "url": "https://raw.communitydragon.org/16.20/plugins/rcp-fe-lol-static-assets/global/default/ranked-mini-crests/gold.svg",
       "bytes": 1673,
       "sha256": "52820a6f7f5d2d990a1790756ee7458bb7e000694403009ff2e1bf20d35484f3"
-    },
-    {
-      "file": "crests/gold-tft.svg",
-      "url": "https://raw.communitydragon.org/16.20/plugins/rcp-fe-lol-static-assets/global/default/ranked-mini-crests/gold_tft.svg",
-      "bytes": 2205,
-      "sha256": "be4b15cdced92e59d0b565b90eb0cba65ba4c8c8b1283bcd64c383588cc45bec"
     },
     {
       "file": "crests/platinum.svg",
@@ -123,22 +99,10 @@
       "sha256": "4378f64bc950050a3103b1d8d35533bdc229cbd3e1c30353b269f318b2221435"
     },
     {
-      "file": "crests/platinum-tft.svg",
-      "url": "https://raw.communitydragon.org/16.20/plugins/rcp-fe-lol-static-assets/global/default/ranked-mini-crests/platinum_tft.svg",
-      "bytes": 2199,
-      "sha256": "d97d062e0a8b8b72ab94a12c3edcac6443e0149d03067c566ff985332dc03ef7"
-    },
-    {
       "file": "crests/emerald.svg",
       "url": "https://raw.communitydragon.org/16.20/plugins/rcp-fe-lol-static-assets/global/default/ranked-mini-crests/emerald.svg",
       "bytes": 1794,
       "sha256": "372fd16a8e91f4956811a23f0ec0659521f125f73b17de7cfd9d2f70bbd2d582"
-    },
-    {
-      "file": "crests/emerald-tft.svg",
-      "url": "https://raw.communitydragon.org/16.20/plugins/rcp-fe-lol-static-assets/global/default/ranked-mini-crests/emerald_tft.svg",
-      "bytes": 2007,
-      "sha256": "0348959af9923a8fb54fb986aa172225ed18449fc5cd3de40495aa78d2de0f69"
     },
     {
       "file": "crests/diamond.svg",
@@ -147,22 +111,10 @@
       "sha256": "e6208444e744b67a6352ee42866d21cfae6ec52c1b903ca77b60843e2490a446"
     },
     {
-      "file": "crests/diamond-tft.svg",
-      "url": "https://raw.communitydragon.org/16.20/plugins/rcp-fe-lol-static-assets/global/default/ranked-mini-crests/diamond_tft.svg",
-      "bytes": 2267,
-      "sha256": "31378098cbfaff66fe60ea72f8911d13bea56653d21afc81bca73feeedf4970e"
-    },
-    {
       "file": "crests/master.svg",
       "url": "https://raw.communitydragon.org/16.20/plugins/rcp-fe-lol-static-assets/global/default/ranked-mini-crests/master.svg",
       "bytes": 2256,
       "sha256": "19184e27964a412b1d26fcf93bc284002a384124397ea2a28e8636c5ba576791"
-    },
-    {
-      "file": "crests/master-tft.svg",
-      "url": "https://raw.communitydragon.org/16.20/plugins/rcp-fe-lol-static-assets/global/default/ranked-mini-crests/master_tft.svg",
-      "bytes": 2525,
-      "sha256": "f6e63910e45fd4a002c00fd6ca4cb687a47f26259a74f5b5e26b618412d5cb24"
     },
     {
       "file": "crests/grandmaster.svg",
@@ -171,34 +123,16 @@
       "sha256": "4628ea3bece62b93a4ca5f72d76e9bd11cd2ed3c38c30fe39fb7813ba276b2d5"
     },
     {
-      "file": "crests/grandmaster-tft.svg",
-      "url": "https://raw.communitydragon.org/16.20/plugins/rcp-fe-lol-static-assets/global/default/ranked-mini-crests/grandmaster_tft.svg",
-      "bytes": 2533,
-      "sha256": "2325aa0786e2a0cff1ca4c55a537eec77365095d24ae3fee47ebfc5a71fe151d"
-    },
-    {
       "file": "crests/challenger.svg",
       "url": "https://raw.communitydragon.org/16.20/plugins/rcp-fe-lol-static-assets/global/default/ranked-mini-crests/challenger.svg",
       "bytes": 2256,
       "sha256": "90e7ee4e0c6369f1802a5d9646e883ab79922dd23ce4b9fe2fe502f4607b0b9e"
     },
     {
-      "file": "crests/challenger-tft.svg",
-      "url": "https://raw.communitydragon.org/16.20/plugins/rcp-fe-lol-static-assets/global/default/ranked-mini-crests/challenger_tft.svg",
-      "bytes": 2525,
-      "sha256": "dd9d3b66acb4087a58290519170ef4e741334680496b68df7d02871a3c636adc"
-    },
-    {
       "file": "crests/unranked.svg",
       "url": "https://raw.communitydragon.org/16.20/plugins/rcp-fe-lol-static-assets/global/default/ranked-mini-crests/unranked.svg",
       "bytes": 908,
       "sha256": "abc50dac0cf0f0fab16317a2169d71c4008f8c89fefbe867343b280e98e4ca17"
-    },
-    {
-      "file": "crests/unranked-tft.svg",
-      "url": "https://raw.communitydragon.org/16.20/plugins/rcp-fe-lol-static-assets/global/default/ranked-mini-crests/unranked-tft.svg",
-      "bytes": 1885,
-      "sha256": "9be5dc658fbcfc65a9f25e77e3cf6ae338057dbb708bb85e09c800c36eff993f"
     },
     {
       "file": "fonts/beaufort-medium.otf",
