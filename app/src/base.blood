@@ -1,7 +1,7 @@
 /// Small things every module uses.
 namespace la
 
-pub const VERSION: str = "4.0.2"
+pub const VERSION: str = "4.0.3"
 
 pub fn now_ms() -> u64 needs { std.sys.Clock } {
     std.num.max(std.sys.Clock.wall().ns, 0).to_u64() / 1_000_000
