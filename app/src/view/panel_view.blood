@@ -29,6 +29,8 @@ pub struct Panel {
     /// A League client is in front, or was a moment ago.
     pub near: bool = false
     pub dialog: Option<la.QuitDialog> = .None
+    /// Where the watch last saw the dialog, also while the panel is pinned: it tells each change once.
+    seen: Option<la.QuitDialog> = .None
     /// Who is signed in to the client.
     pub player: str = ""
     pub face: PanelFace = PanelFace.Idle
@@ -93,6 +95,7 @@ pub fn State.panel_shown(s: State) -> bool {
 /// panel stays in place.
 pub fn Panel.follow(mut p: Panel, near: bool, dialog: Option<la.QuitDialog>) {
     p.near = near
+    p.seen = dialog
     if p.pinned && p.dialog.is_some() { return }
     p.dialog = dialog
     if dialog.is_none() && p.face is .List { p.face = .Idle }
@@ -100,7 +103,7 @@ pub fn Panel.follow(mut p: Panel, near: bool, dialog: Option<la.QuitDialog>) {
 
 pub fn Panel.busy(p: Panel) -> bool { p.face is .Busy { .. } }
 
-fn Panel.away(mut p: Panel) { p.face = .Idle; p.pinned = false; p.leaves_at = 0 }
+fn Panel.away(mut p: Panel) { p.face = .Idle; p.pinned = false; p.leaves_at = 0; p.dialog = p.seen }
 
 pub fn State.panel_act(mut s: State, act: PanelAct) {
     // Without animations the wheel is at once where it would turn to.

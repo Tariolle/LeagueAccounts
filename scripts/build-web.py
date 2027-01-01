@@ -365,6 +365,7 @@ pub shareable service Assets {
 
 pub struct Missing { pub name: str }
 
+@derive(Copy, Eq)
 pub struct QuitDialog { pub at: la.win.Rect, pub scale: f64 }
 
 pub fn AccountKey.credential(k: AccountKey) -> str { "${k.server}:${k.account_id}" }
