@@ -244,19 +244,21 @@ fn schedule(mut v: ui.View<Msg>, s: State) {
     else if left > 1000 { ("${s.say("schedule.nextLabel")}:", countdown(left)) }
     else { (s.say("schedule.soon"), "") }
     let id = v.scope_id().child("schedule")
-    let hovered = !s.refreshing && v.hover_within(id)
+    let enabled = !s.refreshing && !s.load_failed
+    let hovered = enabled && v.hover_within(id)
     v.row("schedule", ui.Box { w: .Hug, h: .Fixed { pt: 28.0 }, align: .Center, gap: 5.0 }, |mut v| {
         let part = highlight(mut v, "hover", hovered, 150)
         if s.refreshing { spinner(mut v, s, "icon", 14.0) } else { changing_icon(mut v, s, "icon", "refresh", 13, (.Gold, .Cream), part) }
         line(mut v, "label", s.caps(text), 11.5, CAPS, blend(if next.is_none() && !s.refreshing { 0x7C8D98 } else { MUTED }, CREAM, part))
         if !time.is_empty() { line(mut v, "time", time, 11.5, CAPS, blend(GOLD, CREAM, part)) }
     })
-    if !s.refreshing && !s.load_failed { v.on_click(.Refresh { force: false }) }
+    if enabled { v.on_click(.Refresh { force: false }); v.cursor(.Pointer) }
 }
 
 /// The client's turning ring: one turn in four seconds.
 pub fn spinner(mut v: ui.View<Msg>, s: State, key: str, size: f32) {
-    v.image(key, ui.Size { w: size, h: size }, s.art.find(RING))
+    let angle: f32 = if s.still { 0.0 } else { (s.now % 4000).to_f32() * (2.0 * std.f32.PI / 4000.0) }
+    v.image_styled(key, ui.Size { w: size, h: size }, s.art.find(RING), v.style(ui.Style { image_angle: angle }))
 }
 
 fn accounts(mut v: ui.View<Msg>, s: State, shown: [la.Account], width: f32) {
@@ -379,7 +381,7 @@ fn name_line(mut v: ui.View<Msg>, s: State, a: la.Account, lit: bool, size: f32,
             let id = v.scope_id().child("copy")
             let ink: Ink = if v.hover_within(id) { .Cream } else { .Dark }
             v.image_styled("copy", ui.Size { w: 13.0, h: 13.0 }, s.art.find(icon_name("icon_copy", 13, ink)), v.style(ui.Style { opacity }))
-            if lit { v.on_click(.CopyRiotId { key: a.key() }) }
+            if lit { v.on_click(.CopyRiotId { key: a.key() }); v.cursor(.Pointer) }
         }
     })
 }

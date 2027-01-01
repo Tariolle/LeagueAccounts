@@ -57,6 +57,7 @@ fn Screen.tab_to(mut s: Screen, id: ui.Id) -> bool {
 fn id_of(path: [str]) -> ui.Id { let id = ui.key("root"); for part in path { id = id.child(part) }; id }
 
 const FILTERS: [str; 6] = ["page", "body", "inner", "toolbar", "filters", "which"]
+const DIALOG_CONTENT: [str; 12] = ["over", "dialog-0", "middle", "box", "frame-place", "frame", "panel", "edge", "fill", "inside", "body", "content"]
 
 fn filter(name: str) -> ui.Id { id_of(FILTERS).child(name).child("hit") }
 
@@ -189,7 +190,7 @@ test "the edit dialog password field matches the web demo mask path" {
     let s = screen(two_accounts())
     s.state.update(.Edit { key: euw("one") })
     s.redraw()
-    let id = id_of(["over", "dialog-0", "middle", "box", "frame-place", "frame", "panel", "edge", "fill", "inside", "body", "content", "password", "edge", "box", "text-box", "text"])
+    let id = id_of(DIALOG_CONTENT).child("password").child("edge").child("box").child("text-box").child("text")
     assert s.scene.rect_of(id).is_some()
 }
 test "the button in the client is proposed at the start until it is on or refused" {
@@ -233,11 +234,26 @@ test "the pointer is a hand over what can be clicked and a bar over a text box" 
     let s = screen(two_accounts())
     assert s.cursor_over(filter("sort"), 10.0) == .Pointer
     assert s.cursor_over(id_of(FILTERS).child("search").child("text-box").child("text"), 10.0) == .Text
+    let schedule = id_of(["page", "body", "inner", "toolbar", "status", "schedule"])
+    assert s.cursor_over(schedule, 10.0) == .Pointer
+    s.state.refreshing = true
+    s.redraw()
+    assert s.cursor_over(schedule, 10.0) == .Default
+    let card = id_of(["page", "body", "inner", "accounts"]).index(0).child("euw:one")
+    let name = card.child("edge").child("face").child("lines").child("name")
+    let _ = s.cursor_over(name, 10.0)
+    s.frame(1000)
+    assert s.cursor_over(name.child("copy"), 5.0) == .Pointer
     assert s.cursor_over(id_of(["page"]), 1.0) == .Default
     // The shade beside a dialog takes clicks too, but is no button to the eye.
     s.ctrl('n')
     assert s.cursor_over(id_of(["page"]), 1.0) == .Default
     assert s.cursor_over(id_of(["over", "drawer", "shade"]), 10.0) == .Default
+    s.press(.Escape)
+    s.with(.Settings)
+    let columns = id_of(DIALOG_CONTENT).child("columns")
+    assert s.cursor_over(columns.child("left").child("general").child("startup"), 10.0) == .Pointer
+    assert s.cursor_over(columns.child("right").child("login").child("riot"), 10.0) == .Pointer
 }
 
 // Good test: #90
@@ -466,7 +482,7 @@ test "the title bar works over a dialog and the add panel" {
     assert s.state.adding == .Some(false) && s.state.work.contains(.LoadSettings)
     s.with(.Settings)
     // The error of the panel under it stays there.
-    let content = id_of(["over", "dialog-0", "middle", "box", "frame-place", "frame", "panel", "edge", "fill", "inside", "body", "content"])
+    let content = id_of(DIALOG_CONTENT)
     assert s.scene.rect_of(content).is_some() && s.scene.rect_of(content.child("form-error")).is_none()
     s.state.work.clear()
     s.click(["page", "title-bar", "sides", "controls", "settings"])
@@ -484,10 +500,42 @@ test "the card of a sign-in opens its screen again" {
     s.state.update(.SetMode { mode: .Tft })
     assert !s.state.login_open() && s.state.login_runs() && s.state.mode == .Tft
     s.redraw()
-    let .Some(r) = s.scene.rect_of(id_of(LOGIN_CARD).child("line").child("open")) else { assert false; return }
+    let open = id_of(LOGIN_CARD).child("line").child("open")
+    assert s.cursor_over(open, 60.0) == .Pointer
+    let .Some(r) = s.scene.rect_of(open) else { assert false; return }
     s.does(.Down { x: r.x + 60.0, y: r.y + 8.0 })
     s.does(.Up { x: r.x + 60.0, y: r.y + 8.0 })
     assert s.state.login_open() && s.state.login_runs()
+}
+
+/// The ring is the only registered picture. Check what reaches the renderer, including on exit.
+fn Screen.ring_pose(s: Screen) -> (f32, f32) {
+    let frame = ui.engine.FrameBuffers.empty()
+    frame.ensure_for(s.scene.slab.v.decl, s.scene.slab.shown)
+    ui.engine.encode_gpu(s.scene.slab.v.decl, s.scene.slab.shown, .Dark, mut frame)
+    if frame.images.is_empty() { return (-1.0, -1.0) }
+    let ring = frame.images[0]
+    assert frame.images.len() == 1 && ring.image == 1 && (ring.flags & 64u32) != 0
+    (ring.uv.to_array()[0], ring.tint.to_array()[3].to_f32())
+}
+
+test "the sign-in ring turns on one texture and fades with its card" {
+    let s = signing_in()
+    s.state.art.register(la.view.RING, ui.ImageId { raw: 1 })
+    s.press(.Escape)
+    s.frame(1000)
+    s.later(1000)
+    assert (s.ring_pose().0 - std.f32.PI / 2.0).abs() < 0.001
+    s.later(1000)
+    let (angle, alpha) = s.ring_pose()
+    assert (angle - std.f32.PI).abs() < 0.001 && alpha == 1.0
+    s.state.update(.OpenLogin)
+    s.redraw()
+    s.frame(1130)
+    let (held, fading) = s.ring_pose()
+    assert held == angle && fading > 0.0 && fading < alpha
+    s.frame(1270)
+    assert s.ring_pose().1 < 0.0
 }
 
 test "one sign-in at a time: another account waits, the same one is shown" {

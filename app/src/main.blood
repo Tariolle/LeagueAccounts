@@ -220,7 +220,6 @@ fn window(mut state: la.view.State, prefs: str, opening: Opening) -> (u8, Option
         let (near, tall, leaving) = (state.panel.near || state.panel.pinned, state.panel_height(), state.panel.leaves_at != 0)
         let on_dialog = panel.at.is_some()
         let (switching, turning) = (state.panel.busy() && state.panel_shown(), state.panel.moving() && state.panel_shown())
-        if moving { let now = state.now; let _ = r.with_window(WINDOW) { w => state.art.spin(mut w, now) } }
         let going = r.next(mut state,
             { _s, sh =>
                 sh.window_with(WINDOW, la.win.WINDOW_TITLE, ui.app.WindowSpec {

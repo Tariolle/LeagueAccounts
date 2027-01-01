@@ -328,6 +328,7 @@ fn choice(mut v: ui.View<Msg>, s: State, key: str, sheet: str, size: f32, state:
     })
     if enabled {
         v.on_click(msg.clone())
+        v.cursor(.Pointer)
         v.describe(if state > 0 { ui.CHECKED } else { 0 }, "")
         pressed_by_enter(mut v, move msg)
     }

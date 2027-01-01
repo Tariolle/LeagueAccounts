@@ -145,7 +145,11 @@ fn login_summary(mut v: ui.View<Msg>, s: State, l: Login, covered: bool) {
             prose(mut v, "body", text, 12.0, blend(MUTED, CREAM, lit))
         })
     })
-    if opens { v.on_click(.OpenLogin); pressed_by_enter(mut v, .OpenLogin) }
+    if opens {
+        v.on_click(.OpenLogin)
+        v.cursor(.Pointer)
+        pressed_by_enter(mut v, .OpenLogin)
+    }
 }
 
 const TRACK_WIDTH: f32 = 460.0
