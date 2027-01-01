@@ -58,8 +58,8 @@ try {
         Wait-Ready $client 'The stand-in client' { $shown.WaitOne(0) }
         Start-Sleep -Milliseconds 1000
         & $click 600 60
-        # The panel first gives the button inside the client 40 seconds to load.
-        Start-Sleep -Seconds 45
+        # The app looks a few times a second which window is in front.
+        Start-Sleep -Seconds 1
         # Over the client's close button, which would open the dialog.
         $null = [Win.Mouse]::SetCursorPos(1010, 10)
         Start-Sleep -Seconds 1

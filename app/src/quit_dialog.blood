@@ -18,8 +18,9 @@ const FAR_LOOK_MS: u64 = 250
 const CLOSE_CLICK_MS: u64 = 2_000
 /// How often the client in front is asked who is signed in.
 const ASK_PLAYER_MS: u64 = 5_000
-/// A button that loads has asked for the accounts by then: it does so every 30 s.
-const BUTTON_WAIT_MS: u64 = 40_000
+/// The button asks for the accounts as soon as the dialog opens (client_plugin.js), from this PC:
+/// without a word by then, it isn't there.
+const BUTTON_ANSWER_MS: u64 = 500
 /// Without a client in front for this long, the panel is let go.
 const RELEASE_MS: u64 = 60_000
 
@@ -168,18 +169,14 @@ fn Watch.follow_dialog(mut w: Watch, now: u64) needs { Eyes } {
     w.dialog = if !expected && w.dialog.is_none() { .None } else if dialog_on_screen(frame, scale) is .Some(at) { .Some(QuitDialog { at, scale }) } else { .None }
 }
 
-/// How long the button of the client in front has been silent, and whether it already had its time
-/// in one client.
-struct Silence { client: u64 = 0, since: u64 = 0, proven: bool = false }
+/// Since when the dialog is open without a word from the button. 0: it isn't open.
+struct Silence { since: u64 = 0 }
 
-/// The button had its time to load, and did not. The next clients, such as the one a switch opens,
-/// don't wait again: what keeps it away is most likely still there. Once it answers, the watch
-/// forgets this, and the panel leaves.
-fn Silence.lasts(mut s: Silence, client: u64, now: u64) -> bool {
-    if s.proven { return true }
-    if client != 0 && client != s.client { s = Silence { client, since: now } }
-    s.proven = s.client != 0 && now >= s.since + BUTTON_WAIT_MS
-    s.proven
+/// The button had its time to answer, and did not.
+fn Silence.lasts(mut s: Silence, open: bool, now: u64) -> bool {
+    if !open { s.since = 0; return false }
+    if s.since == 0 { s.since = now }
+    now >= s.since + BUTTON_ANSWER_MS
 }
 
 /// The panel may stand in for the button: the user has it, and it is on. Who said no to it, or was
@@ -194,10 +191,8 @@ pub fn watch_quit_dialog(core: Mutex<Core>) needs { Hub, Eyes, std.sys.Clock } {
     let ask_at: u64 = 0
     while Hub.rest(if w.client != 0 { CLOSE_LOOK_MS } else { FAR_LOOK_MS }) {
         let now = std.sys.Clock.now() / 1_000_000
-        if !panel_allowed(core) || button_alive(core, now) { w = Watch {}; silence = Silence {} } else {
-            w.follow_focus(now)
-            if silence.lasts(w.client, now) { w.follow_dialog(now) }
-        }
+        if !panel_allowed(core) || button_alive(core, now) { w = Watch {} } else { w.follow_focus(now); w.follow_dialog(now) }
+        let dialog: Option<QuitDialog> = if silence.lasts(w.dialog.is_some(), now) { w.dialog } else { .None }
         // The panel is ready before the dialog opens, and let go later.
         let near = w.client != 0 || w.seen != 0 && now < w.seen + RELEASE_MS
         if w.client != 0 && now >= ask_at {
@@ -205,7 +200,7 @@ pub fn watch_quit_dialog(core: Mutex<Core>) needs { Hub, Eyes, std.sys.Clock } {
             let free = core.with { mut c => let asked = c.asking_player; c.asking_player = true; !asked }
             if free { Hub.ask(.WhoPlays) }
         }
-        if told.0 != near || told.1 != w.dialog { told = (near, w.dialog); Hub.tell(.QuitDialog { near, dialog: w.dialog }) }
+        if told.0 != near || told.1 != dialog { told = (near, dialog); Hub.tell(.QuitDialog { near, dialog }) }
     }
 }
 

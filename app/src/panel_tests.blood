@@ -101,16 +101,12 @@ test "the panel only stands in for a button that is installed and on" {
     assert !panel_allowed(core)
 }
 
-test "the button gets time to load until one client went without it" {
+test "each dialog gives the button a moment to answer" {
     let s = Silence {}
-    assert !s.lasts(0, 100_000)
-    assert !s.lasts(CLIENT, 100_000) && !s.lasts(CLIENT, 139_999)
-    // Started again before that: the new client gets the whole time.
-    assert !s.lasts(OTHER, 139_999) && !s.lasts(OTHER, 179_998)
-    // Another window in front changes nothing.
-    assert s.lasts(OTHER, 179_999) && s.lasts(0, 180_000)
-    // The client that a switch opens doesn't wait again.
-    assert s.lasts(CLIENT, 180_001)
+    assert !s.lasts(false, 1000)
+    assert !s.lasts(true, 2000) && !s.lasts(true, 2499) && s.lasts(true, 2500) && s.lasts(true, 9000)
+    // Closed, and opened again.
+    assert !s.lasts(false, 9100) && !s.lasts(true, 9200) && s.lasts(true, 9700)
 }
 
 fn panel_state() -> la.view.State {
