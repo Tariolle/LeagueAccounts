@@ -168,13 +168,18 @@ fn Watch.follow_dialog(mut w: Watch, now: u64) needs { Eyes } {
     w.dialog = if !expected && w.dialog.is_none() { .None } else if dialog_on_screen(frame, scale) is .Some(at) { .Some(QuitDialog { at, scale }) } else { .None }
 }
 
-/// How long the button of the client in front has been silent.
-struct Silence { client: u64 = 0, since: u64 = 0 }
+/// How long the button of the client in front has been silent, and whether it already had its time
+/// in one client.
+struct Silence { client: u64 = 0, since: u64 = 0, proven: bool = false }
 
-/// The button had its time to load in this client, and did not.
+/// The button had its time to load, and did not. The next clients, such as the one a switch opens,
+/// don't wait again: what keeps it away is most likely still there. Once it answers, the watch
+/// forgets this, and the panel leaves.
 fn Silence.lasts(mut s: Silence, client: u64, now: u64) -> bool {
+    if s.proven { return true }
     if client != 0 && client != s.client { s = Silence { client, since: now } }
-    s.client != 0 && now >= s.since + BUTTON_WAIT_MS
+    s.proven = s.client != 0 && now >= s.since + BUTTON_WAIT_MS
+    s.proven
 }
 
 /// The panel may stand in for the button: the user has it, and it is on. Who said no to it, or was
