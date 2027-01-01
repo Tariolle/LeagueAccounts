@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parent.parent
 APP = ROOT / "app"
 WEB = ROOT / "web"
 OUT = ROOT / "target" / "web-demo"
-UI_WEB_COMMIT = "427981f4d5a53da52eaa1f70b75170bd23c2de46"  # Blood v0.0.25, matching app/package.lock
+UI_WEB_COMMIT = "c28f09053cb2fdabfd3bd6ee6aa8222ad3614309"  # Blood v0.0.30, matching app/package.lock
 UI_WEB_CACHE = Path(tempfile.gettempdir()) / f"blood-ui-web-{UI_WEB_COMMIT}"
 
 UI_WEB_FILES = [
@@ -614,61 +614,11 @@ def patch_ui_web_metrics(ui_dir: Path, ui_web_dir: Path) -> dict:
 
     tape_path = ui_dir / "inspect" / "tape.blood"
     tape = tape_path.read_text("utf-8")
-    old_struct = "pub struct OutlineText { advance: f32 = 7.0, line: f32 = 16.0, ascent: f32 = 12.0, cap: f32 = 9.0 }"
-    new_struct = "pub struct OutlineText { advance: f32 = 7.0, line: f32 = 16.0, ascent: f32 = 12.0, cap: f32 = 9.0, pub cjk: bool = false }"
+    old_struct = "pub struct OutlineText { pub advance: f32 = 7.0, pub line: f32 = 16.0, pub ascent: f32 = 12.0, pub cap: f32 = 9.0 }"
+    new_struct = "pub struct OutlineText { pub advance: f32 = 7.0, pub line: f32 = 16.0, pub ascent: f32 = 12.0, pub cap: f32 = 9.0, pub cjk: bool = false }"
     assert old_struct in tape, "Could not locate OutlineText struct in pkg/ui/inspect/tape.blood"
     tape = tape.replace(old_struct, new_struct, 1)
 
-    old_impl = '''impl ui.engine.TextSystem for ui.OutlineText {
-    fn line(t: ui.OutlineText, font: ui.Font, bytes: Vec<u8>, at: u32, len: u32) -> ui.engine.GlyphMetrics {
-        let scalars: u64 = 0
-        let (from, to) = clamp_span(bytes.len(), at, len)
-        for i in from..to { if ui.utf8_is_lead(bytes[i]) { scalars = scalars + 1 } }
-        let sc = font.effective_scale()
-        font.set_lines(ui.engine.GlyphMetrics { w: (t.advance * sc + font.letter_spacing) * scalars.to_f32(), h: t.line * sc, base: t.ascent * sc, cap: t.cap * sc }, 1u64)
-    }
-    fn wrap(t: ui.OutlineText, font: ui.Font, bytes: Vec<u8>, at: u32, len: u32, width: f32) -> ui.engine.GlyphMetrics {
-        let sc = font.effective_scale()
-        let advance = t.advance * sc + font.letter_spacing
-        let ratio = if advance > 0.0 { width / advance } else { 0.0 }
-        let fit: u64 = if !(ratio >= 1.0) { 1 } else if ratio >= 1073741824.0 { 1073741824 } else { ratio.to_u64() }
-        let b = ui.Breaker { fit }
-        let breaks = ui.SoftBreaks.new()
-        let word: u64 = 0
-        let spaces: u64 = 0
-        let (from, to) = clamp_span(bytes.len(), at, len)
-        for i in from..to {
-            let c = bytes[i]
-            if c == ' ' {
-                take_word(mut b, mut spaces, word)
-                word = 0
-                spaces = spaces + 1
-            } else if c == '\\n' {
-                take_word(mut b, mut spaces, word)
-                word = 0
-                take_spaces(mut b, spaces, 0u64)
-                spaces = 0
-                if b.cur > b.widest { b.widest = b.cur }
-                b.lines = b.lines + 1
-                b.cur = 0
-            } else if ui.utf8_is_lead(c) {
-                if breaks.at(bytes.view_of(), from, i, to) {
-                    take_word(mut b, mut spaces, word)
-                    word = 0
-                }
-                word = word + 1
-            }
-        }
-        take_word(mut b, mut spaces, word)
-        take_spaces(mut b, spaces, 0u64)
-        let widest = if b.cur > b.widest { b.cur } else { b.widest }
-        font.set_lines(ui.engine.GlyphMetrics { w: advance * widest.to_f32(), h: t.line * sc * b.lines.to_f32(), base: t.ascent * sc, cap: t.cap * sc }, b.lines)
-    }
-    fn empty(t: ui.OutlineText, font: ui.Font) -> ui.engine.GlyphMetrics {
-        let sc = font.effective_scale()
-        font.set_lines(ui.engine.GlyphMetrics { w: 0.0, h: t.line * sc, base: t.ascent * sc, cap: t.cap * sc }, 1u64)
-    }
-}'''
     new_impl = '''impl ui.engine.TextSystem for ui.OutlineText {
     fn line(t: ui.OutlineText, font: ui.Font, bytes: Vec<u8>, at: u32, len: u32) -> ui.engine.GlyphMetrics {
         let (from, to) = clamp_span(bytes.len(), at, len)
@@ -776,8 +726,9 @@ def patch_ui_web_metrics(ui_dir: Path, ui_web_dir: Path) -> dict:
         font.set_lines(ui.engine.GlyphMetrics { w: 0.0, h: lh, base: asc, cap }, 1u64)
     }
 }'''
-    assert old_impl in tape, "Could not locate OutlineText impl in pkg/ui/inspect/tape.blood"
-    tape_path.write_text(tape.replace(old_impl, new_impl, 1), "utf-8")
+    at = tape.find("impl ui.engine.TextSystem for ui.OutlineText {\n")
+    assert at >= 0, "Could not locate OutlineText impl in pkg/ui/inspect/tape.blood"
+    tape_path.write_text(tape[:at] + new_impl + tape[tape.index("\n}\n", at) + 2:], "utf-8")
 
     # Preserve `font.letter_spacing` and `c.fontset_rev` (Latin vs CJK) in headless `measure_bytes`.
     view_path = ui_dir / "view.blood"
@@ -789,7 +740,7 @@ def patch_ui_web_metrics(ui_dir: Path, ui_web_dir: Path) -> dict:
 
     mc_path = ui_dir / "text" / "measure_cache.blood"
     mc = mc_path.read_text("utf-8")
-    old_mc_sig = '''fn TextMeasureCache.lookup_or_queue(
+    old_mc_sig = '''pub fn TextMeasureCache.lookup_or_queue(
     mut c: TextMeasureCache,
     text: [u8],
     size_pt: f32,
@@ -802,7 +753,7 @@ def patch_ui_web_metrics(ui_dir: Path, ui_web_dir: Path) -> dict:
     if c.handle == 0u64 || n > MAX_MEASURE_SINGLE_STR {
         return (host_fallback_width(c.fallback_adv, sc, text, face), false)
     }'''
-    new_mc_sig = '''fn TextMeasureCache.lookup_or_queue(
+    new_mc_sig = '''pub fn TextMeasureCache.lookup_or_queue(
     mut c: TextMeasureCache,
     text: [u8],
     size_pt: f32,

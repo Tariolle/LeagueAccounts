@@ -21,7 +21,7 @@ fn cut_texts(scene: ui.Scene<la.view.Msg>, w: ui.Window) -> Vec<str> needs { ui.
     let found: Vec<str> = []
     for run in frame.runs {
         let box = run.rect.to_array()
-        let size = run.size_milli.to_f32() / 16.0
+        let size = run.size_milli.to_f32() / 64.0
         // Unseen names for screen readers, and text that wraps.
         if run.rgba[3] == 0 || box[2] <= NARROW || ui.engine.text_run_is_wrapped(run.align, size, box[3]) { continue }
         let text = std.text.from_utf8_lossy(scene.slab.v.decl.bytes[run.byte_off.to_u64()..(run.byte_off + run.byte_len).to_u64()])
@@ -47,7 +47,7 @@ fn check_group(
     r.set_fonts(move fonts)
     let none: u64 = 0
     let _ = r.next(mut none,
-        { _s, sh => sh.window_with(1, "League Accounts", ui.app.WindowSpec { kind: .Standard { initial_size: ui.app.Size { w: 400.0, h: 300.0 } }, capacity: 64 }) },
+        { _s, sh => sh.window_with(1, "League Accounts", ui.app.WindowSpec { kind: .Standard { initial_size: ui.Size { w: 400.0, h: 300.0 } }, capacity: 64 }) },
         { _id, _s, _v => {} }, { _s, move _m, _c => {} })
     let count: u64 = 0
     let _ = r.with_window(1) { window =>

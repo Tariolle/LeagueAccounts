@@ -225,7 +225,7 @@ fn window(mut state: la.view.State, prefs: str, opening: Opening) -> (u8, Option
             { _s, sh =>
                 sh.window_with(WINDOW, la.win.WINDOW_TITLE, ui.app.WindowSpec {
                     kind: .Standard {
-                        initial_size: ui.app.Size { w: WIDE.0, h: WIDE.1 }, min: .Some(ui.app.Size { w: LEAST.0, h: LEAST.1 })
+                        initial_size: ui.Size { w: WIDE.0, h: WIDE.1 }, min: .Some(ui.Size { w: LEAST.0, h: LEAST.1 })
                         close: .Ask, visible: shown
                     }
                     capacity: 4096
@@ -236,7 +236,7 @@ fn window(mut state: la.view.State, prefs: str, opening: Opening) -> (u8, Option
                 if counting { sh.every("count", std.time.seconds(1), .Tick) } else if shown { sh.every("clock", std.time.seconds(60), .Tick) }
                 if near {
                     sh.window_with(PANEL, la.win.PANEL_TITLE, ui.app.WindowSpec {
-                        kind: .FloatingPanel { size: ui.app.Size { w: la.view.PANEL_WIDTH, h: tall }, close: .Ask, visible: on_dialog }
+                        kind: .FloatingPanel { size: ui.Size { w: la.view.PANEL_WIDTH, h: tall }, close: .Ask, visible: on_dialog }
                         capacity: 1024
                     })
                     if switching || turning { sh.every("turn", FRAME, .Tick) }

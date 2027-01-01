@@ -204,6 +204,7 @@ pub fn button(mut v: ui.View<Msg>, s: State, key: str, label: str, spec: ButtonS
         if spec.enabled {
             let press = Msg.Clicked { id, action: msg.clone() }
             v.button_box("hit", label, .Fill, .Fill, v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(ui.Color.clear()), font: sized(1.0, BODY), focus_for: id }), press.clone())
+            v.cursor(.Pointer)
             pressed_by_enter(mut v, move press)
         }
     })
@@ -296,6 +297,7 @@ pub fn select(mut v: ui.View<Msg>, s: State, key: str, spec: SelectSpec) {
         })
         let name = if spec.name.is_empty() { spec.label.clone() } else { spec.name.clone() }
         v.button_box("hit", if name.is_empty() { text.clone() } else { "$name: $text" }, .Fill, .Fill, bare(mut v), .Nothing)
+        v.cursor(.Pointer)
         v.describe(if open { ui.EXPANDED } else { 0 }, "")
         opens(mut v, spec.what, { rect => rect })
     })

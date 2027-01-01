@@ -222,6 +222,24 @@ fn Screen.pose_id(s: Screen, id: ui.Id) -> (f32, f32) {
 
 fn Screen.frame(mut s: Screen, ms: u64) { s.does(.Tick { now_ns: ms * 1_000_000 }) }
 
+/// The pointer's shape `dx` right of the left edge of control `id`, half-way down.
+fn Screen.cursor_over(mut s: Screen, id: ui.Id, dx: f32) -> ui.PointerCursor {
+    let .Some(at) = s.scene.rect_of(id) else { assert false; return .ResizeEW }
+    s.does(.Move { x: at.x + dx, y: at.y + at.h / 2.0 })
+    s.scene.cursor()
+}
+
+test "the pointer is a hand over what can be clicked and a bar over a text box" {
+    let s = screen(two_accounts())
+    assert s.cursor_over(filter("sort"), 10.0) == .Pointer
+    assert s.cursor_over(id_of(FILTERS).child("search").child("text-box").child("text"), 10.0) == .Text
+    assert s.cursor_over(id_of(["page"]), 1.0) == .Default
+    // The shade beside a dialog takes clicks too, but is no button to the eye.
+    s.ctrl('n')
+    assert s.cursor_over(id_of(["page"]), 1.0) == .Default
+    assert s.cursor_over(id_of(["over", "drawer", "shade"]), 10.0) == .Default
+}
+
 // Good test: #90
 test "the page scrolls by whole pixels, so that its text looks the same while it moves" {
     let state = two_accounts()
@@ -233,7 +251,7 @@ test "the page scrolls by whole pixels, so that its text looks the same while it
         let begin: u64 = if scale == 1.0 { 1000 } else { 3000 }
         s.frame(begin)
         let .Some(start) = s.scene.rect_of(page) else { assert false; return }
-        s.does(.Wheel { x: 500.0, y: 500.0, dy: 72.0 })
+        s.does(.Wheel { x: 500.0, y: 500.0, dy: 72.0, notch: true })
         let (between, last) = (0u64, start.y)
         for step in 1..40 {
             s.frame(begin + step * 7)

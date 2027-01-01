@@ -1,5 +1,5 @@
 # Downloads the pinned Blood release and puts it on PATH (GitHub Actions). Needs GH_TOKEN.
-param([string] $Version = 'v0.0.25')
+param([string] $Version = 'v0.0.30')
 $ErrorActionPreference = 'Stop'
 $folder = Join-Path (Join-Path $env:RUNNER_TEMP 'blood') $Version
 $program = if (Test-Path $folder) { Get-ChildItem $folder -Recurse -Filter blood.exe | Select-Object -First 1 } else { $null }

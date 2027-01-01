@@ -17,7 +17,7 @@ This workflow does not modify repository settings, native releases or version ta
 
 ## Build locally
 
-The workflow pins Blood 0.0.24 (the package-lock revision `41b020de`) and WASI SDK 35.0 using checksummed official release archives. Windows developers can still use their existing mise-provisioned Blood/Clang/LLD.
+The workflow pins Blood 0.0.30 (the package-lock revision `c28f0905`) and WASI SDK 35.0 using checksummed official release archives. Windows developers can still use their existing mise-provisioned Blood/Clang/LLD.
 On a machine with Blood, Clang and wasm-ld available, set `BLOOD_WEB_COMPILER`, `BLOOD_CC` and `BLOOD_WASM_LD` to their executable paths to override mise. Authenticate the GitHub CLI for public package downloads if necessary.
 
 From the repository root, run:

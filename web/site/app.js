@@ -26,6 +26,7 @@ const IMAGE_BAND_SHIFT = 8
 const IMAGE_BAND_MASK = 0xff00
 const BUTTON_RIGHT_MOD = 1 << 16
 const UI_WHEEL_PRECISE = 0x00400000
+const UI_WHEEL_NOTCH = 0x00800000
 const MAX_I32 = 0x7fffffff
 const MAX_U64 = 0xffffffffffffffffn
 const MAX_U64_MS = Number(MAX_U64) / 1e6
@@ -1488,7 +1489,7 @@ async function main() {
     const dx = -e.deltaX * mult
     const dy = -e.deltaY * mult
     const precise = e.deltaMode === 0 && (Math.abs(e.deltaY) < 40 || !Number.isInteger(e.deltaY) || e.deltaX !== 0)
-    const mods = keyMods(e) | (precise ? UI_WHEEL_PRECISE : 0)
+    const mods = keyMods(e) | (precise ? UI_WHEEL_PRECISE : UI_WHEEL_NOTCH)
     step(EV.scroll, mods, Math.round(dx * 16), Math.round(dy * 16))
   }, { passive: false })
 

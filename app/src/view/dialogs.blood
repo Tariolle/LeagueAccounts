@@ -284,6 +284,7 @@ fn settings_ranks(mut v: ui.View<Msg>, s: State) {
                 let on = s.draft.minutes == "$value"
                 let style = v.style(ui.Style { font: sized(12.0, STRONG), text_align: .Some(.Center), color: .Some(rgb(if on { CREAM } else { MUTED })), hover_color: .Some(rgb(CREAM)), bg: .Some(if on { rgb(0x1E2126) } else { rgb(0x07121C) }), hover_bg: .Some(rgb(if on { 0x1E2126 } else { 0x13222E })), border_w: 1.0, border: .Some(rgb(if on { GOLD } else { UMBER })) })
                 v.button_box("every-$value", "$value", .Fixed { pt: if value == 120 { 39.0 } else { 36.0 } }, .Fill, style, .Minutes { minutes: value })
+                v.cursor(.Pointer)
                 pressed_by_enter(mut v, .Minutes { minutes: value })
             }
             gap_w(mut v, "before", 8.0)
@@ -468,6 +469,7 @@ fn lines_box(mut v: ui.View<Msg>, s: State, value: str, hint: str) {
             })
         })
         v.button_box("hit", s.say("add.multiLabel"), .Fill, .Fill, bare(mut v), .Nothing)
+        v.cursor(.Pointer)
         v.on_input({ move e => match e.kind {
             .Down { button: .Left, .. } => .Send(Msg.Typing { field: .Some(.Many) })
             .Focus => .Send(Msg.Typing { field: .Some(.Many) })

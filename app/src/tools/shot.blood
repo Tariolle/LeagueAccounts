@@ -74,7 +74,7 @@ fn scene(name: str, mut s: la.view.State) {
 fn turn(mut r: ui.app.Runner<u64, la.view.Msg>, mut state: la.view.State) needs { ui.WindowHost } {
     let (panel, tall) = (state.panel.near, state.panel_height())
     let _ = r.next(mut state,
-        { _s, sh => sh.window_with(1, "League Accounts", ui.app.WindowSpec { kind: .Standard { initial_size: ui.app.Size { w: if panel { la.view.PANEL_WIDTH } else { 1440.0 }, h: if panel { tall } else { 810.0 } } }, capacity: 4096 }) },
+        { _s, sh => sh.window_with(1, "League Accounts", ui.app.WindowSpec { kind: .Standard { initial_size: ui.Size { w: if panel { la.view.PANEL_WIDTH } else { 1440.0 }, h: if panel { tall } else { 810.0 } } }, capacity: 4096 }) },
         { _id, s, v => if s.panel.near { la.view.draw_panel(s, mut v) } else { la.view.draw(s, mut v) } },
         { s, move m, _c => s.update(move m) })
 }

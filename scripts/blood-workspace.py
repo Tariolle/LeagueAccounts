@@ -6,9 +6,7 @@ that app/package.lock names, downloaded and checked by `blood pkg fetch`, are la
 as members of one workspace. Their package descriptions are adapted, and app/patches/ui.patch
 makes the interface package redraw only the part of the window that changed: it draws everything
 again for each frame otherwise, which costs a lot of processor time without a graphics card. It also
-copies pictures to the graphics card in groups and into memory made once, since a wait for each one
-delays the window, glides to where the mouse wheel scrolls instead of jumping there, shows a hand
-over what can be clicked, and draws right-to-left text (such as Arabic) in the right order.
+draws right-to-left text (such as Arabic) in the right order.
 app/patches/pictures.patch lets the app notice that the graphics card was reset, to load its
 pictures again. motion.patch adds timed transitions and a blur behind modal overlays.
 cleartype.patch keeps ClearType enabled on gradient controls, disables it on portrait displays,

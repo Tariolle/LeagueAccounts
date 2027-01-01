@@ -539,7 +539,7 @@ pub fn demo_wakeup_ms(handle: u64) -> u32 {
 pub fn cursor_of(handle: u64) -> u32 {
     let .Some(h) = std.hot.try_box_take<Handle>(handle) else { return 0u32 }
     defer { std.hot.box_put<Handle>(handle, move h) }
-    match ui.engine.cursor_over(h.surface.win.slab.v.decl, h.surface.win.slab.shown) {
+    match h.surface.win.cursor() {
         .Pointer => 1u32
         .Text => 2u32
         _ => 0u32
