@@ -244,19 +244,21 @@ fn schedule(mut v: ui.View<Msg>, s: State) {
     else if left > 1000 { ("${s.say("schedule.nextLabel")}:", countdown(left)) }
     else { (s.say("schedule.soon"), "") }
     let id = v.scope_id().child("schedule")
-    let hovered = !s.refreshing && v.hover_within(id)
+    let enabled = !s.refreshing && !s.load_failed
+    let hovered = enabled && v.hover_within(id)
     v.row("schedule", ui.Box { w: .Hug, h: .Fixed { pt: 28.0 }, align: .Center, gap: 5.0 }, |mut v| {
         let part = highlight(mut v, "hover", hovered, 150)
         if s.refreshing { spinner(mut v, s, "icon", 14.0) } else { changing_icon(mut v, s, "icon", "refresh", 13, (.Gold, .Cream), part) }
         line(mut v, "label", s.caps(text), 11.5, CAPS, blend(if next.is_none() && !s.refreshing { 0x7C8D98 } else { MUTED }, CREAM, part))
         if !time.is_empty() { line(mut v, "time", time, 11.5, CAPS, blend(GOLD, CREAM, part)) }
     })
-    if !s.refreshing && !s.load_failed { v.on_click(.Refresh { force: false }) }
+    if enabled { v.on_click(.Refresh { force: false }); v.cursor(.Pointer) }
 }
 
 /// The client's turning ring: one turn in four seconds.
 pub fn spinner(mut v: ui.View<Msg>, s: State, key: str, size: f32) {
-    v.image(key, ui.Size { w: size, h: size }, s.art.find(RING))
+    let angle: f32 = if s.still { 0.0 } else { (s.now % 4000).to_f32() * (2.0 * std.f32.PI / 4000.0) }
+    v.image_styled(key, ui.Size { w: size, h: size }, s.art.find(RING), v.style(ui.Style { image_angle: angle }))
 }
 
 fn accounts(mut v: ui.View<Msg>, s: State, shown: [la.Account], width: f32) {
@@ -361,6 +363,7 @@ fn more_button(mut v: ui.View<Msg>, s: State, a: la.Account) {
     v.stack("more", ui.Box { w: .Fixed { pt: 26.0 }, h: .Fixed { pt: 28.0 }, style: v.style(ui.Style { opacity: 0.65 + 0.35 * part }) }, |mut v| {
         v.col("art", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }, |mut v| changing_icon(mut v, s, "dots", "ellipses", 16, (.Dark, .Cream), part))
         v.button_box("hit", "${s.say("card.more")}: ${label(a)}", .Fill, .Fill, bare(mut v), .Nothing)
+        v.cursor(.Pointer)
         opens(mut v, .Menu { key }, { rect => ui.Rect { x: rect.x, y: rect.y + rect.h + 6.0, w: 0.0, h: 0.0 } })
     })
 }
@@ -378,7 +381,7 @@ fn name_line(mut v: ui.View<Msg>, s: State, a: la.Account, lit: bool, size: f32,
             let id = v.scope_id().child("copy")
             let ink: Ink = if v.hover_within(id) { .Cream } else { .Dark }
             v.image_styled("copy", ui.Size { w: 13.0, h: 13.0 }, s.art.find(icon_name("icon_copy", 13, ink)), v.style(ui.Style { opacity }))
-            if lit { v.on_click(.CopyRiotId { key: a.key() }) }
+            if lit { v.on_click(.CopyRiotId { key: a.key() }); v.cursor(.Pointer) }
         }
     })
 }
@@ -484,6 +487,7 @@ fn rank_block(mut v: ui.View<Msg>, s: State, a: la.Account, size: f32, room: f32
                 prose(mut v, "notice", s.say(if a.name.is_empty() { "card.noRiotId" } else { "card.riotIdNotFound" }), 12.0, rgb(MUTED))
                 gap_h(mut v, "notice-gap", 4.0)
                 v.button_box("edit", s.say(if a.name.is_empty() { "card.addRiotId" } else { "card.updateRiotId" }), .Hug, .Hug, v.style(ui.Style { hover_color: .Some(rgb(CREAM)), ..type_style(11.0, STRONG, rgb(0xD5BC88)) }), .Edit { key: a.key() })
+                v.cursor(.Pointer)
             } else {
                 // A long tier name shrinks to its column.
                 let name = s.caps(rank.label(s.words))
@@ -546,6 +550,7 @@ fn save_error(mut v: ui.View<Msg>, s: State) {
         line(mut v, "text", s.say("toast.ranksSaveFailed"), 13.0, BODY, rgb(0xFF8A8A))
         v.space()
         v.button_box("again", s.say("sc.refresh"), .Hug, .Hug, v.style(ui.Style { hover_color: .Some(rgb(CREAM)), ..type_style(12.0, STRONG, rgb(0xD5BC88)) }), .Refresh { force: false })
+        v.cursor(.Pointer)
     })
     gap_h(mut v, "save-error-gap", 14.0)
 }

@@ -74,7 +74,7 @@ fn scene(name: str, mut s: la.view.State) {
 fn turn(mut r: ui.app.Runner<u64, la.view.Msg>, mut state: la.view.State) needs { ui.WindowHost } {
     let (panel, tall) = (state.panel.near, state.panel_height())
     let _ = r.next(mut state,
-        { _s, sh => sh.window_with(1, "League Accounts", ui.app.WindowSpec { kind: .Standard { initial_size: ui.app.Size { w: if panel { la.view.PANEL_WIDTH } else { 1440.0 }, h: if panel { tall } else { 810.0 } } }, capacity: 4096 }) },
+        { _s, sh => sh.window_with(1, "League Accounts", ui.app.WindowSpec { kind: .Standard { initial_size: ui.Size { w: if panel { la.view.PANEL_WIDTH } else { 1440.0 }, h: if panel { tall } else { 810.0 } } }, capacity: 4096 }) },
         { _id, s, v => if s.panel.near { la.view.draw_panel(s, mut v) } else { la.view.draw(s, mut v) } },
         { s, move m, _c => s.update(move m) })
 }
@@ -104,7 +104,6 @@ fn shoot(assets: str, out: str, name: str, lang: la.Lang) needs { ui.WindowHost,
     }
     let late = state.late_art()
     let _ = r.with_window(1) { w => let _: Option<bool> = try state.art.load_late(mut w, late.0, late.1, 1.0) }
-    let _ = r.with_window(1) { w => state.art.spin(mut w, 100) }
     r.invalidate_all()
     turn(mut r, mut state)
     let _ = r.with_window(1) { w => let _ = w.screenshot("$out/$name.png") }

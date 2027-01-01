@@ -1,8 +1,8 @@
 diff --git a/win/shell_win.c b/win/shell_win.c
-index a3c1740..5df0ab4 100644
+index ff27b1b..ac01328 100644
 --- a/win/shell_win.c
 +++ b/win/shell_win.c
-@@ -5469,6 +5469,8 @@ uint64_t blood_ui_image(uint64_t host, uint64_t image, const uint8_t *rgba, uint
+@@ -5635,6 +5635,8 @@ uint64_t blood_ui_image(uint64_t host, uint64_t image, const uint8_t *rgba, uint
  // 16. blood_ui_image_release
  uint64_t blood_ui_image_release(uint64_t host, uint64_t image) {
      BORROW_SHELL(s, host);

@@ -1,8 +1,8 @@
 diff --git a/inspect/tape.blood b/inspect/tape.blood
-index 434ce7f..4ee0bf7 100644
+index 0c2e25c..d794e5a 100644
 --- a/inspect/tape.blood
 +++ b/inspect/tape.blood
-@@ -147,6 +147,7 @@ pub fn FakeShell.set_cursor(mut sh: ui.FakeShell, cursor: ui.PointerCursor) {
+@@ -154,6 +154,7 @@ pub fn FakeShell.set_cursor(mut sh: ui.FakeShell, cursor: ui.PointerCursor) {
  }
  
  impl ui.engine.Backend for ui.FakeShell {
@@ -11,21 +11,20 @@ index 434ce7f..4ee0bf7 100644
          sh.presented = sh.presented + 1
          sh.quads = out.quads.len()
 diff --git a/routing/projection.blood b/routing/projection.blood
-index 47be28b..e52a795 100644
+index 9073537..71cc614 100644
 --- a/routing/projection.blood
 +++ b/routing/projection.blood
-@@ -466,7 +466,8 @@ pub fn commit(decl: ui.engine.Decl, laid: ui.engine.Laid, eph: ui.engine.Ephemer
-                 let is_list = decl.kind[p_ix] is ui.engine.Kind.List { at: _ }
+@@ -655,6 +655,8 @@ pub fn commit(decl: ui.engine.Decl, laid: ui.engine.Laid, eph: ui.engine.Ephemer
                  let p_scroll_y: f32 = 0.0
-                 if is_scroll {
--                    p_scroll_y = eph.scroll_at(decl.id[p_ix], t_ns).x
+                 if is_scroll || is_list {
+                     p_scroll_y = eph.scroll_at(decl.id[p_ix], t_ns).x
 +                    // By whole pixels: text and thin lines look the same while they move as at rest.
-+                    p_scroll_y = std.f32.round(eph.scroll_at(decl.id[p_ix], t_ns).x * eph.pixel_scale) / eph.pixel_scale
++                    if is_scroll { p_scroll_y = std.f32.round(p_scroll_y * eph.pixel_scale) / eph.pixel_scale }
                      p_dy = p_dy - p_scroll_y
+                     if is_list { p_list_dy = p_list_dy + p_scroll_y }
                  }
-                 p_alpha = shown.alpha[p_ix]
 diff --git a/step.blood b/step.blood
-index 95496bc..d5cb4bd 100644
+index 5a8a745..01b0fea 100644
 --- a/step.blood
 +++ b/step.blood
 @@ -23,6 +23,8 @@ pub trait Backend {
@@ -37,28 +36,28 @@ index 95496bc..d5cb4bd 100644
  }
  
  namespace ui
-@@ -1360,6 +1362,7 @@ priv fn Scene.step_finish_ops<Msg, S: ui.engine.Backend, T: ui.engine.TextSystem
-     w.surfaces_dirty = false
+@@ -1895,6 +1897,7 @@ priv fn Scene.step_finish_ops<Msg, S: ui.engine.Backend, T: ui.engine.TextSystem
      if paint {
+         if w.eph.advance_wheel_eases(w.now_ns, !(w.motion.pref is .Full)) { w.scroll_moved = true }
          if w.eph.advance_stretches(w.now_ns) { w.scroll_moved = true }
 +        w.set_pixel_scale(shell.pixel_scale())
          let projects_paint = S.projects_paint()
-         let quiescent_same_pose = hover_only
-             && can_reuse_shown_pose(w, kind, build, layout, flushed_deferred_selection, did_fullscreen)
+         let stop_phase: FieldStopPhase = if build { .Rebuild }
+             else if layout { .Relayout } else { .Paint }
 diff --git a/window/core.blood b/window/core.blood
-index 00faa27..d5e03ec 100644
+index 8db90a8..e112fbd 100644
 --- a/window/core.blood
 +++ b/window/core.blood
-@@ -190,6 +190,8 @@ pub struct ShellCore {
-     priv has_auto_loose: bool = false
-     /// True while `sync_moving_run_loose` has stamped `1.0` into `fb.runs` awaiting `restore_auto_loose`.
-     priv loose_applied: bool = false
+@@ -207,6 +207,8 @@ pub struct ShellCore {
+     priv image_invalid_seq: Vec<u64> = []
+     /// Conservative invalidation watermark for slots at or beyond `image_invalid_seq.len()`.
+     priv image_invalid_overflow: u64 = 0
 +    /// How many pixels make a point, or 0 until `Window.set_pixel_scale`.
-+    pixel_scale: f32 = 0.0
++    pub pixel_scale: f32 = 0.0
  }
  
  /// Constructs a headless `ShellCore` (`handle == 0`). Live non-zero handles are only minted
-@@ -364,6 +366,13 @@ priv fn run_anchor(r: ui.engine.TextRun) -> (f32, f32) {
+@@ -504,6 +506,13 @@ priv fn run_anchor(r: ui.engine.TextRun) -> (f32, f32) {
      (ax, ay)
  }
  
@@ -72,7 +71,7 @@ index 00faa27..d5e03ec 100644
  /// Restores `TextRun.loose` from `1.0` back to `0.0` for entries stamped by the matching
  /// `ShellCore.sync_moving_run_loose` call while retaining `last_runs` history so a subsequent
  /// active re-present without `encode` re-applies `1.0`. Call right after synchronous
-@@ -437,6 +446,7 @@ pub fn ShellCore.sync_moving_run_loose(mut c: ui.engine.ShellCore, active: bool)
+@@ -577,6 +586,7 @@ pub fn ShellCore.sync_moving_run_loose(mut c: ui.engine.ShellCore, active: bool)
          let moved = same_slot && std.f32.is_finite(ax) && std.f32.is_finite(ay)
              && std.f32.is_finite(prev.x) && std.f32.is_finite(prev.y)
              && ((ax - prev.x).abs() > 0.0001 || (ay - prev.y).abs() > 0.0001)
@@ -81,10 +80,10 @@ index 00faa27..d5e03ec 100644
          if active && r.loose == 0.0 && sh[0u64] == 0.0 && sh[1u64] == 0.0 && (moved || was_ours) {
              c.fb.runs[i] = ui.engine.TextRun { loose: 1.0, ..r }
 diff --git a/window/shell.blood b/window/shell.blood
-index 6af64e7..d1afb7a 100644
+index 54ada33..b2a6fb0 100644
 --- a/window/shell.blood
 +++ b/window/shell.blood
-@@ -1397,7 +1397,11 @@ pub fn Window.close(mut sh: ui.Window) needs { ui.WindowHost } {
+@@ -1497,7 +1497,11 @@ pub fn Window.close(mut sh: ui.Window) needs { ui.WindowHost } {
      }
  }
  

@@ -6,11 +6,9 @@ that app/package.lock names, downloaded and checked by `blood pkg fetch`, are la
 as members of one workspace. Their package descriptions are adapted, and app/patches/ui.patch
 makes the interface package redraw only the part of the window that changed: it draws everything
 again for each frame otherwise, which costs a lot of processor time without a graphics card. It also
-copies pictures to the graphics card in groups and into memory made once, since a wait for each one
-delays the window, glides to where the mouse wheel scrolls instead of jumping there, shows a hand
-over what can be clicked, and draws right-to-left text (such as Arabic) in the right order.
+draws right-to-left text (such as Arabic) in the right order.
 app/patches/pictures.patch lets the app notice that the graphics card was reset, to load its
-pictures again. motion.patch adds timed transitions and a blur behind modal overlays.
+pictures again. motion.patch adds timed transitions, image rotation and a blur behind modal overlays.
 cleartype.patch keeps ClearType enabled on gradient controls, disables it on portrait displays,
 avoids stretching fractional-DPI viewports, and tracks runs across count changes. scroll.patch
 scrolls by whole pixels, so that text and thin lines keep their look and brightness while they move.
@@ -43,7 +41,7 @@ def add(source: Path, target: Path) -> None:
 
 
 def compile_shaders(target: Path) -> None:
-    """Compile the blur shader with the Windows SDK installed by the C++ Build Tools."""
+    """Compile the blur and image shaders with the Windows SDK installed by the C++ Build Tools."""
     import winreg
 
     kits = r"SOFTWARE\Microsoft\Windows Kits\Installed Roots"
@@ -56,6 +54,8 @@ def compile_shaders(target: Path) -> None:
     blur = APP / "patches/blur.hlsl"
     for name, entry, model, source in (
         ("blur_vs", "vs", "vs_5_0", blur), ("blur_ps", "ps", "ps_5_0", blur),
+        ("image_vs", "image_vs", "vs_5_0", target / "shaders.hlsl"),
+        ("image_ps", "image_fs", "ps_5_0", target / "shaders.hlsl"),
     ):
         subprocess.run(
             [compiler, "/nologo", "/O3", "/T", model, "/E", entry, "/Vn", name,

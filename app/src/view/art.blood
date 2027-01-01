@@ -6,8 +6,6 @@ namespace la.view
 
 pub struct Art {
     priv images: Map<str, ui.ImageId> = Map.new()
-    /// The client's ring as it is before it turns.
-    priv ring: Option<image.Image> = .None
 }
 
 pub fn Art.new() -> Art { Art {} }
@@ -83,36 +81,7 @@ pub fn crest_name(tier: u64, size: (u64, u64)) -> str { "rank/${size.0}/$tier" }
 pub fn mini_name(tier: u64) -> str { "mini/$tier" }
 pub fn picture_name(file: str, w: u64) -> str { "$file/$w" }
 
-/// The client's turning ring: one image, whose pixels change with the clock.
 pub const RING: str = "ring"
-
-/// `source` turned by a part of a full turn, in premultiplied bilinear samples.
-fn turned(source: image.Image, part: f64) -> Vec<u8> {
-    let (sin, cos) = (std.f64.sin(part * 6.283185307179586), std.f64.cos(part * 6.283185307179586))
-    let (w, h) = (source.w.to_i64(), source.h.to_i64())
-    let (cx, cy) = (w.to_f64() / 2.0, h.to_f64() / 2.0)
-    let out: Vec<u8> = Vec.with_capacity(source.pixels.len())
-    for y in 0..h {
-        for x in 0..w {
-            let (dx, dy) = (x.to_f64() + 0.5 - cx, y.to_f64() + 0.5 - cy)
-            let (sx, sy) = (dx * cos + dy * sin + cx - 0.5, dy * cos - dx * sin + cy - 0.5)
-            let (left, top) = (std.f64.floor(sx), std.f64.floor(sy))
-            let sum: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
-            for corner in 0..4 {
-                let (px, py) = (left.to_i64() + (corner % 2).to_i64(), top.to_i64() + (corner / 2).to_i64())
-                if px < 0 || py < 0 || px >= w || py >= h { continue }
-                let near = (if corner % 2 == 1 { sx - left } else { 1.0 - sx + left }) * (if corner / 2 == 1 { sy - top } else { 1.0 - sy + top })
-                let at = ((py * w + px) * 4).to_u64()
-                let alpha = source.pixels[at + 3].to_f64() * near
-                for i in 0..3 { sum[i] += source.pixels[at + i].to_f64() * alpha }
-                sum[3] += alpha
-            }
-            for i in 0..3 { out.push(if sum[3] > 0.0 { std.num.min(sum[i] / sum[3] + 0.5, 255.0).to_u8() } else { 0 }) }
-            out.push(std.num.min(sum[3] + 0.5, 255.0).to_u8())
-        }
-    }
-    out
-}
 
 /// Greyed and darkened, for a banned account.
 fn faded(source: image.Image) -> image.Image {
@@ -225,9 +194,7 @@ pub fn Art.load(mut a: Art, mut w: ui.Window, scale: f32) needs { la.Assets, ui.
     let side = open("frame/sub-border-primary-vertical.png")?
     a.put_fit(mut w, "rail/side-top", crop(side, 0, 0, 4, 4), (4, 4), scale)?
     a.put_fit(mut w, "rail/side-bottom", crop(side, 0, side.h - 4, 4, 4), (4, 4), scale)?
-    let ring = fit(open("controls/spinner.png")?, px(24, scale), px(24, scale))?
-    a.put(mut w, RING, ring.pixels, ring.w, ring.h)
-    a.ring = .Some(move ring)
+    a.put_fit(mut w, RING, open("controls/spinner.png")?, (24, 24), scale)?
     for tier in 0..la.UNRANKED + 1 {
         let name = std.text.ascii_lower_str(la.TIERS[tier])
         let crest = open("ranks/$name.png")?
@@ -258,18 +225,6 @@ pub fn Art.load_late(mut a: Art, mut w: ui.Window, banned: [u64], login: Option<
         changed = true
     }
     changed
-}
-
-/// Turns the client's ring to where it is at this moment: one turn in four seconds.
-pub fn Art.spin(mut a: Art, mut w: ui.Window, now: u64) needs { ui.WindowHost } {
-    let pixels: Vec<u8> = []
-    let (width, height): (u32, u32) = (0, 0)
-    if a.ring is .Some(ring) {
-        width = ring.w
-        height = ring.h
-        pixels = turned(ring, (now % 4000).to_f64() / 4000.0)
-    }
-    if width > 0 { a.put(mut w, RING, pixels, width, height) }
 }
 
 /// Gives every picture back, before they are made again for another screen.

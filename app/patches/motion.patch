@@ -1,25 +1,29 @@
 diff --git a/gpu/encode.blood b/gpu/encode.blood
-index 53ebc4f..ec5a5c9 100644
+index 03d5537..0d2a026 100644
 --- a/gpu/encode.blood
 +++ b/gpu/encode.blood
-@@ -304,6 +304,7 @@ pub fn FrameBuffers.ensure_for(mut fb: FrameBuffers, decl: ui.engine.Decl, shown
+@@ -310,6 +310,7 @@ pub fn FrameBuffers.ensure_for(mut fb: FrameBuffers, decl: ui.engine.Decl, shown
              && !ui.engine.is_no_clip(shown.clip[i]) {
              ax_run_clips += 1
          }
 +        if i < shown.style.len() && shown.style[i].gradient_frame { grad_borders += 3 }
          if i < shown.style.len() && has_gradient_border(shown.style[i]) { grad_borders += 1 }
-         if i < shown.style.len() && has_gradient_shadow(shown.style[i]) { grad_shadows += 1 }
+         if i < shown.style.len() && needs_companion_shadow(shown.style[i], 1.0) { companion_shadows += 1 }
      }
-@@ -330,7 +331,7 @@ pub fn FrameBuffers.ensure_for(mut fb: FrameBuffers, decl: ui.engine.Decl, shown
-     }
-     ui.engine.grow_vec(mut fb.icons, decl.icons.len() + ghost_icons)
-     ui.engine.grow_vec(mut fb.tris, std.num.max<u64>(decl.tris.len(), shown.tris.len()))
--    ui.engine.grow_vec(mut fb.images, decl.images.len())
-+    ui.engine.grow_vec(mut fb.images, decl.images.len() + shown.id.len() - shown.exiting_from.to_u64())
-     ui.engine.grow_vec(mut fb.strokes, std.num.max<u64>(decl.strokes.len(), shown.live.len()))
-     let ghost_field_clips: u64 = 0
-     if ghost_runs > 0 {
-@@ -946,6 +947,11 @@ priv fn emit_surface(shown: ui.engine.Shown, theme: ui.tokens.Theme, i: u64, is_
+@@ -877,6 +878,12 @@ priv fn emit_image(shown: ui.engine.Shown, node: u64, image: ui.ImageId,
+     let flags: u32 = (if overlay { ui.engine.QUAD_OVERLAY } else { 0 })
+         | (band << ui.engine.IMAGE_DRAW_BAND_SHIFT)
+     let inst = ui.engine.image_inst(at, clip, image, flags, alpha)
++    // Bit 6 reserves the UV field for the angle. Exit ghosts keep the same texture and pose.
++    let angle = shown.style[node].image_angle
++    if angle != 0.0 {
++        inst.flags = flags | 64u32
++        inst.uv = std.simd.f32x4.from_array([angle, 0.0, 0.0, 0.0])
++    }
+     fb.images.push(apply_image_clip(inst, clip, shown.clip_radii_at(node), mut fb))
+     .Some(band)
+ }
+@@ -982,6 +989,11 @@ priv fn emit_surface(shown: ui.engine.Shown, theme: ui.tokens.Theme, i: u64, is_
      let fill = clear
      if !vibrancy && shown.style[i].gradient is .None {
          fill = resolve_quad_fill(shown.style[i], is_btn, state, theme)
@@ -31,10 +35,10 @@ index 53ebc4f..ec5a5c9 100644
          if !(frost > 0.0) && !keep_clear && !is_glass && !(fill.a > 0.0) && !(border_w > 0.0) && !(shadow_alpha > 0.0) {
              has_body = false
              if !draw_focus { return false }
-@@ -991,7 +997,21 @@ priv fn emit_surface(shown: ui.engine.Shown, theme: ui.tokens.Theme, i: u64, is_
-             let sq2 = if asym { sq.with_radii(eff_radii[0], eff_radii[1], eff_radii[2], eff_radii[3]) } else { sq }
-             fb.quads.push(apply_quad_clip(sq2, clip, clip_r, mut fb))
-         }
+@@ -1027,7 +1039,21 @@ priv fn emit_surface(shown: ui.engine.Shown, theme: ui.tokens.Theme, i: u64, is_
+         let q = ui.engine.gradient_quad(at, clip, flags, eff_radius, g.from, g.to, g.vertical, rim_w, rim_a, alpha)
+         let q2 = if asym { q.with_radii(eff_radii[0u64], eff_radii[1u64], eff_radii[2u64], eff_radii[3u64]) } else { q }
+         let q3 = if frost > 0.0 { ui.engine.frosted(q2, frost) } else { q2 }
 -        fb.quads.push(apply_quad_clip(q3, clip, clip_r, mut fb))
 +        // A filled rectangle behind a fading control shines through its centre.
 +        // Paint just the four edges, preserving the vertical gradient on the sides.
@@ -54,25 +58,8 @@ index 53ebc4f..ec5a5c9 100644
          if grad_border is .Some(bc) {
              // `QUAD_GRADIENT` already consumes `second_ink` for its second stop across all backends.
              let bq = ui.engine.quad(at, clip, ui.engine.QUAD_RECT, flags, eff_radius, border_w, clear, bc, 0.0, 0.0, 0.0, alpha)
-@@ -1414,6 +1434,16 @@ priv fn encode_rows(decl: ui.engine.Decl, shown: ui.engine.Shown, theme: ui.toke
-             }
-         }
-         let is_run = (live && (k is ui.engine.Kind.Text || is_btn) && (decl.text_len[i] > 0u32 || has_preedit)) || has_ghost_run
-+        if !live && shown.style[i].exit_image != 0 {
-+            emit_sidecars_before(decl, shown, theme, gctx, i, mut bands, mut fb, mut trace)
-+            let at = shown.presented[i]
-+            let clip = safe_clip(shown.clip[i])
-+            let overlay = shown.style[i].overlay
-+            let band = band_place_rect(mut bands, overlay, RANK_IMAGE, at, clip)
-+            let flags = (if overlay { QUAD_OVERLAY } else { 0u32 }) | (band << IMAGE_DRAW_BAND_SHIFT)
-+            let inst = image_inst(at, clip, ui.ImageId { raw: shown.style[i].exit_image }, flags, shown.alpha[i])
-+            fb.images.push(apply_image_clip(inst, clip, shown.clip_radii_at(i), mut fb))
-+        }
-         if !has_surface && !is_run {
-             if live && ui.trace_active(trace) {
-                 emit_sidecars_before(decl, shown, theme, gctx, i, mut bands, mut fb, mut trace)
 diff --git a/motion/book.blood b/motion/book.blood
-index b376728..3feea00 100644
+index 497a73d..5f92721 100644
 --- a/motion/book.blood
 +++ b/motion/book.blood
 @@ -4,7 +4,17 @@
@@ -80,33 +67,33 @@ index b376728..3feea00 100644
  namespace ui.engine
  
 +@derive(Copy)
-+struct Tween {
-+    initial: f32
-+    ms: u64
-+    easing: ui.motion.Easing
-+    exit_ms: u64
++pub struct Tween {
++    pub initial: f32
++    pub ms: u64
++    pub easing: ui.motion.Easing
++    pub exit_ms: u64
 +}
 +
- struct NamedSpring {
-+    exit_ms: u64 = 0
-+    exit_ease: bool = false
-     id: ui.Id
-     track: ui.motion.Track
+ pub struct NamedSpring {
++    pub exit_ms: u64 = 0
++    pub exit_ease: bool = false
+     pub id: ui.Id
+     pub track: ui.motion.Track
      /// `track` before the last draw that asked, or `.None` if that draw made the spring.
-@@ -31,6 +41,7 @@ struct SpringRollback {
+@@ -31,6 +41,7 @@ pub struct SpringRollback {
  
  pub struct SpringBook {
-     items: Vec<ui.engine.NamedSpring> = []
-+    last_ns: u64 = 0
-     pref: ui.MotionPref = ui.MotionPref.Full
+     pub items: Vec<ui.engine.NamedSpring> = []
++    pub last_ns: u64 = 0
+     pub pref: ui.MotionPref = ui.MotionPref.Full
      /// This draw only looks for who answers an input: it retargets nothing, and nothing it adds stays.
-     probing: bool = false
+     pub probing: bool = false
 @@ -62,11 +73,20 @@ priv fn SpringBook.find(b: ui.engine.SpringBook, id: ui.Id) -> Option<u64> {
  
  /// The spring `id` at `now_ns`, on its way to `target`. A new one starts there. The first ask of
  /// a draw sets the target; a second one with the same name only reads it.
--fn SpringBook.at(mut b: ui.engine.SpringBook, id: ui.Id, target: f32, token: motion.Token, now_ns: u64) -> f32 {
-+fn SpringBook.at(mut b: ui.engine.SpringBook, id: ui.Id, target: f32, token: motion.Token, now_ns: u64, timed: Option<Tween> = .None) -> f32 {
+-pub fn SpringBook.at(mut b: ui.engine.SpringBook, id: ui.Id, target: f32, token: motion.Token, now_ns: u64) -> f32 {
++pub fn SpringBook.at(mut b: ui.engine.SpringBook, id: ui.Id, target: f32, token: motion.Token, now_ns: u64, timed: Option<Tween> = .None) -> f32 {
      let i = match b.find(id) {
          .Some(i) => i
          .None => {
@@ -124,7 +111,7 @@ index b376728..3feea00 100644
              b.items.len() - 1
          }
      }
-@@ -82,18 +102,35 @@ fn SpringBook.at(mut b: ui.engine.SpringBook, id: ui.Id, target: f32, token: mot
+@@ -82,18 +102,35 @@ pub fn SpringBook.at(mut b: ui.engine.SpringBook, id: ui.Id, target: f32, token:
          }
          b.items[i].seen = b.draw
          b.items[i].before = .Some(b.items[i].track)
@@ -138,7 +125,7 @@ index b376728..3feea00 100644
  
 -/// Keeps what the draw at `now_ns` asked for and drops the springs it left out.
 +/// Keep mounted controls and layers still on their way out.
- fn SpringBook.commit(mut b: ui.engine.SpringBook, now_ns: u64) {
+ pub fn SpringBook.commit(mut b: ui.engine.SpringBook, now_ns: u64) {
      let draw = b.draw
 -    b.items.retain { s => s.seen == draw }
 +    // Mirror a departing layer from the last presented value. A quick return
@@ -164,7 +151,7 @@ index b376728..3feea00 100644
              b.moving = true
          } else if !b.moved && s.before is .Some(track) && track.sample(now_ns).x != s.track.sample(now_ns).x {
 diff --git a/motion/track.blood b/motion/track.blood
-index 07b559d..b2d5048 100644
+index d42f0a8..3ad380b 100644
 --- a/motion/track.blood
 +++ b/motion/track.blood
 @@ -315,9 +315,37 @@ pub enum TrackState {
@@ -196,12 +183,12 @@ index 07b559d..b2d5048 100644
 +pub fn ease(part: f32) -> f32 { curve(part.to_f64(), 0.25, 0.1, 0.25, 1.0).to_f32() }
 +
 +/// A fixed duration, starting at the current value even if reversed in flight.
-+fn Track.tween(mut t: Track, target: f32, ms: u64, easing: Easing, now_ns: u64) {
++pub fn Track.tween(mut t: Track, target: f32, ms: u64, easing: Easing, now_ns: u64) {
 +    if ms == 0 { t.snap(target); return }
 +    if t.target() == target { return }
 +    let from = t.sample(now_ns).x
 +    t.easing = easing
-+    t.state = .Linear { from, to: target, rate: 1000.0 * (target - from).abs() / ms.to_f32(), start_ns: now_ns, end_ns: ui.sat_add_u64(now_ns, ms * 1_000_000) }
++    t.state = .Linear { from, to: target, rate: 1000.0 * (target - from).abs() / ms.to_f32(), start_ns: now_ns, end_ns: std.u64.saturating_add(now_ns, ms * 1_000_000) }
 +}
  
  /// Builds a closed-form spring segment and settle time (seconds) bounded below `MAX_SETTLE`.
@@ -219,18 +206,10 @@ index 07b559d..b2d5048 100644
                  let diff: f64 = to.to_f64() - from.to_f64()
                  let step: f64 = rate.to_f64() * elapsed_s
 diff --git a/routing/projection.blood b/routing/projection.blood
-index 6a17554..47be28b 100644
+index f52d0b0..9073537 100644
 --- a/routing/projection.blood
 +++ b/routing/projection.blood
-@@ -412,6 +412,7 @@ pub fn commit(decl: ui.engine.Decl, laid: ui.engine.Laid, eph: ui.engine.Ephemer
-     let any_scale_xy = eph.scale_xy_len > 0u64
-     let p_stack: [ParentCache; 32] = [ParentCache {}; 32]
-     let p_sp: u64 = 0u64
-+    let fade_image_ix: u64 = 0
-     let fade_icon_ix: u64 = 0u64
-     let fade_slide_ix: u64 = 0u64
-     let hover_ix: u64 = std.u64.MAX
-@@ -605,6 +606,13 @@ pub fn commit(decl: ui.engine.Decl, laid: ui.engine.Laid, eph: ui.engine.Ephemer
+@@ -815,6 +815,13 @@ pub fn commit(decl: ui.engine.Decl, laid: ui.engine.Laid, eph: ui.engine.Ephemer
              r.h = ui.nonneg_f32(l.h + motion.at(id, .OffsetH, t_ns).x)
          }
          push_style_reserved(decl, i, mut shown.style)
@@ -244,8 +223,8 @@ index 6a17554..47be28b 100644
          // Transform local offsets (including scroll) around the parent's laid origin.
          // Descendants inherit the composed scale, but their layout remains untouched.
          let parent_scale = if p_node == ui.NO_NODE { 1.0f32 } else { shown.scale_at(p_node.to_u64()) }
-@@ -674,8 +682,8 @@ pub fn commit(decl: ui.engine.Decl, laid: ui.engine.Laid, eph: ui.engine.Ephemer
-         let snap_fade = shown.style[i].transition is .Snap
+@@ -901,8 +908,8 @@ pub fn commit(decl: ui.engine.Decl, laid: ui.engine.Laid, eph: ui.engine.Ephemer
+         let snap_fade = own_tr is .Snap
          let inherit_ov = false
          let next_fade = if snap_fade { false } else { cur_fade }
 -        // Resolve the layer once, in tree order. Only a declared overlay
@@ -255,7 +234,7 @@ index 6a17554..47be28b 100644
          if p_node != ui.NO_NODE {
              let p_ix = p_node.to_u64()
              if any_overlay && !shown.style[i].overlay && shown.style[p_ix].overlay {
-@@ -713,7 +721,6 @@ pub fn commit(decl: ui.engine.Decl, laid: ui.engine.Laid, eph: ui.engine.Ephemer
+@@ -950,7 +957,6 @@ pub fn commit(decl: ui.engine.Decl, laid: ui.engine.Laid, eph: ui.engine.Ephemer
              }
              if inherit_ov {
                  st[0u64].overlay = true
@@ -263,12 +242,10 @@ index 6a17554..47be28b 100644
              }
              if next_fade != cur_fade { st[0u64].fade_exit = next_fade }
          }
-@@ -744,7 +751,23 @@ pub fn commit(decl: ui.engine.Decl, laid: ui.engine.Laid, eph: ui.engine.Ephemer
-         if show_focus && alpha > 0.0 && shown.style[i].focus_for == eph.focus {
+@@ -992,6 +998,14 @@ pub fn commit(decl: ui.engine.Decl, laid: ui.engine.Laid, eph: ui.engine.Ephemer
              shown.focus_anchor = i.to_u32()
          }
--        if next_fade && is_ghostable_kind(decl.kind[i]) {
-+        if next_fade {
+         if next_fade {
 +            if cur_fade { shown.style[i].exit_root = id }
 +            else if p_node != ui.NO_NODE {
 +                let parent = shown.style[p_node.to_u64()]
@@ -277,22 +254,14 @@ index 6a17554..47be28b 100644
 +                shown.style[i].exit_dx = parent.exit_dx
 +                shown.style[i].exit_root = parent.exit_root
 +            }
-+            if decl.kind[i] is .Spacer {
-+                while fade_image_ix < decl.images.len() && decl.images[fade_image_ix].node.to_u64() < i { fade_image_ix += 1 }
-+                if fade_image_ix < decl.images.len() && decl.images[fade_image_ix].node.to_u64() == i {
-+                    shown.style[i].exit_image = decl.images[fade_image_ix].image.raw
-+                }
-+            }
-+        }
-+        if next_fade && (is_ghostable_kind(decl.kind[i]) || shown.style[i].exit_image != 0) {
-             shown.fade_exit_count = shown.fade_exit_count + 1u64
-             snapshot_fade_content(decl, i, mut fade_icon_ix, mut fade_slide_ix, mut shown)
-         }
+             if is_ghostable_kind(decl.kind[i]) {
+                 shown.fade_exit_count = shown.fade_exit_count + 1
+                 snapshot_fade_content(decl, i, mut fade_icon_ix, mut fade_slide_ix, mut shown)
 diff --git a/slab/motion.blood b/slab/motion.blood
-index 94e3087..15b0e5a 100644
+index b04caba..d2d0f1e 100644
 --- a/slab/motion.blood
 +++ b/slab/motion.blood
-@@ -775,6 +775,10 @@ pub fn start_tracks(decl: ui.engine.Decl, laid: ui.engine.Laid, prev: ui.engine.
+@@ -860,6 +860,10 @@ pub fn start_tracks(decl: ui.engine.Decl, laid: ui.engine.Laid, prev: ui.engine.
          let prev_p = if p_node != ui.NO_NODE { t.was.find(prev.id, decl.id[p_node.to_u64()]) } else { Option<u64>.None }
          match t.was.find(prev.id, id) {
              .Some(value) => {
@@ -303,8 +272,8 @@ index 94e3087..15b0e5a 100644
                  let was = prev.laid[value]
                  let physical_dx = match prev_p {
                      .Some(pp) => (was.x - prev.laid[pp].x) - (l.x - laid.target[p_node.to_u64()].x)
-@@ -1014,8 +1018,26 @@ priv fn find_live_fade_icon(prev: ui.engine.Shown, node: u64, mut cursor: u64) -
- priv fn ghost(prev: ui.engine.Shown, j: u64, src_text: u32, src_icon: u32, use_preedit: bool, fslide: Option<ui.engine.TextSlide>, track_payload: bool, mut t: ui.engine.Tracks, t_ns: u64, live_now: u64, ghost_limit: u64, mut shown: ui.engine.Shown) {
+@@ -1129,8 +1133,26 @@ priv fn ghost(
+ ) {
      let id = prev.id[j]
      if ghost_alive(shown, live_now, id) { return }
 -    let a = t.at(id, ui.Prop.Alpha, t_ns)
@@ -332,7 +301,7 @@ index 94e3087..15b0e5a 100644
      if !(alpha > 0.0) {
          t.drop(id, ui.Prop.Alpha)
          return
-@@ -1026,14 +1048,14 @@ priv fn ghost(prev: ui.engine.Shown, j: u64, src_text: u32, src_icon: u32, use_p
+@@ -1141,14 +1163,14 @@ priv fn ghost(
          shown.id.push(id)
          shown.kind.push(prev.kind[j])
          shown.laid.push(prev.laid[j])
@@ -347,92 +316,95 @@ index 94e3087..15b0e5a 100644
          shown.state.push(0u8)
 -        shown.style.push(prev.style[j])
 +        shown.style.push(ui.Style { offset_x: shift, ..st })
+         shown.exit_transition.push(prev.exit_transition_at(j))
          if track_payload {
-             shown.ghost_payload.push(copy_ghost_payload(prev, dst, src_text, src_icon, use_preedit, fslide, mut shown))
-         }
-@@ -1140,7 +1162,7 @@ pub fn keep_ghosts(decl: ui.engine.Decl, prev: ui.engine.Shown, mut t: ui.engine
-     shown.ghost_texts_from = shown.fade_texts.len().to_u32()
-     shown.ghost_icons_from = shown.fade_icons.len().to_u32()
+             let p = copy_ghost_payload(
+@@ -1267,7 +1289,7 @@ pub fn keep_ghosts(decl: ui.engine.Decl, prev: ui.engine.Shown, mut t: ui.engine
      shown.ghost_bytes_from = shown.fade_bytes.len().to_u32()
+     let now_ready = animate && t.now_indexed
+     t.now_indexed = false
 -    if t.pref is .Instant {
 +    if decl.instant || t.pref is .Instant {
          if t.items.len() > 0 { t.now.fill(decl.id); prune_dead_tracks(decl, shown, live_now, mut t) }
          return
      }
-@@ -1160,6 +1182,8 @@ pub fn keep_ghosts(decl: ui.engine.Decl, prev: ui.engine.Shown, mut t: ui.engine
-     let track_payload = has_prev_ghost_payload
-         || (animate && (prev.fade_texts.len() > 0u64 || prev.fade_icons.len() > 0u64 || prev_preedit_live))
+@@ -1294,6 +1316,8 @@ pub fn keep_ghosts(decl: ui.engine.Decl, prev: ui.engine.Shown, mut t: ui.engine
+         || prev_preedit_live
+     let track_payload = has_prev_ghost_payload || (animate && has_prev_live_payload)
      for j in prev_live..prev.id.len() {
 +        // The root may be back with different children (e.g. another dialog).
 +        if prev.style[j].exit_ms > 0 && t.now.find(decl.id, prev.style[j].exit_root).is_some() { continue }
          let back = t.now.find(decl.id, prev.id[j]) is .Some(_)
          if !back && !t.morph.pending {
              let slot = j - prev_live
-@@ -1177,7 +1201,8 @@ pub fn keep_ghosts(decl: ui.engine.Decl, prev: ui.engine.Shown, mut t: ui.engine
-         for j in 0..prev_live {
-             if !prev.style[j].fade_exit { continue }
-             let k = prev.kind[j]
--            if !is_ghostable_kind(k) { continue }
-+            if !is_ghostable_kind(k) && prev.style[j].exit_image == 0 { continue }
-+            if prev.style[j].exit_ms > 0 && t.now.find(decl.id, prev.style[j].exit_root).is_some() { continue }
-             let id = prev.id[j]
+@@ -1328,6 +1352,7 @@ pub fn keep_ghosts(decl: ui.engine.Decl, prev: ui.engine.Shown, mut t: ui.engine
+                 now_ready = true
+             }
              if t.now.find(decl.id, id) is .Some(_) { continue }
++            if prev.style[j].exit_ms > 0 && t.now.find(decl.id, prev.style[j].exit_root).is_some() { continue }
              if ghost_alive(shown, live_now, id) { continue }
-@@ -1208,6 +1233,10 @@ pub fn keep_ghosts(decl: ui.engine.Decl, prev: ui.engine.Shown, mut t: ui.engine
+             let is_text_like = k is .Text | .Button
+             let src_text = if is_text_like { find_live_fade_text(prev, j, mut prev_ti) } else { ui.NO_NODE }
+@@ -1355,6 +1380,10 @@ pub fn keep_ghosts(decl: ui.engine.Decl, prev: ui.engine.Shown, mut t: ui.engine
                  } else { cur_v }
                  let start_v = std.num.min<f32>(std.num.max<f32>(scaled_v, -64.0), 0.0)
                  t.transition(id, ui.Prop.Alpha, motion.Pose { x: start_a, v: start_v }, 0.0, t_ns, exit_transition)
 +                if prev.style[j].exit_ms > 0 {
 +                    let at = slot(t, id, .Alpha)
-+                    if at < t.items.len() { t.items[at].s.end_ns = ui.sat_add_u64(t_ns, prev.style[j].exit_ms * 1_000_000) }
++                    if at < t.items.len() { t.items[at].s.end_ns = std.u64.saturating_add(t_ns, prev.style[j].exit_ms * 1_000_000) }
 +                }
-                 ghost(prev, j, src_text, src_icon, use_preedit, fslide, track_payload, mut t, t_ns, live_now, ghost_limit, mut shown)
-             }
-         }
+                 ghost(
+                     prev, j, src_text, src_icon, src_img, use_preedit, fslide, track_payload,
+                     mut t, t_ns, live_now, ghost_limit, mut shown,
 diff --git a/slab/slab.blood b/slab/slab.blood
-index 7b8f3a8..d225e9e 100644
+index fffe0a8..94e78c3 100644
 --- a/slab/slab.blood
 +++ b/slab/slab.blood
-@@ -433,6 +433,18 @@ pub struct Style {
-     fade_enter: bool = false
-     /// Opt this node into leaving a fading exit ghost when unmounted. Propagates to descendants unless suppressed by `snap_children` or `transition: .Snap`.
-     fade_exit: bool = false
-+    /// Paint a vertical gradient only inside the uniform padding around the content.
-+    gradient_frame: bool = false
-+    /// Align this overlay with an earlier control after its motion is applied.
-+    follow_x: ui.Id = ui.NO_KEY
-+    offset_x: f32 = 0.0
-+    offset_y: f32 = 0.0
-+    /// Timed departure of the whole subtree, independent of changes inside it.
-+    exit_ms: u64 = 0
-+    exit_ease: bool = false
-+    exit_dx: f32 = 0.0
-+    exit_root: ui.Id = ui.NO_KEY
-+    exit_image: u32 = 0
-     /// Place direct children at their new positions on the same frame and skip child exit ghosts.
-     snap_children: bool = false
-     /// Draw keyboard focus around this shape instead of the larger action box.
-@@ -996,6 +1008,7 @@ pub struct Decl {
-     surfaces: Vec<ui.engine.SurfaceAt> = []
-     tris: Vec<ui.engine.TriAt> = []
-     keys: Vec<ui.engine.KeyBind>
-+    instant: bool = false
-     has_routes: bool = false
-     /// Conservative latch: `true` once any `Style` with `overlay == true` is interned since `clear`.
-     /// Private-tail truncation never clears it; `Decl.clear` resets it to `false`.
-@@ -1186,6 +1199,7 @@ pub fn Decl.clear(mut d: ui.engine.Decl) {
+@@ -260,6 +260,7 @@ pub struct Decl {
+     pub surfaces: Vec<ui.engine.SurfaceAt> = []
+     pub tris: Vec<ui.engine.TriAt> = []
+     pub keys: Vec<ui.engine.KeyBind>
++    pub instant: bool = false
+     pub has_routes: bool = false
+     /// Conservative latch: `true` once any `View.editor` is declared since `clear`.
+     priv has_scene_editors: bool = false
+@@ -538,6 +539,7 @@ pub fn Decl.clear(mut d: ui.engine.Decl) {
      d.surfaces.clear()
      d.tris.clear()
      d.keys.clear()
 +    d.instant = false
      d.has_routes = false
+     d.has_scene_editors = false
      d.has_overlay = false
-     d.focus_fade_scale = 1.0
+diff --git a/style.blood b/style.blood
+index 7db9568..9d87f4b 100644
+--- a/style.blood
++++ b/style.blood
+@@ -331,6 +331,19 @@ pub struct Style {
+     pub fade_enter: bool = false
+     /// Opt this node into leaving a fading exit ghost when unmounted. Propagates to descendants unless suppressed by `snap_children` or `transition: .Snap`.
+     pub fade_exit: bool = false
++    /// Paint a vertical gradient only inside the uniform padding around the content.
++    pub gradient_frame: bool = false
++    /// Align this overlay with an earlier control after its motion is applied.
++    pub follow_x: ui.Id = ui.NO_KEY
++    pub offset_x: f32 = 0.0
++    pub offset_y: f32 = 0.0
++    /// Clockwise rotation of the image about its centre, in radians.
++    pub image_angle: f32 = 0.0
++    /// Timed departure of the whole subtree, independent of changes inside it.
++    pub exit_ms: u64 = 0
++    pub exit_ease: bool = false
++    pub exit_dx: f32 = 0.0
++    pub exit_root: ui.Id = ui.NO_KEY
+     /// Place direct children at their new positions on the same frame and skip child exit ghosts.
+     pub snap_children: bool = false
+     /// Draw keyboard focus around this shape instead of the larger action box.
 diff --git a/view.blood b/view.blood
-index 03c2644..137588c 100644
+index fd5b0dd..15f81c0 100644
 --- a/view.blood
 +++ b/view.blood
-@@ -2704,6 +2704,19 @@ pub fn View.spring<Msg>(mut v: ui.View<Msg>, name: str, target: f32, token: moti
+@@ -2975,6 +2975,19 @@ pub fn View.spring<Msg>(mut v: ui.View<Msg>, name: str, target: f32, token: moti
      v.springs.at(scope_id(v).child(name), target, token, v.now_ns)
  }
  
@@ -453,31 +425,33 @@ index 03c2644..137588c 100644
  /// container, or leaf) before placement. Fill and Hug remain constraints. Use the style's
  /// transition, or REFLOW by default.
 diff --git a/win/d3d12_win.c b/win/d3d12_win.c
-index 6b48ef0..6943bf6 100644
+index 61649d4..9ef8a0f 100644
 --- a/win/d3d12_win.c
 +++ b/win/d3d12_win.c
-@@ -33,6 +33,8 @@
+@@ -33,6 +33,10 @@
  
  #include <windows.h>
  #include <d3d12.h>
 +#include "blur_vs.h"
 +#include "blur_ps.h"
++#include "image_vs.h"
++#include "image_ps.h"
  #include <dxgi1_6.h>
  #include <math.h>
  #include <stdio.h>
-@@ -80,7 +82,10 @@ _Static_assert(MAX_CLIPS == UI_CLIP_CAP, "MAX_CLIPS must match ui_clips.h UI_CLI
- #define SRV_SLOT_EXTERNALS (SRV_SLOT_IMAGES + MAX_IMAGES)
- #define SRV_SLOT_TARGET    (SRV_SLOT_EXTERNALS + UI_MAX_EXTERNAL)
+@@ -86,7 +90,10 @@ _Static_assert(MAX_CLIPS == UI_CLIP_CAP, "MAX_CLIPS must match ui_clips.h UI_CLI
+ #define SRV_TEX_POOL_CAP   ((MAX_IMAGES + UI_MAX_EXTERNAL) * (RING_COUNT + 1u))
+ #define SRV_SLOT_TARGET    (SRV_SLOT_TEX_POOL + SRV_TEX_POOL_CAP)
  #define SRV_SLOT_ATLAS_CT  (SRV_SLOT_TARGET + 1u)
 -#define SRV_HEAP_CAP       (SRV_SLOT_ATLAS_CT + 1u)
 +#define SRV_PAGE           (SRV_SLOT_ATLAS_CT + 1u)
 +#define SRV_BLUR           (SRV_PAGE + 1u)
 +#define SRV_HEAP_CAP       (SRV_BLUR + 1u)
 +#define RTV_BLUR           4u
+ _Static_assert(SRV_SLOT_TEX_POOL > 0u, "SRV_SLOT_TEX_POOL must be nonzero");
  #define RTV_HEAP_CAP       8u
  #define RTV_SLOT_HEADLESS  3u
- 
-@@ -201,6 +206,7 @@ typedef struct UiWinShared {
+@@ -201,6 +208,7 @@ typedef struct UiWinShared {
      ID3D12PipelineState *stroke_pso;
      ID3D12PipelineState *image_pso;
      ID3D12PipelineState *dcomp_pso;
@@ -485,7 +459,7 @@ index 6b48ef0..6943bf6 100644
      bool                 is_warp;
      uint32_t             ref_count;  // Live UiGpu / worker owners; guarded by g_dev_lock
      uint64_t             generation; // Monotonic generation ID (> 0)
-@@ -283,6 +289,7 @@ static void ct_read_cfg(bool *out_os_en, bool *out_bgr, uint32_t *out_contrast,
+@@ -317,6 +325,7 @@ static bool ct_read_cfg(
  
  static void shared_destroy(UiWinShared *s) {
      if (!s) return;
@@ -493,7 +467,15 @@ index 6b48ef0..6943bf6 100644
      COM_RELEASE(s->dcomp_pso);
      COM_RELEASE(s->image_pso);
      COM_RELEASE(s->stroke_pso);
-@@ -495,7 +502,8 @@ static bool shared_create_pipelines(UiWinShared *s) {
+@@ -522,14 +531,15 @@ static bool shared_create_pipelines(UiWinShared *s) {
+     s->glyph_pso    = make_pso(s->device, s->root_sig, ui_dxil_glyph_vs, sizeof(ui_dxil_glyph_vs), ui_dxil_glyph_fs, sizeof(ui_dxil_glyph_fs), UI_BLEND_PREMUL);
+     s->glyph_ct_pso = make_pso(s->device, s->root_sig, ui_dxil_glyph_ct_vs, sizeof(ui_dxil_glyph_ct_vs), ui_dxil_glyph_ct_fs, sizeof(ui_dxil_glyph_ct_fs), UI_BLEND_CLEARTYPE);
+     s->stroke_pso   = make_pso(s->device, s->root_sig, ui_dxil_stroke_vs, sizeof(ui_dxil_stroke_vs), ui_dxil_stroke_fs, sizeof(ui_dxil_stroke_fs), UI_BLEND_PREMUL);
+-    s->image_pso    = make_pso(s->device, s->root_sig, ui_dxil_image_vs, sizeof(ui_dxil_image_vs), ui_dxil_image_fs, sizeof(ui_dxil_image_fs), UI_BLEND_PREMUL);
++    s->image_pso    = make_pso(s->device, s->root_sig, image_vs, sizeof(image_vs), image_ps, sizeof(image_ps), UI_BLEND_PREMUL);
+     s->dcomp_pso    = make_pso_ex(
+         s->device, s->root_sig,
+         ui_dxil_dcomp_vs, sizeof(ui_dxil_dcomp_vs),
          ui_dxil_dcomp_fs, sizeof(ui_dxil_dcomp_fs),
          DXGI_FORMAT_B8G8R8A8_UNORM, UI_BLEND_NONE, true, NULL
      );
@@ -503,24 +485,24 @@ index 6b48ef0..6943bf6 100644
             s->stroke_pso && s->image_pso && s->dcomp_pso;
  }
  
-@@ -707,6 +715,8 @@ typedef struct UiLastFrame {
-     bool        valid;
-     bool        ct_ready;
+@@ -763,6 +773,8 @@ typedef struct UiLastFrame {
+     bool        bg_opaque;
      uint32_t    ct_params;
+     uint32_t    gray_params;
 +    float       frost;
 +    float       frost_top;
      uint32_t    ri;
      uint32_t    clip_cnt;
      uint32_t    base_max_band;
-@@ -794,6 +804,7 @@ struct UiGpu {
+@@ -869,6 +881,7 @@ struct UiGpu {
      // DComp always renders into target_tex (B8G8R8A8_UNORM_SRGB) and resolves into sc_bufs[bb]
      // (B8G8R8A8_UNORM) with gamma-premultiplied alpha; HWND allocates target_tex only on demand.
      ID3D12Resource             *target_tex;
 +    ID3D12Resource             *page_tex, *blur_tex;
      D3D12_RESOURCE_STATES       target_state;
      bool                        target_fresh;
-     uint64_t                    target_pso_gen;
-@@ -1218,6 +1229,8 @@ static void drop_swapchain_bufs(UiGpu *g) {
+     bool                        target_theme_light;
+@@ -1313,6 +1326,8 @@ static void drop_swapchain_bufs(UiGpu *g) {
  static void drop_targets(UiGpu *g) {
      g->redraw_all = true;
      drop_swapchain_bufs(g);
@@ -529,7 +511,7 @@ index 6b48ef0..6943bf6 100644
      drop_offscreen_target(g);
      COM_RELEASE(g->readback_buf);
      g->readback_cap = 0uLL;
-@@ -2774,9 +2787,60 @@ static void draw_layer(
+@@ -3278,9 +3293,60 @@ static void draw_layer(
      }
  }
  
@@ -591,9 +573,9 @@ index 6b48ef0..6943bf6 100644
      D3D12_RECT scissor,
      const UiLastFrame *f, const UiPsoSet *psos
  ) {
-@@ -2815,6 +2879,9 @@ static void encode_scene_pass(
+@@ -3321,6 +3387,9 @@ static void encode_scene_pass(
          0u, f->base_g, f->base_g_bands, f->base_g_band_n, f->clip_cnt,
-         use_ct, f->ct_params
+         use_ct, f->ct_params, f->bg_opaque, f->gray_params
      );
 +    if (f->frost > 0.0f && prepare_blur(g)) {
 +        blur_page(g, cmd, rt_res, rtv, vp, f->frost, f->frost_top);
@@ -601,7 +583,23 @@ index 6b48ef0..6943bf6 100644
      draw_layer(
          g, cmd, psos, f->ov_max_band, f->ov_mask,
          f->base_q, f->ov_q, f->base_t, f->ov_t, f->base_i, f->ov_i,
-@@ -3464,6 +3531,14 @@ uint64_t ui_gpu_render(
+@@ -3796,11 +3865,12 @@
+ // Snap full-UV 1:1 images onto integer physical pixels so bilinear sampling lands on exact
+-// texel centers at fractional DPI. Skips reserved flag bits 6..7 (custom image shaders).
++// texel centers at fractional DPI. Bit 6 rotates the full texture around that same centre.
+ static void snap_1to1_images(const UiGpu *g, ImageInst *imgs, uint32_t count, float kx, float ky) {
+     if (!(kx > 0.0f && ky > 0.0f) || !isfinite(kx) || !isfinite(ky)) return;
+     for (uint32_t i = 0u; i < count; i++) {
+         ImageInst *m = &imgs[i];
+-        if ((m->flags & 0xC0u) != 0u) continue;
+-        if (m->uv[0] != 0.0f || m->uv[1] != 0.0f || m->uv[2] != 1.0f || m->uv[3] != 1.0f) continue;
++        if ((m->flags & 0x80u) != 0u) continue;
++        if (!(m->flags & 64u) &&
++            (m->uv[0] != 0.0f || m->uv[1] != 0.0f || m->uv[2] != 1.0f || m->uv[3] != 1.0f)) continue;
+         float rx = m->rect[0], ry = m->rect[1], rw = m->rect[2], rh = m->rect[3];
+         if (!isfinite(rx) || !isfinite(ry) || !isfinite(rw) || !isfinite(rh)) continue;
+         if (!(rw > 0.0f && rh > 0.0f)) continue;
+@@ -3995,6 +4065,14 @@ uint64_t ui_gpu_render(
      if (qn > 0u) ui_band_mask_set(base_mask, 0u);
      uint32_t base_q = qn + part_base_q;
      qn = base_q + ov_q;
@@ -615,8 +613,8 @@ index 6b48ef0..6943bf6 100644
 +    }
  
      // 2. Partition images (base then overlay, band-sorted).
-     uint32_t img_need = images ? image_count : 0u;
-@@ -3675,6 +3750,8 @@ uint64_t ui_gpu_render(
+     UiInstSpec img_spec = image_inst_spec(g);
+@@ -4258,6 +4336,8 @@ uint64_t ui_gpu_render(
      }
  
      lf->ri = ri;
@@ -625,7 +623,7 @@ index 6b48ef0..6943bf6 100644
      lf->clip_cnt = cn;
      lf->base_max_band = base_max_band;
      lf->ov_max_band = ov_max_band;
-@@ -3718,12 +3795,15 @@ uint64_t ui_gpu_render(
+@@ -4301,12 +4381,15 @@ uint64_t ui_gpu_render(
      }
  
      D3D12_RESOURCE_STATES prev_target_state = g->target_state;
@@ -641,7 +639,7 @@ index 6b48ef0..6943bf6 100644
          scene_rtv = sc_rtv;
          barrier_transition(g->cmd, sc_res, D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_RENDER_TARGET);
      }
-@@ -3830,6 +3910,8 @@ uint64_t ui_gpu_render(
+@@ -4416,6 +4499,8 @@ uint64_t ui_gpu_render(
          const uint32_t counts[6] = { qn, gn, in_n, upload_cn, tn, sn };
          D3D12_RECT changed = { 0, 0, 0, 0 };
          bool part = find_changes(g, counts, s_src, &changed);
@@ -650,7 +648,7 @@ index 6b48ef0..6943bf6 100644
          g->prev_pso_gen = pso_gen;
          g->prev_ct_ready = lf->ct_ready;
          g->prev_ct_params = lf->ct_params;
-@@ -3846,7 +3928,7 @@ uint64_t ui_gpu_render(
+@@ -4435,7 +4520,7 @@ uint64_t ui_gpu_render(
          }
          g->missed[bb] = (D3D12_RECT){ 0, 0, 0, 0 };
      }
@@ -659,7 +657,7 @@ index 6b48ef0..6943bf6 100644
  
      if (!use_offscreen) {
          if (is_dcomp) {
-@@ -4144,7 +4226,7 @@ static bool ensure_offscreen_rendered(UiGpu *g, bool *out_gpu_idle) {
+@@ -4736,7 +4821,7 @@ static bool ensure_offscreen_rendered(UiGpu *g, bool *out_gpu_idle) {
      uint64_t pso_gen = 0uLL;
      acquire_frame_psos(g, &psos, &pso_gen);
      D3D12_RECT whole = { 0, 0, (LONG)g->px_w, (LONG)g->px_h };
@@ -668,3 +666,32 @@ index 6b48ef0..6943bf6 100644
  
      if (FAILED(ID3D12GraphicsCommandList_Close(g->cmd))) {
          g->target_state = prev_state;
+diff --git a/win/shaders.hlsl b/win/shaders.hlsl
+index af9e1f1..f7cbbfc 100644
+--- a/win/shaders.hlsl
++++ b/win/shaders.hlsl
+@@ -865,7 +865,15 @@ ImageVOut image_vs(uint vid : SV_VertexID, uint inst_id : SV_InstanceID) {
+     ImageVOut outv;
+     outv.pt = m.rect.xy + o * m.rect.zw;
+     outv.pos = to_ndc(outv.pt);
+-    outv.uv = lerp(m.uv.xy, m.uv.zw, o);
++    [branch] if ((m.flags & 64u) != 0u) {
++        // Rotate the sample coordinates backwards, keeping the draw inside the original rect.
++        float s, c;
++        sincos(m.uv.x, s, c);
++        float2 d = o - 0.5;
++        outv.uv = float2(c * d.x + s * d.y, c * d.y - s * d.x) + 0.5;
++    } else {
++        outv.uv = lerp(m.uv.xy, m.uv.zw, o);
++    }
+     outv.iid = iid;
+     return outv;
+ }
+@@ -881,6 +889,7 @@ float4 image_fs(ImageVOut inp) : SV_Target0 {
+     } else if (clipped(m.clip, inp.pt)) {
+         discard;
+     }
++    if ((m.flags & 64u) != 0u && any(abs(inp.uv - 0.5) > 0.5)) discard;
+     float4 c = image_tex.SampleLevel(image_samp, inp.uv, 0.0);
+     float4 premul = ((image_flags & 1u) != 0u) ? c : float4(c.rgb * c.a, c.a);
+     float4 out_col = premul * unpack_f16x4(m.tint) * clip_cov;

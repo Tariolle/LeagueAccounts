@@ -1,8 +1,8 @@
 diff --git a/win/d3d12_win.c b/win/d3d12_win.c
-index 6943bf6..243592b 100644
+index b933249..055d5bf 100644
 --- a/win/d3d12_win.c
 +++ b/win/d3d12_win.c
-@@ -2849,8 +2849,13 @@ static void encode_scene_pass(
+@@ -3353,8 +3353,13 @@ static void encode_scene_pass(
      ID3D12GraphicsCommandList_OMSetRenderTargets(cmd, 1u, &rtv, FALSE, NULL);
      ID3D12GraphicsCommandList_ClearRenderTargetView(cmd, rtv, clear_rgba, 1u, &scissor);
  
@@ -17,7 +17,7 @@ index 6943bf6..243592b 100644
      ID3D12GraphicsCommandList_RSSetScissorRects(cmd, 1u, &scissor);
      ID3D12GraphicsCommandList_IASetPrimitiveTopology(cmd, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
  
-@@ -2881,6 +2886,7 @@ static void encode_scene_pass(
+@@ -3387,6 +3392,7 @@ static void encode_scene_pass(
      );
      if (f->frost > 0.0f && prepare_blur(g)) {
          blur_page(g, cmd, rt_res, rtv, vp, f->frost, f->frost_top);
@@ -25,7 +25,7 @@ index 6943bf6..243592b 100644
      }
      draw_layer(
          g, cmd, psos, f->ov_max_band, f->ov_mask,
-@@ -2962,6 +2968,9 @@ static bool build_ct_quads(UiGpu *g, uint32_t qn, uint32_t fb_cn, bool bg_opaque
+@@ -3468,6 +3474,9 @@ static bool build_ct_quads(UiGpu *g, uint32_t qn, uint32_t fb_cn, bool bg_opaque
                  if (!isfinite(ia) || ia < 0.0f) continue;
              }
              is_opaque = true;
@@ -35,7 +35,7 @@ index 6943bf6..243592b 100644
          } else if (rw < 0.0f || rh < 0.0f) {
              continue;
          }
-@@ -3480,6 +3489,16 @@ static bool find_changes(
+@@ -4010,6 +4019,16 @@ static bool find_changes(
      return known;
  }
  
@@ -52,16 +52,16 @@ index 6943bf6..243592b 100644
  uint64_t ui_gpu_render(
      UiGpu *g,
      const QuadInst *quads, uint32_t quad_count,
-@@ -3631,7 +3650,7 @@ uint64_t ui_gpu_render(
+@@ -4175,7 +4194,7 @@ uint64_t ui_gpu_render(
                           || (g->override_psos[UI_PSO_GLYPH_CT] != NULL);
      ReleaseSRWLockShared(&g->pso_mu);
-     bool ct_allowed = !g->surf.is_overlay && ct_env != 0 && shader_allows_ct
--                   && (ct_env == 1 || (!g->headless && ct_os_en));
-+                   && (ct_env == 1 || (!g->headless && ct_os_en && !monitor_is_portrait(g->surf.hwnd)));
-     bool bg_opaque = (g->surf.kind != UI_WIN_SURFACE_DCOMP);
-     bool ct_frame = false;
-     if (!ct_allowed) {
-@@ -3697,8 +3716,8 @@ uint64_t ui_gpu_render(
+     bool ct_candidate = !g->surf.is_overlay && ct_env != 0 && shader_allows_ct
+-                     && (ct_env == 1 || (!g->headless && ct_os_en));
++                     && (ct_env == 1 || (!g->headless && ct_os_en && !monitor_is_portrait(g->surf.hwnd)));
+     if (!ct_overridden && (ct_candidate || (!g->headless && run_count > 0u))) {
+         HMONITOR mon = g->surf.hwnd ? MonitorFromWindow((HWND)g->surf.hwnd, MONITOR_DEFAULTTONEAREST) : NULL;
+         if (g->ct_cfg_gen != ct_gen || g->ct_monitor != mon) {
+@@ -4259,8 +4278,8 @@ uint64_t ui_gpu_render(
      };
      // Snap in cached CPU staging before copying into the write-combined UPLOAD ring so both the
      // initial draw and any last_frame readback replay consume the snapped instances.
@@ -73,10 +73,10 @@ index 6943bf6..243592b 100644
      if (qn > 0u) {
          snap_hairline_quads(g->quads, qn, kx, ky);
 diff --git a/win/text_win.c b/win/text_win.c
-index 39ade67..6eeeafe 100644
+index 26a578f..9a13c62 100644
 --- a/win/text_win.c
 +++ b/win/text_win.c
-@@ -1997,7 +1997,8 @@ static void emit_glyph(
+@@ -1996,7 +1996,8 @@ static void emit_glyph(
      if (t->ct_mask && out_ix < t->ct_mask_cap) {
          uint32_t word = out_ix >> 5u;
          uint32_t bit = 1u << (out_ix & 31u);
@@ -87,10 +87,10 @@ index 39ade67..6eeeafe 100644
          else t->ct_mask[word] &= ~bit;
      }
 diff --git a/window/core.blood b/window/core.blood
-index 84db77b..00faa27 100644
+index 6223e18..8db90a8 100644
 --- a/window/core.blood
 +++ b/window/core.blood
-@@ -148,6 +148,7 @@ pub struct PendingSubmit {
+@@ -150,6 +150,7 @@ pub struct PendingSubmit {
  priv struct RunMotion {
      x: f32 = 0.0
      y: f32 = 0.0
@@ -98,7 +98,7 @@ index 84db77b..00faa27 100644
      byte_len: u32 = 0u32
      size_milli: u16 = 0u16
      face: u8 = 0u8
-@@ -181,6 +182,8 @@ pub struct ShellCore {
+@@ -193,6 +194,8 @@ pub struct ShellCore {
      last_surfaces: Vec<ui.engine.SurfacePlacement> = []
      /// Previous onscreen `TextRun` positions used to auto-loosen moving runs during active frames.
      priv last_runs: Vec<RunMotion> = []
@@ -107,7 +107,7 @@ index 84db77b..00faa27 100644
      /// True after `encode` rebuilds `fb.runs` and before the next onscreen `sync_moving_run_loose`.
      priv runs_fresh: bool = false
      /// True when at least one entry in `last_runs` is remembered as auto-loosened for re-presents.
-@@ -415,13 +418,21 @@ pub fn ShellCore.sync_moving_run_loose(mut c: ui.engine.ShellCore, active: bool)
+@@ -555,13 +558,21 @@ pub fn ShellCore.sync_moving_run_loose(mut c: ui.engine.ShellCore, active: bool)
      if n > prev_len {
          ui.engine.grow_vec(mut c.last_runs, n)
      }
@@ -131,7 +131,7 @@ index 84db77b..00faa27 100644
          let was_ours = !fresh && same_slot && prev.auto_loose && ax == prev.x && ay == prev.y
          let moved = same_slot && std.f32.is_finite(ax) && std.f32.is_finite(ay)
              && std.f32.is_finite(prev.x) && std.f32.is_finite(prev.y)
-@@ -432,7 +443,7 @@ pub fn ShellCore.sync_moving_run_loose(mut c: ui.engine.ShellCore, active: bool)
+@@ -572,7 +583,7 @@ pub fn ShellCore.sync_moving_run_loose(mut c: ui.engine.ShellCore, active: bool)
              next_auto = true
          }
          if next_auto { any_auto = true }

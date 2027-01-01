@@ -101,6 +101,7 @@ fn option_rows(mut v: ui.View<Msg>, s: State, names: [str], chosen: Option<u64>,
                         if chosen == .Some(i) { picture(mut v, s, "check", picture_name("controls/dropdown-check.png", 14), 14.0, 11.0) }
                     })
                     v.button_box("hit", names[i], .Fill, .Fill, bare(mut v), .Pick { index: i })
+                    v.cursor(.Pointer)
                     v.describe(if chosen == .Some(i) { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
                 })
             }
@@ -139,6 +140,7 @@ pub fn bare(mut v: ui.View<Msg>) -> ui.StyleId { v.style(ui.Style { bg: .Some(ui
 /// screen reader says.
 pub fn hit(mut v: ui.View<Msg>, name: str, move msg: Msg) {
     v.button_box("hit", name, .Fill, .Fill, bare(mut v), msg.clone())
+    v.cursor(.Pointer)
     pressed_by_enter(mut v, move msg)
 }
 
@@ -178,6 +180,7 @@ fn menu_rows(mut v: ui.View<Msg>, s: State, items: [MenuItem], w: f32, opacity: 
                     line(mut v, "name", s.say(key), 12.0, BODY, rgb(ink))
                 })
                 v.button_box("hit", s.say(key), .Fill, .Fill, bare(mut v), .Pick { index: i })
+                v.cursor(.Pointer)
             })
         }
     })
