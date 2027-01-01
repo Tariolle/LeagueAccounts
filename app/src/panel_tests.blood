@@ -104,9 +104,9 @@ test "the panel only stands in for a button that is installed and on" {
 test "each dialog gives the button a moment to answer" {
     let s = Silence {}
     assert !s.lasts(false, 1000)
-    assert !s.lasts(true, 2000) && !s.lasts(true, 2499) && s.lasts(true, 2500) && s.lasts(true, 9000)
+    assert !s.lasts(true, 2000) && !s.lasts(true, 2249) && s.lasts(true, 2250) && s.lasts(true, 9000)
     // Closed, and opened again.
-    assert !s.lasts(false, 9100) && !s.lasts(true, 9200) && s.lasts(true, 9700)
+    assert !s.lasts(false, 9100) && !s.lasts(true, 9200) && s.lasts(true, 9450)
 }
 
 fn panel_state() -> la.view.State {

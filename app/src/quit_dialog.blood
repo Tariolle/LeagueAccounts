@@ -20,7 +20,7 @@ const CLOSE_CLICK_MS: u64 = 2_000
 const ASK_PLAYER_MS: u64 = 5_000
 /// The button asks for the accounts as soon as the dialog opens (client_plugin.js), from this PC:
 /// without a word by then, it isn't there.
-const BUTTON_ANSWER_MS: u64 = 500
+const BUTTON_ANSWER_MS: u64 = 250
 /// Without a client in front for this long, the panel is let go.
 const RELEASE_MS: u64 = 60_000
 
